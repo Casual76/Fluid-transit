@@ -2,9 +2,11 @@ package dev.antigravity.fluidtransit.ui.widget
 
 import android.appwidget.AppWidgetManager
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.state.updateAppWidgetState
@@ -14,9 +16,8 @@ import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.antigravity.fluidengine.ui.theme.FluidEmptyState
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
-import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import dev.antigravity.fluidtransit.FluidTransitApp
-import dev.antigravity.fluidtransit.ui.theme.TransitBrand
+import dev.antigravity.fluidtransit.ui.theme.FluidTransitTheme
 import kotlinx.coroutines.launch
 import androidx.glance.appwidget.updateAll
 
@@ -29,6 +30,10 @@ class StopWidgetConfigActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
         val appWidgetId = intent?.getIntExtra(
             AppWidgetManager.EXTRA_APPWIDGET_ID,
             AppWidgetManager.INVALID_APPWIDGET_ID,
@@ -44,7 +49,7 @@ class StopWidgetConfigActivity : ComponentActivity() {
             val settings by app.settingsStore.settings
                 .collectAsStateWithLifecycle(initialValue = null)
             val s = settings ?: return@setContent
-            FluidTheme(settings = s, brand = TransitBrand) {
+            FluidTransitTheme(settings = s) {
                 val stops = app.favorites.stops()
                 // Il nome che vale e' quello degli orari, qui come nelle
                 // schede e nel widget: quello salvato accanto alla stella e'

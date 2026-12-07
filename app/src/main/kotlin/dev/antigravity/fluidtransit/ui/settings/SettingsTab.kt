@@ -15,11 +15,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.fluidengine.aiui.settings.fluidAiSettingsSection
 import dev.antigravity.fluidengine.foundation.EngineBuild
 import dev.antigravity.fluidengine.foundation.EngineSettings
+import dev.antigravity.fluidengine.foundation.FluidLanguage
+import dev.antigravity.fluidengine.ui.fluid.FluidAppearanceStrings
 import dev.antigravity.fluidengine.ui.fluid.FluidEngineLicenses
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
 import dev.antigravity.fluidengine.ui.fluid.FluidSegmentedControl
 import dev.antigravity.fluidengine.ui.fluid.FluidUpdateChannelStyle
+import dev.antigravity.fluidengine.ui.fluid.FluidUpdateStrings
 import dev.antigravity.fluidengine.ui.fluid.fluidAppearanceSection
 import dev.antigravity.fluidengine.ui.fluid.fluidLicensesSection
 import dev.antigravity.fluidengine.ui.fluid.fluidUpdateSection
@@ -58,12 +61,14 @@ fun SettingsTab(app: FluidTransitApp, onOpenDataStatus: () -> Unit = {}) {
     FluidScreen(title = "Impostazioni") {
         // Tema, nero assoluto, accento e aptica. L'accento e' quello di sempre: l'ametista
         // dell'app oppure i colori del telefono (dove ci sono), senza i quattro preset
-        // dell'engine, che qui non c'erano.
+        // dell'engine, che qui non c'erano. Le stringhe sono fissate in italiano (D-06)
+        // perche' la sezione e' su LazyListScope e altrimenti leggerebbe le risorse di sistema.
         fluidAppearanceSection(
             settings = settings,
             onSettingsChange = { next -> scope.launch { app.settingsStore.update { next } } },
             brand = TransitBrand,
             presets = emptyList(),
+            strings = FluidAppearanceStrings.of(FluidLanguage.Italian),
             dynamicAccent = Build.VERSION.SDK_INT >= 31,
         )
 
@@ -121,6 +126,7 @@ fun SettingsTab(app: FluidTransitApp, onOpenDataStatus: () -> Unit = {}) {
             channel = update.channel,
             onChannelChange = update.onChannelChange,
             channelStyle = FluidUpdateChannelStyle.BetaToggle,
+            strings = FluidUpdateStrings.of(FluidLanguage.Italian),
         )
 
         item(key = "data-header") { FluidSectionHeader(title = "Dati") }

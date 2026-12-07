@@ -58,6 +58,7 @@ if (engineDir.exists()) {
   "engine-config",
   "engine-update",
   "engine-widget",
+  "engine-vault",
   "engine-ai",
   "engine-ai-bridge",
   "engine-ai-ui"

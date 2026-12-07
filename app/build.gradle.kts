@@ -97,14 +97,20 @@ android {
         buildConfig = true
     }
 
-    // I test di :app girano sulla JVM, non su un device: coprono il codice
-    // che non tocca Android (il lettore dello snapshot, il match contro il
-    // bundle, la macchina a stati del client realtime). Le poche chiamate al
-    // framework che restano tornano il valore di default invece di lanciare,
-    // cosi' non serve Robolectric per verificare logica che di Android non sa
-    // niente.
+    // I test di :app girano sulla JVM, non su un device: quelli in src/test
+    // coprono la logica pura (snapshot, bundle, macchina a stati realtime)
+    // mentre quelli in src/testDebug usano Robolectric e Compose UI test per
+    // verificare schermate, tema, 200% e RTL. I tetti di memoria evitano OOM
+    // quando il lotto dei test Compose cresce.
     testOptions {
-        unitTests.isReturnDefaultValues = true
+        unitTests {
+            isReturnDefaultValues = true
+            isIncludeAndroidResources = true
+            all { test ->
+                test.maxHeapSize = "1024m"
+                test.forkEvery = 80
+            }
+        }
     }
 
     /**
@@ -195,4 +201,13 @@ dependencies {
     // non si possono provare affatto, e sono l'unica cosa nell'app che
     // l'utente ha creato a mano.
     testImplementation("org.json:json:20240303")
+
+    // Test UI Compose su Robolectric (solo debug: ui-test-manifest entra nel
+    // manifest dell'APK di debug e mai in quello di release). Le versioni
+    // combaciano con engine/versions.gradle.
+    debugImplementation(platform("androidx.compose:compose-bom:2026.03.00"))
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
+    testDebugImplementation(platform("androidx.compose:compose-bom:2026.03.00"))
+    testDebugImplementation("androidx.compose.ui:ui-test-junit4")
+    testDebugImplementation("org.robolectric:robolectric:4.17")
 }

@@ -269,6 +269,7 @@ class FluidTransitApp : Application() {
             applicationId = BuildConfig.APPLICATION_ID,
             currentVersion = BuildConfig.VERSION_NAME,
             userAgent = BundleManager.USER_AGENT,
+            isOnline = { online.value },
         )
     }
 
@@ -317,24 +318,17 @@ class FluidTransitApp : Application() {
         // Un giro di controllo all'avvio, in sottofondo: se c'e' una versione
         // nuova lo dice la capsula sulla mappa, come deciso.
         updates.check()
-        // La rete, guardata una volta sola per tutta l'app.
-        runCatching {
-            val cm = getSystemService(android.net.ConnectivityManager::class.java)
-            online.value = cm.activeNetwork != null
-            cm.registerDefaultNetworkCallback(
-                object : android.net.ConnectivityManager.NetworkCallback() {
-                    override fun onAvailable(network: android.net.Network) {
-                        online.value = true
-                    }
-
-                    override fun onLost(network: android.net.Network) {
-                        online.value = false
-                    }
-
-                    override fun onUnavailable() {
-                        online.value = false
-                    }
-                },
+        // La rete e le condizioni del telefono, guardate una volta sola per
+        // tutta l'app tramite EngineConditions (tenuta offline 2,5 s,
+        // validazione reale, VPN e portali captive, risparmio dati ed
+        // energetico, calore). Metered.kt resta per il controllo sincrono
+        // a freddo dei download del bundle su Galaxy S25.
+        dev.antigravity.fluidengine.net.EngineConditions.install(this)
+        applicationScope.launch {
+            collectOnlineTransitions(
+                states = dev.antigravity.fluidengine.foundation.FluidDeviceConditions.state,
+                onOnlineChange = { online.value = it },
+                onNetworkReturned = { updates.checkIfDue(reteTornata = true) },
             )
         }
 
@@ -569,16 +563,6 @@ class FluidTransitApp : Application() {
         // Il manifest remoto, se la copia in cache e' vecchia. Non blocca
         // niente: finche' non arriva l'app usa l'ultima risposta valida.
         refreshRemoteConfig()
-        // Quando la rete torna dopo essere mancata, si riprova il controllo
-        // dell'aggiornamento: se il primo giro e' caduto in un momento senza
-        // rete non deve restare fallito per tutta la sessione.
-        applicationScope.launch {
-            var eraGiu = false
-            online.collect { su ->
-                if (su && eraGiu) updates.checkIfDue(reteTornata = true)
-                eraGiu = !su
-            }
-        }
     }
 
     /**
@@ -750,5 +734,28 @@ class FluidTransitApp : Application() {
 
         const val MANIFEST_URL =
             "https://raw.githubusercontent.com/Casual76/Fluid-transit/main/manifest.json"
+    }
+}
+
+/**
+ * Collega le condizioni dell'engine (`FluidDeviceConditions.state`) allo stato
+ * [onOnlineChange] dell'app e al segnale [onNetworkReturned] di rientro in rete.
+ *
+ * Finche' le condizioni sono sconosciute (`known == false`, avvio a freddo prima
+ * della prima lettura), non pubblica nulla cosi' lo stato iniziale `online = true`
+ * non lampeggia offline; al passaggio da offline a online aggiorna prima
+ * [onOnlineChange] e poi invoca [onNetworkReturned].
+ */
+internal suspend fun collectOnlineTransitions(
+    states: kotlinx.coroutines.flow.Flow<dev.antigravity.fluidengine.foundation.FluidConditions>,
+    onOnlineChange: (Boolean) -> Unit,
+    onNetworkReturned: () -> Unit,
+) {
+    var eraGiu = false
+    states.collect { c ->
+        if (!c.known) return@collect
+        onOnlineChange(c.online)
+        if (c.online && eraGiu) onNetworkReturned()
+        eraGiu = !c.online
     }
 }

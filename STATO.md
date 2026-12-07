@@ -1,0 +1,77 @@
+# Stato della migrazione — Fluid Transit su Fluid Engine 4.0 (R35)
+
+**Ultimo aggiornamento:** 2026-12-07  
+**Ramo:** `t3/fluid-engine-r35-migration`  
+**Submodule `engine/`:** committato sul commit R35 `5616b73c29e1872aaee6a30436ce9ab4d1bf52db` (`4.0.0-dev`)  
+**Stato corrente:** **Fase 0 completata e approvata — Avvio Fase 1 (Shell adattiva, `FluidIcons` 500, Liquid Glass 4.0 e `RoutePill`)**
+
+---
+
+## Avanzamento fasi
+
+| Fase | Titolo | Stato | Autore | Review indipendente | Note |
+|---|---|---|---|---|---|
+| **Audit** | Ispezione repo, fetch Engine R35, lettura `SKILL.md` + `CHANGELOG.md` 4.0.0..F8.157, redazione `PIANO.md` e `STATO.md` | **Completata** | Gemini 4 Neon (`xhigh`) | — | Tutte le decisioni D-01..D-08 confermate da Alessio |
+| **Fase 0** | Fondamenta build, aggancio R35, `:engine-vault`, `.gitattributes`, `EngineNetwork`, test Robolectric | **Completata** | Gemini 4 Neon (`xhigh`) | GPT-6.2 Sol `xhigh` + Claude Opus 5.5 (**Approvata**) | `ft-f0-full3` verde (503/503 `:app`, `lintDebug` 0 err, release 29 MB, 16 KB ok, `worker` 99/99, `SECRET_HITS=0`) |
+| **Fase 1** | Shell adattiva, `FluidIcons` 500, Liquid Glass 4.0, `toolbar` DSL, `FluidAmbient`, `RoutePill` | **In corso** | Gemini 4 Neon (`xhigh`) | In attesa | D-05, D-06, D-07 |
+| **Fase 2** | Decomposizione `MapScreen`, `engine-map` (MapLibre 13.7.1), Salto Estetico R35 completo | In attesa | — | — | Dipende da D-02 |
+| **Fase 3** | `engine-notify`: Live Updates Android 16 navigazione, pillola attività, centro notifiche | In attesa | — | — | Dipende da D-08 |
+| **Fase 4** | `engine-widget` 4.0: `previewLayout`/`previewImage`, layout `stacked` 2×2, `FluidWidgetShowcase` | In attesa | — | — | — |
+| **Fase 5** | `engine-ai-bridge` & `engine-ai-ui`: `FluidAskAria` ↔ PampAI/Aria, Tool Card `bus/departures`, `describe()` | In attesa | — | — | Dipende da D-01 |
+| **Fase 6** | `engine-account`, `engine-account-ui`, `engine-sync` (+ `engine-feedback` / `engine-diagnostics`) | In attesa | — | — | Dipende da D-03, D-04 |
+| **Fase 7** | QA finale, R8, verifica su Tab S9 (`R52X50DKRBW`) via PC locale, video README | In attesa | — | — | Richiede prenotazione Tab S9 su `Fluid engine v4` |
+
+---
+
+## Inventario tecnico baseline (2026-12-07)
+
+- **Commit base Fluid Transit:** `7784e99` (`main` / `v1.4.2`, `versionCode = 11`)
+- **Submodule `engine/` precedente:** `a055257f` (`3.0.5`)
+- **Submodule `engine/` attuale (working tree):** `5616b73c` (`4.0.0-dev`, R35)
+- **`gradlew` EOL:** `i/lf w/lf` su Linux; da fissare esplicitamente `gradlew text eol=lf` in `.gitattributes` nel primo commit tecnico (Fase 0).
+- **Test presenti al baseline:**
+  - `:core-routing`: 43 file test JVM
+  - `:app`: 62 file test JVM (0 Robolectric / Compose UI)
+  - `:core-ai`: 6 file test JVM
+  - `:bundler`: 3 file test JVM
+  - `worker/`: 5 suite test Node (`node --test`)
+- **Metriche statiche UI al baseline (`app/src/main/kotlin`):**
+  - `RoundedCornerShape`: 0
+  - `fontSize =` hardcoded: 0
+  - `spring(` / `tween(` / `keyframes(` grezze: 0
+  - `Icons.Rounded.*` / `AutoMirrored`: 67 occorrenze in 15 file → **0 `FluidIcons`**
+  - `LocalLifecycleOwner` deprecato (`ui.platform`): 3 occorrenze
+  - `isNavigationBarContrastEnforced`: 0 occorrenze in Kotlin
+  - `FluidAmbient` su schermate: solo 1 (`WelcomeScreen.kt`)
+  - `toolbar =` DSL: 0
+  - Componenti Salto Estetico R35: 0
+  - `NotificationCompat` / `NotificationManager` diretti: 32 occorrenze in 4 file
+  - File più grandi: `MapScreen.kt` (3.430 LOC), `TransitMapHost.kt` (1.624 LOC), `NavigationService.kt` (1.470 LOC), `JourneyPanel.kt` (1.280 LOC)
+
+---
+
+## Decisioni confermate da Alessio (2026-12-07)
+
+| ID | Tema | Scelta confermata | Stato |
+|---|---|---|---|
+| D-01 | Assistente in-app: `FluidAskAria` (PampAI/Aria) vs BYOK locale | **Solo PampAI / Aria** via `FluidAskAria` + `AiAssistClient` (rimozione BYOK/chiavi locali; 27 tool + Tool Card `bus/departures` nel ponte) | Confermata |
+| D-02 | Mappa: `engine-map` (MapLibre 13.7.1 + `FluidMapPostcard`) + `TransitMapHost` specializzato | **Ibrida pulita** (`:engine-map` + `TransitMapHost` su MapLibre 13.7.1 OpenGL ES) | Confermata |
+| D-03 | `engine-account` + `engine-sync` | **Sync E2E** (fermate, linee, posti, routine) + **Luoghi condivisi** + **Tema condiviso** + **4 alias icone adattive** | Confermata |
+| D-04 | `engine-feedback` e `engine-diagnostics` | **Entrambi** (`engine-feedback` con `engine-ink` + `engine-diagnostics`) | Confermata |
+| D-05 | Supporto Tablet (`>= 600 dp`) | **Layout a colonne (`fluidColumns`)**, **navigazione sempre a pillola in basso** (`FluidFloatingTabBar`, niente rail) | Confermata |
+| D-06 | Lingue app (F8.53) | **Italiano coerente** (`LocalFluidLanguage = Italian`) | Confermata |
+| D-07 | Aperti `APERTO.md`: contrasto `RoutePill` (3/12 WCAG) e vetro su etichette mappa | **Scurire leggermente solo pastiglie UI/widget** (`>= 4,5:1` con bianco, tratte mappa invariate); valutare vetro R35 su Tab S9 | Confermata |
+| D-08 | Notifiche proattive nuovi avvisi di servizio critici | **No**: Fase 3 limitata a Live Update navigazione Android 16 + routine + centro notifiche | Confermata |
+
+---
+
+## Richieste / segnalazioni a `Fluid engine v4`
+
+Nessuna richiesta aperta al momento.
+
+---
+
+## Log sessioni
+
+- **2026-12-07** — Audit completo del repository, checkout del submodule `engine/` su R35 (`5616b73c`), lettura integrale di `SKILL.md`, `CHANGELOG.md` (sezione `4.0.0` fino a `F8.157`), `regole.md`, `ADOZIONE.md`, `mappa.md` e schede dei moduli `map`, `widget`, `notify`, `ai-bridge`, `ai-ui-chiedi-ad-aria`, `ai-tool-cards`, `account`, `account-ui`, `sync`, `net`, `feedback`, `diagnostics`. Scritti `PIANO.md` e `STATO.md`; decisioni D-01..D-08 confermate da Alessio.
+- **2026-12-07** — **Fase 0 completata e approvata:** aggiornato submodule `engine` a R35 (`5616b73c`), aggiunti `:engine-vault`, `gradlew text eol=lf`, `FluidTransitTheme` italiano coerente (D-06, inclusi `FluidAppearanceStrings` e `FluidUpdateStrings` su `SettingsTab`), `isNavigationBarContrastEnforced = false` (F8.151), rimossi `FluidHeroMotif` e `LocalLifecycleOwner` deprecati, migrata la rete su `EngineConditions`/`FluidDeviceConditions` con `UpdateCheckCoordinator` per retry su micro-cadute e rientro in volo, e aggiunto Robolectric + Compose UI test (`src/testDebug`, `sdk=35`). Suite `ft-f0-full3` verde al 100% (503/503 test `:app`, `:core-routing`, `:bundler`, `:core-ai`, `lintDebug`, `assembleDebug`, `assembleRelease` R8 29 MB con allineamento 16 KB, `worker` 99/99, `SECRET_HITS=0`). Review indipendenti: GPT-6.2 Sol `xhigh` (3 bloccanti risolti) + Claude Opus 5.5 primario (**Approvata**).

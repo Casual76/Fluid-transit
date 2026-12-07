@@ -26,18 +26,18 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Directions
-import androidx.compose.material.icons.rounded.DirectionsBus
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Place
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.NearMe
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Star
+import dev.antigravity.fluidengine.ui.fluid.icons.ArrowBack
+import dev.antigravity.fluidengine.ui.fluid.icons.AutoAwesome
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.History
+import dev.antigravity.fluidengine.ui.fluid.icons.Home
+import dev.antigravity.fluidengine.ui.fluid.icons.LocationOn
+import dev.antigravity.fluidengine.ui.fluid.icons.Mic
+import dev.antigravity.fluidengine.ui.fluid.icons.Search
+import dev.antigravity.fluidengine.ui.fluid.icons.Star
+import dev.antigravity.fluidtransit.ui.icons.Directions
+import dev.antigravity.fluidtransit.ui.icons.DirectionsBus
+import dev.antigravity.fluidtransit.ui.icons.NearMe
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -199,7 +199,7 @@ fun SearchGlass(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
-                imageVector = if (open) Icons.AutoMirrored.Rounded.ArrowBack else Icons.Rounded.Search,
+                imageVector = if (open) FluidIcons.ArrowBack else FluidIcons.Search,
                 contentDescription = if (open) "Chiudi la ricerca" else null,
                 tint = MaterialTheme.colorScheme.onSurface,
                 // I 48 dp servono solo quando la freccia e' un tasto: a barra
@@ -269,7 +269,7 @@ fun SearchGlass(
                 backdrop = backdrop,
             ) {
                 Icon(
-                    imageVector = if (asking) Icons.Rounded.AutoAwesome else Icons.Rounded.Mic,
+                    imageVector = if (asking) FluidIcons.AutoAwesome else FluidIcons.Mic,
                     contentDescription = if (asking) "Chiedi all'assistente" else "Parla",
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(22.dp),
@@ -395,7 +395,7 @@ fun SearchGlass(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Directions,
+                                    imageVector = FluidIcons.Directions,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(20.dp),
@@ -416,7 +416,7 @@ fun SearchGlass(
                         }
                     }
                     if (saved.isNotEmpty()) {
-                        item { SectionLabel("I tuoi posti", Icons.Rounded.Star) }
+                        item { SectionLabel("I tuoi posti", FluidIcons.Star) }
                         items(saved.size) { i -> SuggestionRow(saved[i], onPick, divider = i > 0) }
                     }
                     if (recents.isNotEmpty()) {
@@ -427,7 +427,7 @@ fun SearchGlass(
                             // toglierlo e' una risposta che non va data.
                             SectionLabel(
                                 "Recenti",
-                                Icons.Rounded.History,
+                                FluidIcons.History,
                                 action = if (onClearRecents != null) "Cancella" else null,
                                 onAction = onClearRecents,
                             )
@@ -435,11 +435,11 @@ fun SearchGlass(
                         items(recents.size) { i -> SuggestionRow(recents[i], onPick, divider = i > 0) }
                     }
                     if (nearby.isNotEmpty()) {
-                        item { SectionLabel("Fermate vicine", Icons.Rounded.NearMe) }
+                        item { SectionLabel("Fermate vicine", FluidIcons.NearMe) }
                         items(nearby.size) { i -> SuggestionRow(nearby[i], onPick, divider = i > 0) }
                     }
                     if (recentLines.isNotEmpty()) {
-                        item { SectionLabel("Linee recenti", Icons.Rounded.History) }
+                        item { SectionLabel("Linee recenti", FluidIcons.History) }
                         items(recentLines.size) { i ->
                             SuggestionRow(recentLines[i], onPick, divider = i > 0)
                         }
@@ -523,19 +523,9 @@ private fun SuggestionRow(s: Suggestion, onPick: (Suggestion) -> Unit, divider: 
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (s.kind == "route") {
-            Text(
+            RoutePill(
                 text = s.title,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-                maxLines = 1,
-                modifier = Modifier
-                    .widthIn(min = 44.dp)
-                    .background(
-                        color = Color(0xFF000000 or s.colorRgb.toLong()),
-                        shape = ContinuousCornerShape(FluidRadius.Small),
-                    )
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                colorRgb = s.colorRgb,
             )
             Text(
                 text = s.subtitle,
@@ -551,10 +541,10 @@ private fun SuggestionRow(s: Suggestion, onPick: (Suggestion) -> Unit, divider: 
             // fermata, un posto, un indirizzo o un tuo salvataggio.
             Icon(
                 imageVector = when (s.kind) {
-                    "stop" -> Icons.Rounded.DirectionsBus
-                    "civic" -> Icons.Rounded.Home
-                    "saved" -> Icons.Rounded.Star
-                    else -> Icons.Rounded.Place
+                    "stop" -> FluidIcons.DirectionsBus
+                    "civic" -> FluidIcons.Home
+                    "saved" -> FluidIcons.Star
+                    else -> FluidIcons.LocationOn
                 },
                 // Detta anche a chi non la vede: con un lettore di schermo la
                 // riga si leggeva col solo nome, e "Piazza Dalmazia" fermata e

@@ -18,11 +18,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Directions
-import androidx.compose.material.icons.rounded.MyLocation
-import androidx.compose.material.icons.rounded.Star
+import dev.antigravity.fluidengine.ui.fluid.icons.Close
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.MyLocation
+import dev.antigravity.fluidengine.ui.fluid.icons.Star
+import dev.antigravity.fluidtransit.ui.icons.Directions
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -122,7 +122,7 @@ fun PlacePanelContent(
             }
         }
         FluidCapsuleAction(
-            icon = Icons.Rounded.Close,
+            icon = FluidIcons.Close,
             contentDescription = "Chiudi",
             onClick = onDismiss,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -139,7 +139,7 @@ fun PlacePanelContent(
         ) {
             FluidGlassButton(
                 text = "Portami qui",
-                leading = { Icon(Icons.Rounded.Directions, contentDescription = null) },
+                leading = { Icon(FluidIcons.Directions, contentDescription = null) },
                 backdrop = backdrop,
                 onClick = onGo,
                 selected = true,
@@ -148,14 +148,14 @@ fun PlacePanelContent(
             if (onRemoveSaved != null) {
                 FluidGlassButton(
                     text = "Rimuovi",
-                    leading = { Icon(Icons.Rounded.Star, contentDescription = null) },
+                    leading = { Icon(FluidIcons.Filled.Star, contentDescription = null) },
                     backdrop = backdrop,
                     onClick = onRemoveSaved,
                 )
             } else {
                 FluidGlassButton(
                     text = "Salva",
-                    leading = { Icon(Icons.Rounded.Star, contentDescription = null) },
+                    leading = { Icon(FluidIcons.Star, contentDescription = null) },
                     backdrop = backdrop,
                     onClick = { saving = true },
                 )
@@ -173,7 +173,7 @@ fun PlacePanelContent(
             ) {
                 FluidGlassButton(
                     text = "Parti da qui",
-                    leading = { Icon(Icons.Rounded.MyLocation, contentDescription = null) },
+                    leading = { Icon(FluidIcons.MyLocation, contentDescription = null) },
                     backdrop = backdrop,
                     onClick = onStartHere,
                     modifier = Modifier.weight(1f),

@@ -133,9 +133,10 @@ private fun PastigliaLinea(
     onClick: Action?,
 ) {
     val larghezza = larghezzaPastiglia(line, layout.compact)
+    val pillRgb = dev.antigravity.fluidtransit.ui.common.RoutePillColor.forWhiteText(colorRgb)
     Box(
         modifier = GlanceModifier
-            .background(ColorProvider(Color(0xFF000000 or colorRgb.toLong())))
+            .background(ColorProvider(Color(0xFF000000 or pillRgb.toLong())))
             .cornerRadius(EngineWidgetShape.Tile)
             .let { if (larghezza != null) it.width(larghezza) else it }
             // Un solo `padding`: i modificatori di Glance sono un insieme di

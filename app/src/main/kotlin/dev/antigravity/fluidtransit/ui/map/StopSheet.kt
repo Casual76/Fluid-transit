@@ -12,13 +12,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.DirectionsBus
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.MyLocation
-import androidx.compose.material.icons.rounded.StarBorder
+import dev.antigravity.fluidengine.ui.fluid.icons.Close
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.MyLocation
+import dev.antigravity.fluidengine.ui.fluid.icons.Star
+import dev.antigravity.fluidtransit.ui.icons.DirectionsBus
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -159,7 +157,7 @@ fun StopPanelContent(
         )
         // La stella dei preferiti: piena quando la fermata e' tua.
         FluidCapsuleAction(
-            icon = if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+            icon = if (isFavorite) FluidIcons.Filled.Star else FluidIcons.Star,
             contentDescription = if (isFavorite) "Togli dai preferiti" else "Salva nei preferiti",
             onClick = onToggleFavorite,
             tint = if (isFavorite) {
@@ -170,7 +168,7 @@ fun StopPanelContent(
             size = 40.dp,
         )
         FluidCapsuleAction(
-            icon = Icons.Rounded.Close,
+            icon = FluidIcons.Close,
             contentDescription = "Chiudi",
             onClick = onDismiss,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -255,7 +253,7 @@ fun StopPanelContent(
         ) {
             FluidGlassButton(
                 text = "Parti da qui",
-                leading = { Icon(Icons.Rounded.MyLocation, contentDescription = null) },
+                leading = { Icon(FluidIcons.MyLocation, contentDescription = null) },
                 backdrop = backdrop,
                 onClick = onStartHere,
                 modifier = Modifier.weight(1f),
@@ -361,7 +359,7 @@ fun StopPanelContent(
                                     grip = FluidPressGrip.YieldsToScroll,
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.DirectionsBus,
+                                        imageVector = FluidIcons.DirectionsBus,
                                         contentDescription = "Vola sul bus della ${row.line}",
                                         // L'accento come gli altri tasti di
                                         // vetro, non il verde dei semafori.

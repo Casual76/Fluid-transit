@@ -1,34 +1,49 @@
 package dev.antigravity.fluidtransit.ui.alerts
 
-import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.antigravity.fluidengine.ui.fluid.FluidSkeletonText
+import androidx.lifecycle.repeatOnLifecycle
+import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
+import dev.antigravity.fluidengine.ui.fluid.FluidColumnsDefaults
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassBadge
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassTabs
+import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
+import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
+import dev.antigravity.fluidengine.ui.fluid.FluidSkeletonText
+import dev.antigravity.fluidengine.ui.fluid.fluidGridItems
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.Refresh
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidScreenMetrics
 import dev.antigravity.fluidengine.ui.theme.FluidEmptyState
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidSectionTitle
@@ -40,6 +55,13 @@ import dev.antigravity.fluidtransit.ui.common.titoloDiSezione
 import dev.antigravity.fluidtransit.ui.map.RoutePill
 import java.time.Instant
 import kotlinx.coroutines.launch
+
+/** Le viste filtro degli avvisi di servizio, selezionabili con [FluidGlassTabs]. */
+internal enum class AlertFilterTab(val label: String) {
+    ALL("Tutti"),
+    MINE("Tue linee"),
+    UPCOMING("Prossimi"),
+}
 
 /**
  * Gli avvisi di servizio, per esteso.
@@ -53,7 +75,9 @@ import kotlinx.coroutines.launch
  *
  * Qui ci sono tutti, con le linee scritte e il periodo detto a parole. Quelli
  * che toccano le tue linee stanno in cima, perche' e' per quelli che si apre
- * questa schermata.
+ * questa schermata; le schede [FluidGlassTabs] con [FluidGlassBadge] permettono
+ * di isolare rapidamente le tue linee o i prossimi giorni, e su tablet
+ * (>= 600 dp, D-05) le schede si dispongono in griglia a due colonne.
  */
 @Composable
 fun AlertsScreen(app: FluidTransitApp, onBack: () -> Unit) {
@@ -206,19 +230,56 @@ fun AlertsScreen(app: FluidTransitApp, onBack: () -> Unit) {
         .filter { it.endEpoch == 0L || it.endEpoch > now }
         .sortedBy { it.startEpoch }
 
+    val tuoi = attivi.filter { a -> a.routeHashes.any { it in mine } }
+    val altri = attivi - tuoi.toSet()
+
+    val availableTabs = remember(mine.isNotEmpty(), futuri.isNotEmpty()) {
+        buildList {
+            add(AlertFilterTab.ALL)
+            if (mine.isNotEmpty()) add(AlertFilterTab.MINE)
+            if (futuri.isNotEmpty()) add(AlertFilterTab.UPCOMING)
+        }
+    }
+    var selectedTab by rememberSaveable { mutableStateOf(AlertFilterTab.ALL) }
+    LaunchedEffect(availableTabs) {
+        if (selectedTab !in availableTabs) selectedTab = AlertFilterTab.ALL
+    }
+    val effectiveTab = if (selectedTab in availableTabs) selectedTab else AlertFilterTab.ALL
+    val filteredCount = when (effectiveTab) {
+        AlertFilterTab.ALL -> attivi.size + futuri.size
+        AlertFilterTab.MINE -> tuoi.size
+        AlertFilterTab.UPCOMING -> futuri.size
+    }
+
+    val metrics = rememberFluidScreenMetrics()
+    val columns = metrics.columns(minColumn = 260.dp, maxColumns = 2)
+    val ambient = remember { FluidAmbient(tone = FluidHeroTone.Primary) }
+
     FluidScreen(
         title = "Avvisi",
         subtitle = "Deviazioni, scioperi e lavori dichiarati dal gestore",
         onBack = onBack,
         isRefreshing = refreshing,
         onRefresh = riprova,
+        ambient = ambient,
+        metrics = metrics,
+        contentMaxWidth = FluidColumnsDefaults.WideContentMaxWidth,
+        toolbar = {
+            button(
+                id = "refresh",
+                icon = FluidIcons.Refresh,
+                label = "Aggiorna avvisi",
+                enabled = !refreshing,
+                onClick = riprova,
+            )
+        },
     ) {
         if (esito == null) {
             // Le sagome di quello che sta arrivando, invece di una rotellina
             // in mezzo a una pagina bianca: gli avvisi ci mettono qualche
             // secondo a scaricarsi, e per tutto quel tempo la schermata non
             // diceva nemmeno che forma avra'.
-            item {
+            item(key = "alerts-loading") {
                 Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
                     FluidSkeletonText(lines = 3)
                     FluidSkeletonText(lines = 2)
@@ -228,7 +289,7 @@ fun AlertsScreen(app: FluidTransitApp, onBack: () -> Unit) {
             return@FluidScreen
         }
         if (alerts == null) {
-            item {
+            item(key = "alerts-error") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     FluidEmptyState(
                         title = AlertText.UNAVAILABLE_TITLE,
@@ -243,13 +304,14 @@ fun AlertsScreen(app: FluidTransitApp, onBack: () -> Unit) {
                         onClick = riprova,
                         style = FluidButtonStyle.Tinted,
                         loading = refreshing,
+                        grip = FluidPressGrip.YieldsToScroll,
                     )
                 }
             }
             return@FluidScreen
         }
         vecchiDa?.let { da ->
-            item {
+            item(key = "alerts-stale") {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         // Mentre riprova il testo cambia: e' una regione viva,
@@ -267,12 +329,13 @@ fun AlertsScreen(app: FluidTransitApp, onBack: () -> Unit) {
                         onClick = riprova,
                         style = FluidButtonStyle.Plain,
                         loading = refreshing,
+                        grip = FluidPressGrip.YieldsToScroll,
                     )
                 }
             }
         }
         if (attivi.isEmpty() && futuri.isEmpty()) {
-            item {
+            item(key = "alerts-empty") {
                 FluidEmptyState(
                     title = "Nessun avviso in corso",
                     detail = "Quando il gestore dichiara una deviazione, uno sciopero " +
@@ -282,39 +345,110 @@ fun AlertsScreen(app: FluidTransitApp, onBack: () -> Unit) {
             return@FluidScreen
         }
 
-        val tuoi = attivi.filter { a -> a.routeHashes.any { it in mine } }
-        val altri = attivi - tuoi.toSet()
+        if (availableTabs.size > 1) {
+            item(key = "alerts-filter-tabs") {
+                AlertsFilterBar(
+                    tabs = availableTabs,
+                    selected = effectiveTab,
+                    count = filteredCount,
+                    onSelect = { selectedTab = it },
+                )
+            }
+        }
 
-        if (tuoi.isNotEmpty()) {
-            item {
-                FluidSectionTitle(
-                    eyebrow = "Avvisi",
-                    title = "Sulle tue linee",
-                    modifier = Modifier.titoloDiSezione(),
-                )
+        when (effectiveTab) {
+            AlertFilterTab.MINE -> {
+                if (tuoi.isEmpty()) {
+                    item(key = "alerts-mine-empty") {
+                        FluidEmptyState(
+                            title = "Nessun avviso sulle tue linee",
+                            detail = "Le linee dei tuoi preferiti non hanno deviazioni o scioperi in corso.",
+                        )
+                    }
+                } else {
+                    item(key = "header-mine-only") {
+                        FluidSectionTitle(
+                            eyebrow = "Avvisi",
+                            title = "Sulle tue linee",
+                            modifier = Modifier.titoloDiSezione(),
+                        )
+                    }
+                    alertItems("tuoi", tuoi, linee, now, mine, columns)
+                }
             }
-            alertItems("tuoi", tuoi, linee, now, mine)
-        }
-        if (altri.isNotEmpty()) {
-            item {
-                FluidSectionTitle(
-                    eyebrow = "Avvisi",
-                    title = if (tuoi.isEmpty()) "In corso" else "Sul resto della rete",
-                    modifier = Modifier.titoloDiSezione(),
-                )
+
+            AlertFilterTab.UPCOMING -> {
+                item(key = "header-upcoming-only") {
+                    FluidSectionTitle(
+                        eyebrow = "Avvisi",
+                        title = "Nei prossimi giorni",
+                        modifier = Modifier.titoloDiSezione(),
+                    )
+                }
+                alertItems("futuri", futuri, linee, now, mine, columns)
             }
-            alertItems("altri", altri, linee, now, mine)
-        }
-        if (futuri.isNotEmpty()) {
-            item {
-                FluidSectionTitle(
-                    eyebrow = "Avvisi",
-                    title = "Nei prossimi giorni",
-                    modifier = Modifier.titoloDiSezione(),
-                )
+
+            AlertFilterTab.ALL -> {
+                if (tuoi.isNotEmpty()) {
+                    item(key = "header-tuoi") {
+                        FluidSectionTitle(
+                            eyebrow = "Avvisi",
+                            title = "Sulle tue linee",
+                            modifier = Modifier.titoloDiSezione(),
+                        )
+                    }
+                    alertItems("tuoi", tuoi, linee, now, mine, columns)
+                }
+                if (altri.isNotEmpty()) {
+                    item(key = "header-altri") {
+                        FluidSectionTitle(
+                            eyebrow = "Avvisi",
+                            title = if (tuoi.isEmpty()) "In corso" else "Sul resto della rete",
+                            modifier = Modifier.titoloDiSezione(),
+                        )
+                    }
+                    alertItems("altri", altri, linee, now, mine, columns)
+                }
+                if (futuri.isNotEmpty()) {
+                    item(key = "header-futuri") {
+                        FluidSectionTitle(
+                            eyebrow = "Avvisi",
+                            title = "Nei prossimi giorni",
+                            modifier = Modifier.titoloDiSezione(),
+                        )
+                    }
+                    alertItems("futuri", futuri, linee, now, mine, columns)
+                }
             }
-            alertItems("futuri", futuri, linee, now, mine)
         }
+    }
+}
+
+/** Barra filtro R35 con [FluidGlassTabs] e contatore [FluidGlassBadge]. */
+@Composable
+internal fun AlertsFilterBar(
+    tabs: List<AlertFilterTab>,
+    selected: AlertFilterTab,
+    count: Int,
+    onSelect: (AlertFilterTab) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        FluidGlassTabs(
+            options = tabs,
+            selected = selected,
+            onSelect = onSelect,
+            modifier = Modifier.weight(1f, fill = false),
+            label = { it.label },
+        )
+        FluidGlassBadge(
+            count = count,
+            contentDescription = if (count == 1) "1 avviso" else "$count avvisi",
+        )
     }
 }
 
@@ -322,38 +456,56 @@ fun AlertsScreen(app: FluidTransitApp, onBack: () -> Unit) {
 private const val PROSSIMI_GIORNI = 14
 
 /**
- * Un avviso per elemento della lista, non tutti in uno, e una scheda sua.
+ * Un avviso per elemento della lista (o cella della griglia su tablet), non
+ * tutti in uno, e una scheda sua.
  *
  * Stavano tutti dentro un solo elemento, cioe' la lista pigra non era pigra:
  * aprendo la schermata si componevano insieme tutte le schede, un centinaio
  * nei giorni di sciopero, prima di mostrare la prima.
  *
  * Il primo tentativo li aveva tagliati in pezzi di un gruppo solo
- * ([dev.antigravity.fluidengine.ui.theme.FluidGroupSegment]), ma il pezzo non
- * richiude da se' lo spazio che la lista mette fra un elemento e l'altro:
- * ne uscivano lastre staccate da 14 dp, con gli angoli vivi verso il vuoto e
- * i divisori tagliati via dal bordo aperto. Una scheda per avviso, invece, fa
- * di quello spazio la separazione fra una scheda e l'altra.
+ * (`FluidGroupSegment`), ma il pezzo non richiude da se' lo spazio che la lista
+ * mette fra un elemento e l'altro: ne uscivano lastre staccate da 14 dp, con gli
+ * angoli vivi verso il vuoto e i divisori tagliati via dal bordo aperto. Una
+ * scheda per avviso, invece, fa di quello spazio la separazione fra una scheda
+ * e l'altra.
  */
-private fun androidx.compose.foundation.lazy.LazyListScope.alertItems(
+private fun LazyListScope.alertItems(
     section: String,
     alerts: List<GtfsRtLite.RtAlert>,
     linee: Map<Long, Pair<String, Int>>,
     nowEpoch: Long,
     mine: Set<Long>,
+    columns: Int,
 ) {
-    items(
-        count = alerts.size,
-        key = { i -> "$section-$i-${alerts[i].header.hashCode()}-${alerts[i].startEpoch}" },
-    ) { i ->
-        FluidListGroup {
-            AlertCard(alerts[i], linee, nowEpoch, mine)
+    // Chiavi stabili sul contenuto dell'avviso (disambiguate solo per veri duplicati),
+    // cosi' espansioni e stato salvabile restano agganciati all'avviso giusto anche
+    // quando un altro avviso viene inserito o scade prima in lista — incluse le righe
+    // a due colonne su tablet dove una cella puo' scorrere da destra a sinistra.
+    val seen = HashMap<String, Int>(alerts.size)
+    val keyed = alerts.map { a ->
+        val base = "$section-${a.header.hashCode()}-${a.description.hashCode()}-${a.startEpoch}-${a.endEpoch}-${a.routeHashes.hashCode()}"
+        val dup = seen.getOrDefault(base, 0)
+        seen[base] = dup + 1
+        val key = if (dup == 0) base else "$base#$dup"
+        key to a
+    }
+    fluidGridItems(
+        items = keyed,
+        columns = columns,
+        key = { (alertKey, _) -> alertKey },
+    ) { (alertKey, alert) ->
+        key(alertKey) {
+            FluidListGroup {
+                AlertCard(alertKey, alert, linee, nowEpoch, mine)
+            }
         }
     }
 }
 
 @Composable
 private fun AlertCard(
+    alertKey: String,
     alert: GtfsRtLite.RtAlert,
     /** hash della linea -> (nome, colore), costruita una volta fuori dalla UI. */
     nomiLinee: Map<Long, Pair<String, Int>>,
@@ -402,11 +554,11 @@ private fun AlertCard(
             // toglie proprio il pezzo che serve. Quindi: sei righe, e chi
             // vuole legge il resto.
             //
-            // Salvato, non solo ricordato: da quando ogni avviso e' un elemento
-            // suo della lista, uscendo dallo schermo la scheda si scompone, e
-            // tornandoci l'avviso aperto si era richiuso sotto il dito. La
-            // chiave dell'elemento basta a tenerli distinti.
-            var aperto by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+            // Salvato, non solo ricordato, e legato ad [alertKey]: da quando
+            // ogni avviso e' un elemento suo della lista (o cella di griglia su
+            // tablet), uscendo dallo schermo la scheda si scompone, e tornandoci
+            // l'avviso aperto si era richiuso sotto il dito.
+            var aperto by rememberSaveable(alertKey, key = "$alertKey:aperto") { mutableStateOf(false) }
             // "Leggi tutto" compare se il testo e' stato DAVVERO tagliato.
             //
             // Prima la porta si apriva sopra i 240 caratteri, ma il taglio e'
@@ -415,7 +567,7 @@ private fun AlertCard(
             // righe finiva con i puntini e nessun modo di aprirlo — visto
             // sull'emulatore, "Fermata spostata per lavori" tagliato a
             // meta' di "a causa di lav...".
-            var troncato by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+            var troncato by rememberSaveable(alertKey, key = "$alertKey:troncato") { mutableStateOf(false) }
             Spacer(Modifier.height(6.dp))
             Text(
                 text = corpo,

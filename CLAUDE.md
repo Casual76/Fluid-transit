@@ -85,12 +85,14 @@ non scorre. Un pulsante ripetuto su ogni riga (il "vola sul bus" di
 e della corsa) passa `grip = FluidPressGrip.YieldsToScroll`; la mappa ha il
 pan, quindi `FluidBackSwipe.EdgeOnly`.
 
-**Lo stato salvabile delle schede lo tiene la shell, non l'host delle pagine.**
-`FluidPageHost` butta il suo quando una pagina lascia la pila, e la mappa
-tornerebbe al punto di partenza a ogni giro su Oggi: per questo ogni pagina e'
-dentro `tabState.SaveableStateProvider` di `AppShell`. Le pagine sotto un'altra
-restano composte ma col ciclo di vita fermo a `CREATED`: la mappa ascolta quello
-e va in pausa da sola.
+**Le quattro schede restano vive dentro `FluidTabPages`, non nella pila di `FluidPageHost`.**
+`FluidPageHost` ospita la radice fissa `RouteTabsRoot` piu' le sole schermate di
+dettaglio sopra le schede (`RouteAlerts`, `RouteDataStatus`). Dentro la radice,
+`FluidTabPages` (senza `step` laterale, handover F8.58 in un fotogramma) tiene
+composte le schede visitate con lo stato preservato e il ciclo di vita di quelle
+nascoste fermo a `CREATED`: la `MapView` ascolta quello e va in pausa da sola
+senza rimbalzi `START`/`RESUME`, mentre i suoi cicli periodici usano
+`repeatOnLifecycle(STARTED)` per fermarsi quando si cambia scheda.
 
 **Solo `arm64-v8a` e `armeabi-v7a`.** Le due ABI x86 di MapLibre pesavano 22,5
 dei 50 MB dell'APK e servono solo agli emulatori, che usano la build di debug.

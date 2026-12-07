@@ -9,7 +9,6 @@ import dev.antigravity.fluidengine.net.EngineNetworkDefaults
 import dev.antigravity.fluidengine.update.AndroidAppUpdateInstaller
 import dev.antigravity.fluidengine.update.EngineAppUpdater
 import dev.antigravity.fluidengine.update.UpdateSource
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -159,8 +158,8 @@ class UpdateHolder(
  *
  * Risolve due casi reali della tenuta offline (2,5 s in `EngineNetwork.steady`):
  * 1. Se la rete ritorna mentre un controllo e' ancora in volo, il segnale viene
- *    memorizzato in [retryOnNetworkReturn] e rilanciato appena il volo fallito
- *    termina invece di essere scartato dal guard atomico.
+ *    memorizzato in `retryPending` sotto [stateLock] e rilanciato appena il
+ *    volo fallito termina invece di essere scartato dal guard atomico.
  * 2. Se una micro-caduta piu' corta della tenuta fa fallire la richiesta senza
  *    che `online` scenda mai a `false`, dopo [microDropRetryMs] (appena oltre
  *    la tenuta) si esegue un solo nuovo tentativo se la rete risulta ancora su.
@@ -195,9 +194,9 @@ internal class UpdateCheckCoordinator(
 
     val lastCheckedAtMillis: Long? get() = lastCheckAtMs
 
-    private val retryOnNetworkReturn = AtomicBoolean(false)
-
-    private val microRetryLock = Any()
+    private val stateLock = Any()
+    private var inFlight = false
+    private var retryPending = false
     private var microRetryJob: Job? = null
 
     fun checkIfDue(clearInstallError: () -> Unit = {}) {
@@ -207,83 +206,126 @@ internal class UpdateCheckCoordinator(
     }
 
     fun onNetworkReturned(clearInstallError: () -> Unit = {}) {
-        cancelMicroRetry()
-        // Se un controllo e' gia' in volo, conserviamo l'evento di ritorno rete:
-        // se quel giro fallisce perche' era partito mentre la rete cadeva,
-        // ripartira' subito al suo termine invece di andare perduto.
-        if (_checking.value) {
-            retryOnNetworkReturn.set(true)
-            return
+        val shouldStartNow: Boolean
+        val allowMicro: Boolean
+        synchronized(stateLock) {
+            microRetryJob?.cancel()
+            microRetryJob = null
+            // Se un controllo e' gia' in volo, salviamo il segnale sotto lo
+            // stesso lock del `finally`: nessuna finestra aperta tra fine di un
+            // giro e inizio di uno nuovo.
+            if (inFlight) {
+                retryPending = true
+                return
+            }
+            when {
+                !lastCheckOk && lastCheckAtMs != null -> {
+                    shouldStartNow = true
+                    allowMicro = false
+                }
+                UpdateCheckPolicy.due(lastCheckAtMs, lastCheckOk, nowMs()) -> {
+                    shouldStartNow = true
+                    allowMicro = true
+                }
+                else -> {
+                    shouldStartNow = false
+                    allowMicro = false
+                }
+            }
+            if (shouldStartNow) {
+                inFlight = true
+                retryPending = false
+                _checking.value = true
+            }
         }
-        if (!lastCheckOk && lastCheckAtMs != null) {
-            check(allowMicroRetry = false, clearInstallError = clearInstallError)
-            return
-        }
-        if (UpdateCheckPolicy.due(lastCheckAtMs, lastCheckOk, nowMs())) {
-            check(allowMicroRetry = true, clearInstallError = clearInstallError)
-        }
+        if (shouldStartNow) launchCheckLoop(initialAllowMicroRetry = allowMicro, clearInstallError = clearInstallError)
     }
 
     fun check(
         allowMicroRetry: Boolean = true,
         clearInstallError: () -> Unit = {},
     ) {
-        cancelMicroRetry()
-        // Un solo controllo alla volta, in modo atomico: all'avvio lo chiedono
-        // l'Application, il ritorno in primo piano e il ritorno della rete
-        // quasi nello stesso istante.
-        if (!_checking.compareAndSet(false, true)) return
-        scope.launch(ioDispatcher) {
-            var failed = false
-            try {
-                clearInstallError()
-                awaitNetwork()
-                val channel = channelProvider()
-                performCheck(channel)
-                    .onSuccess {
-                        if (it?.version != _available.value?.version) {
-                            _capsuleDismissed.value = false
-                        }
-                        _available.value = it
-                        _lastError.value = null
-                        lastCheckOk = true
-                    }
-                    .onFailure {
-                        _lastError.value = it.message.orEmpty()
-                        lastCheckOk = false
-                        failed = true
-                    }
-                lastCheckAtMs = nowMs()
-            } finally {
-                _checking.value = false
-                if (retryOnNetworkReturn.getAndSet(false) && failed) {
-                    check(allowMicroRetry = false, clearInstallError = clearInstallError)
-                } else if (failed && allowMicroRetry && isOnline()) {
-                    scheduleMicroRetry(clearInstallError)
-                }
-            }
-        }
-    }
-
-    private fun scheduleMicroRetry(clearInstallError: () -> Unit) {
-        synchronized(microRetryLock) {
-            microRetryJob?.cancel()
-            microRetryJob = scope.launch(ioDispatcher) {
-                delay(microDropRetryMs)
-                // Se la rete e' ancora su dopo la finestra di tenuta, si trattava
-                // di una micro-caduta assorbita da EngineNetwork.steady: riproviamo
-                // una sola volta senza aspettare i due minuti di UpdateCheckPolicy.
-                if (!lastCheckOk && isOnline()) {
-                    check(allowMicroRetry = false, clearInstallError = clearInstallError)
-                }
-            }
-        }
-    }
-
-    private fun cancelMicroRetry() {
-        synchronized(microRetryLock) {
+        synchronized(stateLock) {
             microRetryJob?.cancel()
             microRetryJob = null
+            if (inFlight) return
+            inFlight = true
+            retryPending = false
+            _checking.value = true
+        }
+        launchCheckLoop(initialAllowMicroRetry = allowMicroRetry, clearInstallError = clearInstallError)
+    }
+
+    private fun launchCheckLoop(
+        initialAllowMicroRetry: Boolean,
+        clearInstallError: () -> Unit,
+    ) {
+        scope.launch(ioDispatcher) {
+            var allowMicro = initialAllowMicroRetry
+            while (true) {
+                var failed = false
+                try {
+                    clearInstallError()
+                    awaitNetwork()
+                    val channel = channelProvider()
+                    performCheck(channel)
+                        .onSuccess {
+                            if (it?.version != _available.value?.version) {
+                                _capsuleDismissed.value = false
+                            }
+                            _available.value = it
+                            _lastError.value = null
+                            lastCheckOk = true
+                        }
+                        .onFailure {
+                            _lastError.value = it.message.orEmpty()
+                            lastCheckOk = false
+                            failed = true
+                        }
+                    lastCheckAtMs = nowMs()
+                } catch (e: CancellationException) {
+                    synchronized(stateLock) {
+                        inFlight = false
+                        retryPending = false
+                        _checking.value = false
+                    }
+                    throw e
+                } catch (t: Throwable) {
+                    _lastError.value = t.message.orEmpty()
+                    lastCheckOk = false
+                    failed = true
+                    lastCheckAtMs = nowMs()
+                }
+                val continueRetry = synchronized(stateLock) {
+                    val pending = retryPending
+                    retryPending = false
+                    if (pending && failed) {
+                        true
+                    } else {
+                        inFlight = false
+                        _checking.value = false
+                        if (failed && allowMicro && isOnline()) {
+                            scheduleMicroRetryLocked(clearInstallError)
+                        }
+                        false
+                    }
+                }
+                if (!continueRetry) return@launch
+                allowMicro = false
+            }
+        }
+    }
+
+    private fun scheduleMicroRetryLocked(clearInstallError: () -> Unit) {
+        microRetryJob?.cancel()
+        microRetryJob = scope.launch(ioDispatcher) {
+            delay(microDropRetryMs)
+            // Se la rete e' ancora su dopo la finestra di tenuta, si trattava
+            // di una micro-caduta assorbita da EngineNetwork.steady: riproviamo
+            // una sola volta senza aspettare i due minuti di UpdateCheckPolicy.
+            if (!lastCheckOk && isOnline()) {
+                check(allowMicroRetry = false, clearInstallError = clearInstallError)
+            }
         }
     }
 

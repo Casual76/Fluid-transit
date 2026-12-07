@@ -5,45 +5,55 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Map
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalHost
-import dev.antigravity.fluidengine.ui.fluid.FluidNotificationHost
-import dev.antigravity.fluidengine.ui.fluid.FluidScrollToTopBus
+import androidx.lifecycle.repeatOnLifecycle
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingTabBar
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingTabBarDefaults
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingTabBarInlineBehavior
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalHost
+import dev.antigravity.fluidengine.ui.fluid.FluidNotificationHost
+import dev.antigravity.fluidengine.ui.fluid.FluidScrollToTopBus
+import dev.antigravity.fluidengine.ui.fluid.FluidSelectHost
+import dev.antigravity.fluidengine.ui.fluid.FluidTabBadge
 import dev.antigravity.fluidengine.ui.fluid.FluidTabItem
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidGlassModalHostState
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidNotificationHostState
 import dev.antigravity.fluidengine.ui.fluid.ProvideFluidChrome
 import dev.antigravity.fluidengine.ui.fluid.fluidGlassModalObscured
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.Map
+import dev.antigravity.fluidengine.ui.fluid.icons.Settings
+import dev.antigravity.fluidengine.ui.fluid.icons.Star
+import dev.antigravity.fluidengine.ui.fluid.icons.WbSunny
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidChromeController
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidFloatingTabBarScrollConnection
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassModalHostState
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidNotificationHostState
-import dev.antigravity.fluidengine.ui.fluid.rememberFluidFloatingTabBarScrollConnection
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidSelectHostState
 import dev.antigravity.fluidengine.ui.fluid.rememberGlassBackdrop
+import dev.antigravity.fluidengine.ui.fluidphysics.FluidMorphMenuHost
+import dev.antigravity.fluidengine.ui.fluidphysics.LocalFluidMorphMenuState
+import dev.antigravity.fluidengine.ui.fluidphysics.rememberFluidMorphMenuState
 import dev.antigravity.fluidengine.ui.page.FluidBackSwipe
 import dev.antigravity.fluidengine.ui.page.FluidPageHost
 import dev.antigravity.fluidengine.ui.page.FluidPageTransition
-import dev.antigravity.fluidengine.ui.page.FluidPeerMove
+import dev.antigravity.fluidengine.ui.page.FluidTabPages
 import dev.antigravity.fluidtransit.FluidTransitApp
 import dev.antigravity.fluidtransit.data.bundle.BundleManager.BundleState
+import dev.antigravity.fluidtransit.data.rt.GtfsRtLite
+import dev.antigravity.fluidtransit.routing.AlertText
 import dev.antigravity.fluidtransit.ui.favorites.FavoritesTab
 import dev.antigravity.fluidtransit.ui.map.MapIntent
 import dev.antigravity.fluidtransit.ui.map.MapScreen
@@ -52,11 +62,20 @@ import dev.antigravity.fluidtransit.ui.settings.DataStatusScreen
 import dev.antigravity.fluidtransit.ui.settings.SettingsTab
 import dev.antigravity.fluidtransit.ui.today.TodayTab
 import dev.antigravity.fluidtransit.ui.welcome.WelcomeScreen
+import java.time.Instant
+import kotlinx.coroutines.delay
 
 internal const val RouteMap = "map"
 internal const val RouteToday = "today"
 internal const val RouteFavorites = "favorites"
 internal const val RouteSettings = "settings"
+
+/**
+ * Radice delle quattro schede nella pila di [FluidPageHost]: tiene vive tutte le
+ * schede tramite [FluidTabPages] mentre le schermate di dettaglio ([RouteDataStatus],
+ * [RouteAlerts]) vi si impilano sopra con il back-swipe.
+ */
+internal const val RouteTabsRoot = "tabs-root"
 
 /**
  * Lo stato dei dati: non e' una scheda, sta sopra a quella che c'e'.
@@ -70,35 +89,68 @@ internal const val RouteDataStatus = "data-status"
 /** Gli avvisi di servizio: come lo stato dei dati, sopra la scheda che c'e'. */
 internal const val RouteAlerts = "alerts"
 
-private val Tabs = listOf(
-    FluidTabItem(route = RouteMap, label = "Mappa", icon = Icons.Rounded.Map),
-    FluidTabItem(route = RouteToday, label = "Oggi", icon = Icons.Rounded.WbSunny),
-    FluidTabItem(route = RouteFavorites, label = "Preferiti", icon = Icons.Rounded.Star),
-    FluidTabItem(route = RouteSettings, label = "Impostazioni", icon = Icons.Rounded.Settings),
+/**
+ * Conta solo gli avvisi ATTIVI adesso che toccano almeno una delle linee
+ * preferite dell'utente (`mine`): esclude sia gli avvisi futuri sia quelli
+ * generici di rete senza linee dichiarate.
+ */
+internal fun countActivePersonalAlerts(
+    alerts: List<GtfsRtLite.RtAlert>,
+    mine: Set<Long>,
+    nowEpoch: Long,
+): Int {
+    if (mine.isEmpty() || alerts.isEmpty()) return 0
+    return alerts.count { a ->
+        a.routeHashes.any { it in mine } && AlertText.active(a.startEpoch, a.endEpoch, nowEpoch)
+    }
+}
+
+/** Le quattro schede della pillola in basso (sempre in basso, anche su tablet: D-05). */
+internal fun shellTabs(todayAlertCount: Int = 0): List<FluidTabItem> = listOf(
+    FluidTabItem(
+        route = RouteMap,
+        label = "Mappa",
+        icon = FluidIcons.Map,
+        filledIcon = FluidIcons.Filled.Map,
+    ),
+    FluidTabItem(
+        route = RouteToday,
+        label = "Oggi",
+        icon = FluidIcons.WbSunny,
+        filledIcon = FluidIcons.Filled.WbSunny,
+        badge = if (todayAlertCount > 0) {
+            FluidTabBadge(
+                count = todayAlertCount,
+                contentDescription = if (todayAlertCount == 1) "1 avviso sulle tue linee" else "$todayAlertCount avvisi sulle tue linee",
+            )
+        } else {
+            null
+        },
+    ),
+    FluidTabItem(
+        route = RouteFavorites,
+        label = "Preferiti",
+        icon = FluidIcons.Star,
+        filledIcon = FluidIcons.Filled.Star,
+    ),
+    FluidTabItem(
+        route = RouteSettings,
+        label = "Impostazioni",
+        icon = FluidIcons.Settings,
+        filledIcon = FluidIcons.Filled.Settings,
+    ),
 )
 
 /** L'ordine delle schede nella barra. */
-internal val TabRoutes = Tabs.map { it.route }
+internal val TabRoutes = listOf(RouteMap, RouteToday, RouteFavorites, RouteSettings)
 
 /**
- * Il passo laterale fra due schede, nel verso in cui stanno nella barra: positivo se [to] sta dopo
- * [from], negativo se sta prima, zero se una delle due non e' una scheda (una pagina sopra le
- * schede non e' pari a niente: si apre da destra e si chiude col dito) o se sono la stessa.
+ * La pila delle pagine in [FluidPageHost]: la radice [RouteTabsRoot] (che ospita
+ * tutte e quattro le schede vive in [FluidTabPages]), e sopra di lei — se c'e' —
+ * lo stato dei dati o gli avvisi. Le schede non si impilano mai l'una sull'altra:
+ * cambiare scheda non tocca la pila e il tasto Indietro non e' una cronologia.
  */
-internal fun tabStep(from: String, to: String): Int {
-    val a = TabRoutes.indexOf(from)
-    val b = TabRoutes.indexOf(to)
-    return if (a < 0 || b < 0) 0 else b - a
-}
-
-private val TabOrder = FluidPeerMove<String> { from, to -> tabStep(from, to) }
-
-/**
- * La pila delle pagine: la scheda, e sopra di lei (se c'e') lo stato dei dati o gli avvisi. Le
- * schede non si impilano mai l'una sull'altra: cambiare scheda sostituisce la radice, e il tasto
- * Indietro non e' una cronologia.
- */
-internal fun shellStack(route: String, above: String?): List<String> = listOfNotNull(route, above)
+internal fun pageHostStack(above: String?): List<String> = listOfNotNull(RouteTabsRoot, above)
 
 /**
  * La radice: benvenuto finche' il bundle non c'e', poi la shell.
@@ -116,26 +168,62 @@ fun AppRoot(app: FluidTransitApp) {
 }
 
 /**
- * La shell dell'app: contenuto + tab bar in vetro, cablata come il sample
- * dell'engine — chrome, modali e notifiche fratelli del contenuto, tutti
- * sullo stesso backdrop attivo.
+ * La shell dell'app: schede vive in [FluidTabPages] + pila delle schermate di
+ * dettaglio in [FluidPageHost] + pillola fluttuante sempre in basso (D-05), con
+ * tutti gli host Liquid Glass 4.0 (modali, menu morph, select gooey, notifiche)
+ * alla radice sullo stesso backdrop attivo.
  */
 @Composable
 private fun AppShell(app: FluidTransitApp) {
     var route by rememberSaveable { mutableStateOf(RouteMap) }
 
-    /** Una schermata sopra le schede, o niente. Oggi solo lo stato dei dati. */
+    /** Una schermata sopra le schede (stato dei dati o avvisi), o niente. */
     var above by rememberSaveable { mutableStateOf<String?>(null) }
 
-    /**
-     * Lo stato salvabile di ogni scheda, tenuto da parte mentre un'altra e'
-     * davanti. Senza, il `when` qui sotto e' uno scambio secco: la scheda che
-     * esce viene smontata e tutto il suo `rememberSaveable` sparisce. Sulla
-     * mappa si vedeva bene — bastava un giro su Oggi e al ritorno la camera
-     * era tornata al punto di partenza, col pannello chiuso, i filtri
-     * azzerati e la ricerca svuotata.
-     */
-    val tabState = rememberSaveableStateHolder()
+    // Avvisi attivi sulle linee preferite, calcolati alla radice della shell:
+    // cosi' il badge su Oggi e' subito aggiornato anche prima di aprire la scheda
+    // Oggi e non si congela quando si resta su Mappa, Preferiti o Impostazioni.
+    val bundleState by app.bundleManager.state.collectAsStateWithLifecycle()
+    val ready = bundleState as? BundleState.Ready
+    val favVersion by app.favorites.version.collectAsStateWithLifecycle()
+    val mine = remember(favVersion, ready?.buildId) {
+        val reader = ready?.reader
+        val stopIndexes = if (reader == null) {
+            emptyList()
+        } else {
+            app.favorites.stops().mapNotNull { fav ->
+                fav.idHashHex.toULongOrNull(16)?.toLong()
+                    ?.let { reader.findStopByIdHash(it) }
+                    ?.takeIf { it >= 0 }
+            }
+        }
+        dev.antigravity.fluidtransit.data.favorites.MyRoutes.hashes(
+            reader = reader,
+            starredRoutes = app.favorites.routes()
+                .mapNotNull { it.idHashHex.toULongOrNull(16)?.toLong() }
+                .toSet(),
+            starredStops = stopIndexes,
+        )
+    }
+    var rawAlerts by remember { mutableStateOf<List<GtfsRtLite.RtAlert>>(emptyList()) }
+    val shellLifecycle = LocalLifecycleOwner.current
+    LaunchedEffect(mine.isNotEmpty()) {
+        if (mine.isEmpty()) {
+            rawAlerts = emptyList()
+            return@LaunchedEffect
+        }
+        shellLifecycle.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                app.realtime.fetchAlertsOrNull(force = false)?.let { rawAlerts = it }
+                delay(dev.antigravity.fluidtransit.data.rt.RealtimeClient.ALERTS_POLL_MS)
+            }
+        }
+    }
+    val clock = remember { dev.antigravity.fluidtransit.data.time.UiClock.ticks() }
+    val nowEpoch by clock.collectAsStateWithLifecycle(initialValue = Instant.now().epochSecond)
+    val todayAlertCount = remember(rawAlerts, mine, nowEpoch) {
+        countActivePersonalAlerts(rawAlerts, mine, nowEpoch)
+    }
 
     // La modalita' linea della mappa prende il posto della tab bar: quando
     // il suo pannello ridotto e' giu', la barra si sfila con lui.
@@ -144,9 +232,9 @@ private fun AppShell(app: FluidTransitApp) {
     // Le richieste alla mappa dalle altre schede: si cambia scheda e la
     // mappa consuma l'intento appena pronta.
     var mapIntent by remember {
-        mutableStateOf<dev.antigravity.fluidtransit.ui.map.MapIntent?>(null)
+        mutableStateOf<MapIntent?>(null)
     }
-    val openOnMap: (dev.antigravity.fluidtransit.ui.map.MapIntent) -> Unit = {
+    val openOnMap: (MapIntent) -> Unit = {
         mapIntent = it
         above = null
         route = RouteMap
@@ -156,7 +244,7 @@ private fun AppShell(app: FluidTransitApp) {
     // Si consuma qui e non in MainActivity perche' e' qui che si sa cosa
     // c'e' — le schede, la mappa, il pianificatore.
     val pendingLink by app.pendingLink.collectAsStateWithLifecycle()
-    androidx.compose.runtime.LaunchedEffect(pendingLink) {
+    LaunchedEffect(pendingLink) {
         when (val link = pendingLink) {
             null -> return@LaunchedEffect
             is Deeplink.Stop -> openOnMap(MapIntent.Stop(link.idHashHex, link.name))
@@ -173,7 +261,7 @@ private fun AppShell(app: FluidTransitApp) {
                         dev.antigravity.fluidtransit.data.routines.Routines
                             .journeyIntent(
                                 r,
-                                java.time.Instant.now().epochSecond,
+                                Instant.now().epochSecond,
                                 link.epochDay?.let { runCatching { java.time.LocalDate.ofEpochDay(it) }.getOrNull() },
                             ),
                     )
@@ -198,6 +286,7 @@ private fun AppShell(app: FluidTransitApp) {
         }
         app.pendingLink.value = null
     }
+
     /**
      * Indietro: una regola sola, sempre la stessa.
      *
@@ -211,10 +300,10 @@ private fun AppShell(app: FluidTransitApp) {
      * esattamente il genere di cosa che si impara a non fidarsi. Qui la
      * frase e' una: Indietro riporta alla mappa, e dalla mappa si esce.
      *
-     * Dalla 3.0 la prima meta' ("chiude cio' che sta sopra") e' dell'host
-     * delle pagine: il suo back, dal dito o dal sistema, accorcia la pila e
-     * chiama `onBack`. Resta qui la seconda: da una scheda si torna alla
-     * Mappa, che non e' una pagina sopra ma un passo laterale.
+     * La prima meta' ("chiude cio' che sta sopra") e' dell'host delle pagine:
+     * il suo back, dal dito o dal sistema, accorcia la pila e chiama `onBack`.
+     * Resta qui la seconda: da una scheda si torna alla Mappa, che non e' una
+     * pagina sopra ma la scheda principale di [FluidTabPages].
      *
      * I pannelli della mappa, la ricerca e il pianificatore registrano i
      * loro BackHandler piu' internamente e quindi vincono su questo finche'
@@ -228,7 +317,9 @@ private fun AppShell(app: FluidTransitApp) {
     val chromeController = rememberFluidChromeController()
     val scrollToTop = remember { FluidScrollToTopBus() }
     val modalHost = rememberFluidGlassModalHostState()
+    val morphMenu = rememberFluidMorphMenuState()
     val notificationHost = rememberFluidNotificationHostState()
+    val selectHost = rememberFluidSelectHostState()
     val fallbackBackdrop = rememberGlassBackdrop()
     // La barra non si ripiega scorrendo, come la barra di sempre: la connessione c'e' (la barra la
     // vuole) ma non e' collegata a nessuno scorrimento, e `Never` lo dice. Ripiegarsi e' una scelta
@@ -237,9 +328,9 @@ private fun AppShell(app: FluidTransitApp) {
         inlineBehavior = FluidFloatingTabBarInlineBehavior.Never,
     )
 
-    // La mappa e' un AndroidView e non passa dal registro dei FluidScreen:
-    // il suo backdrop si crea qui e si consegna sia alla schermata (che lo
-    // riempie) sia alla tab bar (che lo rifrange) quando la Mappa e' davanti.
+    // La mappa e' un AndroidView (TextureView) e non passa dal registro dei
+    // FluidScreen: il suo backdrop si crea qui e si consegna sia alla schermata
+    // (che lo riempie) sia alla tab bar (che lo rifrange) quando la Mappa e' davanti.
     val mapBackdrop = rememberGlassBackdrop()
     val backdrop = if (above == null && route == RouteMap) {
         mapBackdrop
@@ -247,46 +338,48 @@ private fun AppShell(app: FluidTransitApp) {
         chromeController.activeBackdrop.value ?: fallbackBackdrop
     }
 
-    // La pila delle pagine: la scheda, e sopra di lei (se c'e') lo stato dei dati o gli avvisi.
-    val stack = remember(route, above) { shellStack(route, above) }
+    val tabs = remember(todayAlertCount) { shellTabs(todayAlertCount) }
+    val pageStack = remember(above) { pageHostStack(above) }
 
     CompositionLocalProvider(
         LocalFluidGlassModalHostState provides modalHost,
+        LocalFluidMorphMenuState provides morphMenu,
         LocalFluidNotificationHostState provides notificationHost,
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            ProvideFluidChrome(
-                controller = chromeController,
-                bottomInset = FluidFloatingTabBarDefaults.ContentInset,
-                scrollToTop = scrollToTop,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .fluidGlassModalObscured(),
+        FluidSelectHost(
+            state = selectHost,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                ProvideFluidChrome(
+                    controller = chromeController,
+                    bottomInset = FluidFloatingTabBarDefaults.ContentInset,
+                    scrollToTop = scrollToTop,
                 ) {
-                    // Le pagine dell'engine: opache, da destra, con il back che segue il dito. Fra
-                    // due schede e' il passo laterale (senza gesto); lo stato dei dati e gli avvisi
-                    // si aprono sopra la scheda che c'e' e si chiudono col dito. La scheda sotto
-                    // resta composta ma coperta, con il ciclo di vita fermo: la mappa, che ascolta
-                    // quello, si mette in pausa da sola.
-                    FluidPageHost(
-                        stack = stack,
-                        onBack = { above = null },
-                        modifier = Modifier.fillMaxSize(),
-                        transition = { FluidPageTransition.Slide },
-                        // La mappa ha il pan orizzontale: da un punto qualunque il dito e' suo, il back
-                        // parte solo dal bordo. Le pagine che vi si aprono sopra sono liste.
-                        backSwipe = { page ->
-                            if (page == RouteMap) FluidBackSwipe.EdgeOnly else FluidBackSwipe.Anywhere
-                        },
-                        peer = TabOrder,
-                    ) { page ->
-                        // Lo stato salvabile di ogni pagina, tenuto da parte mentre un'altra e'
-                        // davanti: l'host butta il suo quando una pagina lascia la pila, e senza
-                        // questo la mappa tornava al punto di partenza, col pannello chiuso, i
-                        // filtri azzerati e la ricerca svuotata a ogni giro su Oggi.
-                        tabState.SaveableStateProvider(page) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .fluidGlassModalObscured(),
+                    ) {
+                        // Le pagine dell'engine: opache, da destra, con il back che segue il dito.
+                        // La radice [RouteTabsRoot] tiene vive tutte le schede in [FluidTabPages]
+                        // (quelle nascoste col ciclo di vita fermo a CREATED); lo stato dei dati e
+                        // gli avvisi si aprono sopra la radice e si chiudono col dito.
+                        FluidPageHost(
+                            stack = pageStack,
+                            onBack = { above = null },
+                            modifier = Modifier.fillMaxSize(),
+                            transition = { FluidPageTransition.Slide },
+                            // La mappa ha il pan orizzontale: da un punto qualunque il dito e' suo,
+                            // il back parte solo dal bordo. Le altre schede e pagine sono liste.
+                            backSwipe = { page ->
+                                if (page == RouteTabsRoot && route == RouteMap) {
+                                    FluidBackSwipe.EdgeOnly
+                                } else {
+                                    FluidBackSwipe.Anywhere
+                                }
+                            },
+                        ) { page ->
                             when (page) {
                                 RouteDataStatus -> DataStatusScreen(app, onBack = { above = null })
 
@@ -296,73 +389,89 @@ private fun AppShell(app: FluidTransitApp) {
                                         onBack = { above = null },
                                     )
 
-                                RouteToday -> TodayTab(
-                                    app,
-                                    onOpenOnMap = openOnMap,
-                                    onOpenAlerts = { above = RouteAlerts },
-                                    onOpenDataStatus = { above = RouteDataStatus },
-                                )
-                                RouteFavorites -> FavoritesTab(app, onOpenOnMap = openOnMap)
-                                RouteSettings ->
-                                    SettingsTab(app, onOpenDataStatus = { above = RouteDataStatus })
+                                // Cambio in un fotogramma (comportamento di serie F8.58, senza
+                                // `step` laterale): la Mappa passa direttamente Shown -> Handover
+                                // -> Hidden restando sempre sospesa a CREATED una volta ceduta la
+                                // scheda, senza rimbalzi PAUSE/STOP -> START/RESUME sulla MapView.
+                                else -> FluidTabPages(
+                                    selected = route,
+                                    modifier = Modifier.fillMaxSize(),
+                                ) { tab ->
+                                    when (tab) {
+                                        RouteToday -> TodayTab(
+                                            app = app,
+                                            onOpenOnMap = openOnMap,
+                                            onOpenAlerts = { above = RouteAlerts },
+                                            onOpenDataStatus = { above = RouteDataStatus },
+                                        )
 
-                                else -> MapScreen(
-                                    app,
-                                    mapBackdrop,
-                                    onTabBarHidden = { mapHidesTabBar = it },
-                                    intent = mapIntent,
-                                    onIntentConsumed = { mapIntent = null },
-                                    onOpenDataStatus = { above = RouteDataStatus },
-                                    onOpenAlerts = { above = RouteAlerts },
-                                )
+                                        RouteFavorites -> FavoritesTab(app, onOpenOnMap = openOnMap)
+
+                                        RouteSettings ->
+                                            SettingsTab(app, onOpenDataStatus = { above = RouteDataStatus })
+
+                                        else -> MapScreen(
+                                            app = app,
+                                            backdrop = mapBackdrop,
+                                            onTabBarHidden = { mapHidesTabBar = it },
+                                            intent = mapIntent,
+                                            onIntentConsumed = { mapIntent = null },
+                                            onOpenDataStatus = { above = RouteDataStatus },
+                                            onOpenAlerts = { above = RouteAlerts },
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            // Piccolo scarto e dissolvenza, non lo scivolone intero: il mini
-            // della linea siede nello stesso posto con la stessa altezza, e
-            // questo incrocio morbido e' cio' che fa leggere il ritorno della
-            // barra come una trasformazione della stessa capsula.
-            androidx.compose.animation.AnimatedVisibility(
-                visible = above == null && !(route == RouteMap && mapHidesTabBar),
-                enter = androidx.compose.animation.slideInVertically(initialOffsetY = { it / 3 }) +
-                    androidx.compose.animation.fadeIn(),
-                exit = androidx.compose.animation.slideOutVertically(targetOffsetY = { it / 3 }) +
-                    androidx.compose.animation.fadeOut(),
-                modifier = Modifier.align(Alignment.BottomCenter),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .navigationBarsPadding()
-                        .padding(
-                            horizontal = FluidFloatingTabBarDefaults.HorizontalMargin,
-                            vertical = FluidFloatingTabBarDefaults.BottomMargin,
-                        ),
+                // Piccolo scarto e dissolvenza, non lo scivolone intero: il mini
+                // della linea siede nello stesso posto con la stessa altezza, e
+                // questo incrocio morbido e' cio' che fa leggere il ritorno della
+                // barra come una trasformazione della stessa capsula.
+                // Pillola fluttuante sempre in basso, anche su tablet >= 600 dp (D-05).
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = above == null && !(route == RouteMap && mapHidesTabBar),
+                    enter = androidx.compose.animation.slideInVertically(initialOffsetY = { it / 3 }) +
+                        androidx.compose.animation.fadeIn(),
+                    exit = androidx.compose.animation.slideOutVertically(targetOffsetY = { it / 3 }) +
+                        androidx.compose.animation.fadeOut(),
+                    modifier = Modifier.align(Alignment.BottomCenter),
                 ) {
-                    FluidFloatingTabBar(
-                        items = Tabs,
-                        selectedRoute = route,
-                        onSelect = {
-                            above = null
-                            route = it.route
-                        },
-                        onReselect = { scrollToTop.request() },
-                        scrollConnection = tabBarScroll,
-                        backdrop = backdrop,
-                    )
+                    Box(
+                        modifier = Modifier
+                            .navigationBarsPadding()
+                            .padding(
+                                horizontal = FluidFloatingTabBarDefaults.HorizontalMargin,
+                                vertical = FluidFloatingTabBarDefaults.BottomMargin,
+                            ),
+                    ) {
+                        FluidFloatingTabBar(
+                            items = tabs,
+                            selectedRoute = route,
+                            onSelect = {
+                                above = null
+                                route = it.route
+                            },
+                            onReselect = { scrollToTop.request() },
+                            scrollConnection = tabBarScroll,
+                            backdrop = backdrop,
+                        )
+                    }
                 }
-            }
 
-            // Sopra la tab bar, alla radice: un pop-up su cui la capsula di
-            // navigazione puo' galleggiare non e' un modale.
-            FluidGlassModalHost(state = modalHost, backdrop = backdrop)
-            FluidNotificationHost(
-                state = notificationHost,
-                backdrop = backdrop,
-                modifier = Modifier.align(Alignment.TopCenter),
-            )
+                // Sopra la tab bar, alla radice: un pop-up su cui la capsula di
+                // navigazione puo' galleggiare non e' un modale. Qui vivono modali,
+                // menu morph e notifiche (con Undo in basso F8.106).
+                FluidGlassModalHost(state = modalHost, backdrop = backdrop)
+                FluidMorphMenuHost(state = morphMenu, backdrop = backdrop)
+                FluidNotificationHost(
+                    state = notificationHost,
+                    backdrop = backdrop,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                )
+            }
         }
     }
 }

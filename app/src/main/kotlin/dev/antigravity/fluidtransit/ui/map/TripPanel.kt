@@ -21,8 +21,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
+import dev.antigravity.fluidengine.ui.fluid.icons.Close
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -379,7 +379,7 @@ fun TripFullContent(
             // lo usava nessuno, e la X era perfino gia' importata.
             if (onDismiss != null) {
                 FluidCapsuleAction(
-                    icon = Icons.Rounded.Close,
+                    icon = FluidIcons.Close,
                     contentDescription = "Chiudi",
                     onClick = onDismiss,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,

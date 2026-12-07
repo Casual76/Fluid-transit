@@ -3,6 +3,7 @@ package dev.antigravity.fluidtransit.data.places
 import android.content.Context
 import dev.antigravity.fluidtransit.data.store.Durable
 import java.io.File
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -26,6 +27,8 @@ class SavedPlaces(private val file: File) {
         val lat: Double,
         val lon: Double,
     )
+
+    val version = MutableStateFlow(0)
 
 
     fun load(): List<Entry> = runCatching {
@@ -53,6 +56,17 @@ class SavedPlaces(private val file: File) {
         write(load().filter { it.id != id })
     }
 
+    /**
+     * Ripristina un posto rimosso mantenendo l'id originale (idempotente, per
+     * l'Undo). Se nel frattempo l'utente ha gia' salvato un posto nuovo con la
+     * stessa etichetta, preserva il salvataggio piu' recente senza sovrascriverlo.
+     */
+    fun restore(entry: Entry) {
+        val current = load()
+        if (current.any { it.id == entry.id || it.label.equals(entry.label, ignoreCase = true) }) return
+        write(current + entry)
+    }
+
     private fun write(entries: List<Entry>) {
         runCatching {
             val array = JSONArray()
@@ -67,5 +81,6 @@ class SavedPlaces(private val file: File) {
             }
             Durable.write(file, array.toString())
         }
+        version.value++
     }
 }

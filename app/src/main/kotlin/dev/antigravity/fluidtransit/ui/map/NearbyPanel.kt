@@ -13,9 +13,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.NearMe
+import dev.antigravity.fluidengine.ui.fluid.icons.Close
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidtransit.ui.icons.NearMe
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -30,6 +30,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.repeatOnLifecycle
 import dev.antigravity.fluidengine.ui.fluid.FluidLiveDot
 import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleAction
 import dev.antigravity.fluidengine.ui.fluid.ContinuousCornerShape
@@ -172,7 +173,7 @@ fun NearbyCapsule(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
-            imageVector = Icons.Rounded.NearMe,
+            imageVector = FluidIcons.NearMe,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(16.dp),
@@ -252,7 +253,7 @@ fun NearbyPanelContent(
             modifier = Modifier.weight(1f),
         )
         FluidCapsuleAction(
-            icon = Icons.Rounded.Close,
+            icon = FluidIcons.Close,
             contentDescription = "Chiudi",
             onClick = onDismiss,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -374,21 +375,25 @@ fun rememberNearbyBoard(
     }
     // Senza lo zoom fra le chiavi: il giro rilegge la posizione da solo a ogni
     // iterazione, e tenerlo li' faceva ripartire il ciclo — e quindi
-    // ricalcolare l'ancora — a ogni pizzicata.
-    androidx.compose.runtime.LaunchedEffect(follow, buildId) {
-        while (true) {
-            val adesso = here()
-            val prima = anchor
-            if (adesso != null && (
-                    prima == null ||
-                        dev.antigravity.fluidtransit.routing.BundleReader.haversine(
-                            prima.first, prima.second, adesso.first, adesso.second,
-                        ) > NEARBY_ANCHOR_MOVE_M
-                    )
-            ) {
-                anchor = adesso
+    // ricalcolare l'ancora — a ogni pizzicata. Legato a STARTED cosi' si ferma
+    // quando la Mappa resta composta ma nascosta in FluidTabPages.
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.LaunchedEffect(follow, buildId, lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (true) {
+                val adesso = here()
+                val prima = anchor
+                if (adesso != null && (
+                        prima == null ||
+                            dev.antigravity.fluidtransit.routing.BundleReader.haversine(
+                                prima.first, prima.second, adesso.first, adesso.second,
+                            ) > NEARBY_ANCHOR_MOVE_M
+                        )
+                ) {
+                    anchor = adesso
+                }
+                kotlinx.coroutines.delay(ANCHOR_POLL_MS)
             }
-            kotlinx.coroutines.delay(ANCHOR_POLL_MS)
         }
     }
 

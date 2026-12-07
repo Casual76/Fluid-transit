@@ -160,10 +160,6 @@ dependencies {
     // prompt, sessione. Niente Compose la dentro.
     implementation(project(":core-ai"))
 
-    // Le icone estese (sole, mappa): artefatto stabile di soli vettori,
-    // fuori dal BOM dal 2024, per questo la versione e' fissata qui.
-    implementation("androidx.compose.material:material-icons-extended:1.7.8")
-
     implementation("androidx.core:core-ktx:1.18.0")
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")

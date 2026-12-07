@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -23,7 +21,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidtransit.routing.NavApproach
+import dev.antigravity.fluidtransit.ui.icons.DirectionsBus
 
 /**
  * I pallini fra il mezzo e me.
@@ -72,7 +72,7 @@ fun NavApproachBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
-                imageVector = Icons.Rounded.DirectionsBus,
+                imageVector = FluidIcons.DirectionsBus,
                 contentDescription = "Il tuo bus",
                 tint = tinta,
                 modifier = Modifier.size(18.dp),

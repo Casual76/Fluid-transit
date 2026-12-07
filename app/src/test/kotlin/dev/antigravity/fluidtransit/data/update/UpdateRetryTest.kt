@@ -154,4 +154,34 @@ class UpdateRetryTest {
         assertEquals(2, attempts)
         assertNull(coordinator.lastError.value)
     }
+
+    @Test
+    fun `se anche il micro-retry fallisce non parte un terzo tentativo`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        var attempts = 0
+
+        val coordinator = UpdateCheckCoordinator(
+            scope = this,
+            ioDispatcher = dispatcher,
+            isOnline = { true },
+            performCheck = {
+                attempts++
+                Result.failure(IOException("503"))
+            },
+            nowMs = { testScheduler.currentTime },
+        )
+
+        coordinator.check()
+        runCurrent()
+        assertEquals(1, attempts)
+
+        advanceTimeBy(UpdateCheckCoordinator.MICRO_DROP_RETRY_MS)
+        runCurrent()
+        assertEquals(2, attempts)
+
+        // Anche lasciando scorrere molto piu' tempo non deve scattare un terzo giro.
+        advanceTimeBy(UpdateCheckCoordinator.MICRO_DROP_RETRY_MS * 5)
+        runCurrent()
+        assertEquals(2, attempts)
+    }
 }

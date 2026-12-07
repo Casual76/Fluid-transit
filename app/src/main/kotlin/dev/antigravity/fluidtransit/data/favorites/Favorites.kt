@@ -57,10 +57,34 @@ class Favorites(private val file: File) {
         write(if (without.size == s.size) s + Stop(idHashHex, name) else without, r)
     }
 
+    /**
+     * Aggiunge la fermata nella posizione originale (o in fondo) solo se non e'
+     * gia' presente: idempotente per l'Undo in-app (F8.106).
+     */
+    fun addStop(stop: Stop, index: Int = Int.MAX_VALUE) {
+        val (s, r) = load()
+        if (s.any { it.idHashHex == stop.idHashHex }) return
+        val at = index.coerceIn(0, s.size)
+        val updated = s.toMutableList().apply { add(at, stop) }
+        write(updated, r)
+    }
+
     fun toggleRoute(idHashHex: String, shortName: String, colorRgb: Int) {
         val (s, r) = load()
         val without = r.filter { it.idHashHex != idHashHex }
         write(s, if (without.size == r.size) r + Route(idHashHex, shortName, colorRgb) else without)
+    }
+
+    /**
+     * Aggiunge la linea nella posizione originale (o in fondo) solo se non e'
+     * gia' presente: idempotente per l'Undo in-app (F8.106).
+     */
+    fun addRoute(route: Route, index: Int = Int.MAX_VALUE) {
+        val (s, r) = load()
+        if (r.any { it.idHashHex == route.idHashHex }) return
+        val at = index.coerceIn(0, r.size)
+        val updated = r.toMutableList().apply { add(at, route) }
+        write(s, updated)
     }
 
     private fun load(): Pair<List<Stop>, List<Route>> =

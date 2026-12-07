@@ -1,7 +1,10 @@
 package dev.antigravity.fluidtransit.ui.settings
 
 import android.os.Build
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -16,16 +19,22 @@ import dev.antigravity.fluidengine.aiui.settings.fluidAiSettingsSection
 import dev.antigravity.fluidengine.foundation.EngineBuild
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.foundation.FluidLanguage
+import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
 import dev.antigravity.fluidengine.ui.fluid.FluidAppearanceStrings
+import dev.antigravity.fluidengine.ui.fluid.FluidColumnSection
+import dev.antigravity.fluidengine.ui.fluid.FluidColumnsDefaults
 import dev.antigravity.fluidengine.ui.fluid.FluidEngineLicenses
+import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
 import dev.antigravity.fluidengine.ui.fluid.FluidSegmentedControl
 import dev.antigravity.fluidengine.ui.fluid.FluidUpdateChannelStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidUpdateStrings
 import dev.antigravity.fluidengine.ui.fluid.fluidAppearanceSection
+import dev.antigravity.fluidengine.ui.fluid.fluidColumns
 import dev.antigravity.fluidengine.ui.fluid.fluidLicensesSection
 import dev.antigravity.fluidengine.ui.fluid.fluidUpdateSection
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidScreenMetrics
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.antigravity.fluidtransit.BuildConfig
@@ -57,8 +66,16 @@ fun SettingsTab(app: FluidTransitApp, onOpenDataStatus: () -> Unit = {}) {
         .collectAsStateWithLifecycle(initialValue = EngineSettings())
     val assistant = rememberAssistantSettingsSection(app)
     val update = rememberUpdateSection(app)
+    val ambient = remember { FluidAmbient(tone = FluidHeroTone.Primary) }
+    val metrics = rememberFluidScreenMetrics()
+    val columns = metrics.columns(minColumn = 260.dp, maxColumns = 2)
 
-    FluidScreen(title = "Impostazioni") {
+    FluidScreen(
+        title = "Impostazioni",
+        ambient = ambient,
+        metrics = metrics,
+        contentMaxWidth = FluidColumnsDefaults.WideContentMaxWidth,
+    ) {
         // Tema, nero assoluto, accento e aptica. L'accento e' quello di sempre: l'ametista
         // dell'app oppure i colori del telefono (dove ci sono), senza i quattro preset
         // dell'engine, che qui non c'erano. Le stringhe sono fissate in italiano (D-06)
@@ -69,42 +86,62 @@ fun SettingsTab(app: FluidTransitApp, onOpenDataStatus: () -> Unit = {}) {
             brand = TransitBrand,
             presets = emptyList(),
             strings = FluidAppearanceStrings.of(FluidLanguage.Italian),
+            glass = true,
             dynamicAccent = Build.VERSION.SDK_INT >= 31,
         )
 
-        item(key = "travel-header") { FluidSectionHeader(title = "A bordo") }
-        item(key = "travel") {
-            var mode by remember { mutableStateOf(app.travelMode.mode) }
-            FluidListGroup {
-                // Tre scelte visibili, come il tema. Prima era una riga che a
-                // ogni tocco passava al modo dopo, senza niente che dicesse
-                // che si poteva toccare ne' quali fossero le altre due.
-                FluidListRow(
-                    title = "Modo viaggio",
-                    subtitle = when (mode) {
-                        TravelMode.PRECISO ->
-                            "GPS continuo e aggiornamenti fitti: il massimo, la batteria se ne accorge"
-                        TravelMode.BILANCIATO ->
-                            "Preciso quando serve, gentile con la batteria"
-                        TravelMode.RISPARMIO ->
-                            "Aggiornamenti radi: quasi zero batteria"
-                    },
-                )
-                FluidSegmentedControl(
-                    options = TravelMode.entries.toList(),
-                    selected = mode,
-                    onSelect = {
-                        mode = it
-                        app.travelMode.mode = it
-                    },
-                    label = { it.label },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .padding(bottom = 12.dp),
-                )
-            }
-        }
+        fluidColumns(
+            key = "settings-transit-columns",
+            columns = columns,
+            sections = listOf(
+                FluidColumnSection(key = "travel") {
+                    Column {
+                        FluidSectionHeader(title = "A bordo")
+                        Spacer(Modifier.height(8.dp))
+                        var mode by remember { mutableStateOf(app.travelMode.mode) }
+                        FluidListGroup(glass = true) {
+                            FluidListRow(
+                                title = "Modo viaggio",
+                                subtitle = when (mode) {
+                                    TravelMode.PRECISO ->
+                                        "GPS continuo e aggiornamenti fitti: il massimo, la batteria se ne accorge"
+                                    TravelMode.BILANCIATO ->
+                                        "Preciso quando serve, gentile con la batteria"
+                                    TravelMode.RISPARMIO ->
+                                        "Aggiornamenti radi: quasi zero batteria"
+                                },
+                            )
+                            FluidSegmentedControl(
+                                options = TravelMode.entries.toList(),
+                                selected = mode,
+                                onSelect = {
+                                    mode = it
+                                    app.travelMode.mode = it
+                                },
+                                label = { it.label },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp)
+                                    .padding(bottom = 12.dp),
+                            )
+                        }
+                    }
+                },
+                FluidColumnSection(key = "data") {
+                    Column {
+                        FluidSectionHeader(title = "Dati")
+                        Spacer(Modifier.height(8.dp))
+                        FluidListGroup(glass = true) {
+                            FluidListRow(
+                                title = "Stato dei dati",
+                                subtitle = "Quanto sono freschi gli orari, e come sta andando",
+                                onClick = onOpenDataStatus,
+                            )
+                        }
+                    }
+                },
+            ),
+        )
 
         item(key = "assistant-header") {
             FluidSectionHeader(title = "Assistente", detail = "Chiedi all'app, a voce o scrivendo")
@@ -114,7 +151,7 @@ fun SettingsTab(app: FluidTransitApp, onOpenDataStatus: () -> Unit = {}) {
             actions = assistant.actions,
             strings = AssistantSettingsStrings,
             options = AssistantSettingsOptions,
-            glass = false,
+            glass = true,
         )
 
         fluidUpdateSection(
@@ -127,18 +164,8 @@ fun SettingsTab(app: FluidTransitApp, onOpenDataStatus: () -> Unit = {}) {
             onChannelChange = update.onChannelChange,
             channelStyle = FluidUpdateChannelStyle.BetaToggle,
             strings = FluidUpdateStrings.of(FluidLanguage.Italian),
+            glass = true,
         )
-
-        item(key = "data-header") { FluidSectionHeader(title = "Dati") }
-        item(key = "data") {
-            FluidListGroup {
-                FluidListRow(
-                    title = "Stato dei dati",
-                    subtitle = "Quanto sono freschi gli orari, e come sta andando",
-                    onClick = onOpenDataStatus,
-                )
-            }
-        }
 
         // Le licenze: quelle dell'engine (fra cui LibrePods, GPL-3.0, che fa di Fluid Transit
         // un'opera GPL-3.0 con i sorgenti a disposizione) e le altre cose che l'APK porta.
@@ -149,6 +176,7 @@ fun SettingsTab(app: FluidTransitApp, onOpenDataStatus: () -> Unit = {}) {
                 "(LibrePods); le licenze complete sono nel repository dell'engine, in LICENSES/. " +
                 "Orari e posizioni dei mezzi: Regione Toscana e Autolinee Toscane (CC-BY).",
             licences = TransitLicenses + FluidEngineLicenses,
+            glass = true,
         )
     }
 }

@@ -17,14 +17,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.DirectionsBus
-import androidx.compose.material.icons.rounded.Landscape
-import androidx.compose.material.icons.rounded.LocationCity
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.Search
+import dev.antigravity.fluidengine.ui.fluid.icons.CloudOff
+import dev.antigravity.fluidengine.ui.fluid.icons.Download
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidtransit.ui.icons.DirectionsBus
+import dev.antigravity.fluidtransit.ui.icons.Landscape
+import dev.antigravity.fluidtransit.ui.icons.LocationCity
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -69,9 +67,9 @@ private class ChipSpec(
 )
 
 private val Chips = listOf(
-    ChipSpec(CategoryFilter.ALL, "Tutti", Icons.Rounded.DirectionsBus, 0.78f),
-    ChipSpec(CategoryFilter.URBAN, "Urbani", Icons.Rounded.LocationCity, 1.0f),
-    ChipSpec(CategoryFilter.EXTRA, "Extraurbani", Icons.Rounded.Landscape, 1.42f),
+    ChipSpec(CategoryFilter.ALL, "Tutti", FluidIcons.DirectionsBus, 0.78f),
+    ChipSpec(CategoryFilter.URBAN, "Urbani", FluidIcons.LocationCity, 1.0f),
+    ChipSpec(CategoryFilter.EXTRA, "Extraurbani", FluidIcons.Landscape, 1.42f),
 )
 
 /** Come si dispone la fila dei filtri: a quote, o scorrevole. */
@@ -363,7 +361,7 @@ fun LiveDownCapsule(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
-                imageVector = Icons.Rounded.CloudOff,
+                imageVector = FluidIcons.CloudOff,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(16.dp),
@@ -438,7 +436,7 @@ fun UpdateCapsule(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
-                imageVector = Icons.Rounded.Download,
+                imageVector = FluidIcons.Download,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(16.dp),

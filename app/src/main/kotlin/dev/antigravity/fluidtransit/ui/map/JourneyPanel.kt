@@ -18,11 +18,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.MyLocation
-import androidx.compose.material.icons.rounded.Schedule
+import dev.antigravity.fluidengine.ui.fluid.icons.Close
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.MyLocation
+import dev.antigravity.fluidengine.ui.fluid.icons.Schedule
+import dev.antigravity.fluidtransit.ui.icons.DirectionsWalk
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -229,7 +229,7 @@ private fun UseLocationButton(onUseLocation: (() -> Unit)?, backdrop: GlassBackd
     Row(modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
         FluidGlassButton(
             text = dev.antigravity.fluidtransit.routing.OriginText.USE_LOCATION,
-            leading = { Icon(Icons.Rounded.MyLocation, contentDescription = null) },
+            leading = { Icon(FluidIcons.MyLocation, contentDescription = null) },
             backdrop = backdrop,
             onClick = onUseLocation,
         )
@@ -299,7 +299,7 @@ fun JourneysContent(
             )
         }
         FluidCapsuleAction(
-            icon = Icons.Rounded.Close,
+            icon = FluidIcons.Close,
             contentDescription = "Chiudi",
             onClick = onDismiss,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -310,7 +310,7 @@ fun JourneysContent(
     Row(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
         FluidGlassButton(
             text = timeLabel,
-            leading = { Icon(Icons.Rounded.Schedule, contentDescription = null) },
+            leading = { Icon(FluidIcons.Schedule, contentDescription = null) },
             backdrop = backdrop,
             onClick = onTimeTap,
         )
@@ -549,7 +549,7 @@ fun JourneyDetailContent(
             )
         }
         FluidCapsuleAction(
-            icon = Icons.Rounded.Close,
+            icon = FluidIcons.Close,
             contentDescription = "Chiudi",
             onClick = onDismiss,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -642,7 +642,7 @@ fun JourneyDetailContent(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.DirectionsWalk,
+                        imageVector = FluidIcons.DirectionsWalk,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp),
@@ -677,7 +677,7 @@ fun JourneyDetailContent(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Schedule,
+                                imageVector = FluidIcons.Schedule,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp),
@@ -792,7 +792,7 @@ fun JourneyDetailContent(
         Row(modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) {
             FluidGlassButton(
                 text = "Avvia il viaggio",
-                leading = { Icon(Icons.AutoMirrored.Rounded.DirectionsWalk, contentDescription = null) },
+                leading = { Icon(FluidIcons.DirectionsWalk, contentDescription = null) },
                 backdrop = backdrop,
                 selected = true,
                 onClick = onStart,
@@ -851,7 +851,7 @@ private fun RoutineForm(
         Row(modifier = Modifier.padding(horizontal = inset, vertical = 10.dp)) {
             FluidGlassButton(
                 text = "Fanne una routine",
-                leading = { Icon(Icons.Rounded.Schedule, contentDescription = null) },
+                leading = { Icon(FluidIcons.Schedule, contentDescription = null) },
                 backdrop = backdrop,
                 onClick = { open = true },
                 modifier = Modifier.fillMaxWidth(),
@@ -1212,7 +1212,7 @@ private fun StrisciaTappe(j: UiJourney) {
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Icon(
-                imageVector = Icons.AutoMirrored.Rounded.DirectionsWalk,
+                imageVector = FluidIcons.DirectionsWalk,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(15.dp),
@@ -1256,7 +1256,7 @@ private fun StrisciaTappe(j: UiJourney) {
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.DirectionsWalk,
+                            imageVector = FluidIcons.DirectionsWalk,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(15.dp),

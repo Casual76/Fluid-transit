@@ -27,14 +27,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material.icons.Icons
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material.icons.rounded.Explore
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.LocationSearching
-import androidx.compose.material.icons.rounded.MyLocation
-import androidx.compose.material.icons.rounded.NearMe
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.Info
+import dev.antigravity.fluidengine.ui.fluid.icons.Layers
+import dev.antigravity.fluidengine.ui.fluid.icons.LocationSearching
+import dev.antigravity.fluidengine.ui.fluid.icons.MyLocation
+import dev.antigravity.fluidtransit.ui.icons.Explore
+import dev.antigravity.fluidtransit.ui.icons.NearMe
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -1128,7 +1128,9 @@ fun MapScreen(
 
     // --- itinerari: origine, orario, calcolo -------------------------------
     val placesState by app.placesManager.state.collectAsStateWithLifecycle()
-    var savedVersion by remember { mutableStateOf(0) }
+    val placesStoreVersion by app.savedPlaces.version.collectAsStateWithLifecycle()
+    var assistantSavedTick by remember { mutableStateOf(0) }
+    val savedVersion = placesStoreVersion + assistantSavedTick
     val savedSuggestions = remember(savedVersion) {
         app.savedPlaces.load().map {
             Suggestion("saved", it.id.toString(), it.label, "Il tuo posto", 0, it.lat, it.lon)
@@ -1438,7 +1440,7 @@ fun MapScreen(
         }
     }
     LaunchedEffect(Unit) {
-        app.assistantBridge.dataChanged.collect { savedVersion++ }
+        app.assistantBridge.dataChanged.collect { assistantSavedTick++ }
     }
 
     val journeysTarget = when (val p = panel) {
@@ -2502,18 +2504,20 @@ fun MapScreen(
         // Cinque chilometri di perdono: il confine di una regione non e' un
         // rettangolo, e chi sta appena oltre merita la risposta normale — che
         // per una fermata a due passi dal confine e' anche quella giusta.
-        val fuoriArea by produceState(false, reader) {
+        val fuoriArea by produceState(false, reader, lifecycleOwner) {
             val r = reader
             if (r == null) {
                 value = false
                 return@produceState
             }
-            while (true) {
-                val p = dev.antigravity.fluidtransit.routing.Reference.point(
-                    controller.lastLocation(), controller.cameraCenter(),
-                )
-                value = p != null && !r.bounds.contains(p.first, p.second, 5_000.0)
-                kotlinx.coroutines.delay(2_000)
+            lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                while (true) {
+                    val p = dev.antigravity.fluidtransit.routing.Reference.point(
+                        controller.lastLocation(), controller.cameraCenter(),
+                    )
+                    value = p != null && !r.bounds.contains(p.first, p.second, 5_000.0)
+                    kotlinx.coroutines.delay(2_000)
+                }
             }
         }
         // In bussola l'icona del tasto GIRA col nord: e' l'unica bussola
@@ -2547,7 +2551,7 @@ fun MapScreen(
                     exit = androidx.compose.animation.fadeOut(),
                 ) {
                     MapCornerButton(
-                        icon = Icons.Rounded.Layers,
+                        icon = FluidIcons.Layers,
                         contentDescription = if (mode == MapCatalog.MapMode.STREETS) {
                             "Passa alla vista ibrida"
                         } else {
@@ -2572,9 +2576,9 @@ fun MapScreen(
                 ) {
                     MapCornerButton(
                         icon = when (follow) {
-                            FollowMode.FREE -> Icons.Rounded.LocationSearching
-                            FollowMode.FOLLOW -> Icons.Rounded.MyLocation
-                            FollowMode.COMPASS, FollowMode.NAV_CAMMINO -> Icons.Rounded.Explore
+                            FollowMode.FREE -> FluidIcons.LocationSearching
+                            FollowMode.FOLLOW -> FluidIcons.MyLocation
+                            FollowMode.COMPASS, FollowMode.NAV_CAMMINO -> FluidIcons.Explore
                         },
                         contentDescription = when (follow) {
                             FollowMode.FREE -> "Centrati sulla mia posizione"
@@ -2608,7 +2612,7 @@ fun MapScreen(
                 exit = androidx.compose.animation.fadeOut(),
             ) {
                 MapNoticeCapsule(
-                    icon = Icons.Rounded.NearMe,
+                    icon = FluidIcons.NearMe,
                     title = "Vedi cosa passa qui intorno",
                     detail = if (!locationGranted) {
                         "Tocca per attivare la posizione"
@@ -2640,7 +2644,7 @@ fun MapScreen(
                 exit = androidx.compose.animation.fadeOut(),
             ) {
                 MapNoticeCapsule(
-                    icon = Icons.Rounded.Info,
+                    icon = FluidIcons.Info,
                     title = "Qui non ci sono i nostri orari",
                     detail = "Fluid Transit copre la Toscana",
                     backdrop = backdrop,
@@ -2660,7 +2664,7 @@ fun MapScreen(
                 exit = androidx.compose.animation.fadeOut(),
             ) {
                 MapNoticeCapsule(
-                    icon = Icons.Rounded.Info,
+                    icon = FluidIcons.Info,
                     title = "Ci sono orari nuovi da scaricare",
                     detail = "Tocca per aggiornarli, anche sui dati mobili",
                     backdrop = backdrop,
@@ -3156,7 +3160,6 @@ fun MapScreen(
                                     },
                                     onSave = { label ->
                                         app.savedPlaces.add(label, state.ref.lat, state.ref.lon)
-                                        savedVersion++
                                         val id = app.savedPlaces.load()
                                             .firstOrNull { it.label.equals(label.trim(), true) }?.id
                                         panel = Panel.Place(
@@ -3166,7 +3169,6 @@ fun MapScreen(
                                     onRemoveSaved = state.ref.savedId?.let { id ->
                                         {
                                             app.savedPlaces.remove(id)
-                                            savedVersion++
                                             exitRouteMode()
                                         }
                                     },
@@ -3310,7 +3312,7 @@ fun MapScreen(
                 .padding(14.dp),
         ) {
             MapCornerButton(
-                icon = Icons.Rounded.Explore,
+                icon = FluidIcons.Explore,
                 contentDescription = "Torna a seguire il viaggio",
                 backdrop = backdrop,
                 onClick = { navManuale = false },

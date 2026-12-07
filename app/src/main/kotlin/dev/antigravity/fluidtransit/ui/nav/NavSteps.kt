@@ -12,9 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
-import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -29,11 +26,14 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidtransit.data.nav.NavLeg
 import dev.antigravity.fluidtransit.data.nav.NavPlan
 import dev.antigravity.fluidtransit.data.nav.NavState
 import dev.antigravity.fluidtransit.routing.Times
 import dev.antigravity.fluidtransit.routing.Words
+import dev.antigravity.fluidtransit.ui.icons.DirectionsWalk
+import dev.antigravity.fluidtransit.ui.icons.Flag
 import dev.antigravity.fluidtransit.ui.map.RoutePill
 
 /**
@@ -92,7 +92,7 @@ fun NavSteps(
                         corrente = corrente,
                         icona = {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.DirectionsWalk,
+                                imageVector = FluidIcons.DirectionsWalk,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp),
@@ -190,7 +190,7 @@ private fun Traguardo(destName: String, arrivato: Boolean) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Icon(
-            imageVector = Icons.Rounded.Flag,
+            imageVector = FluidIcons.Flag,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(20.dp),

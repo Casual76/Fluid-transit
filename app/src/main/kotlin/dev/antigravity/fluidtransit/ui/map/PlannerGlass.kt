@@ -11,12 +11,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.MyLocation
-import androidx.compose.material.icons.rounded.Place
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.SwapVert
+import dev.antigravity.fluidengine.ui.fluid.icons.Close
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.LocationOn
+import dev.antigravity.fluidengine.ui.fluid.icons.MyLocation
+import dev.antigravity.fluidengine.ui.fluid.icons.Schedule
+import dev.antigravity.fluidengine.ui.fluid.icons.SwapVert
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -89,7 +89,7 @@ fun PlannerGlass(
                 PlannerField(
                     icon = { tint ->
                         Icon(
-                            imageVector = Icons.Rounded.MyLocation,
+                            imageVector = FluidIcons.MyLocation,
                             contentDescription = null,
                             tint = tint,
                             modifier = Modifier.size(20.dp),
@@ -107,7 +107,7 @@ fun PlannerGlass(
                 PlannerField(
                     icon = { tint ->
                         Icon(
-                            imageVector = Icons.Rounded.Place,
+                            imageVector = FluidIcons.LocationOn,
                             contentDescription = null,
                             tint = tint,
                             modifier = Modifier.size(20.dp),
@@ -125,7 +125,7 @@ fun PlannerGlass(
             }
             FluidGlassIconButton(onClick = onSwap, backdrop = backdrop) {
                 Icon(
-                    imageVector = Icons.Rounded.SwapVert,
+                    imageVector = FluidIcons.SwapVert,
                     contentDescription = "Scambia partenza e arrivo",
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(22.dp),
@@ -157,7 +157,7 @@ fun PlannerGlass(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Schedule,
+                    imageVector = FluidIcons.Schedule,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp),
@@ -171,7 +171,7 @@ fun PlannerGlass(
                 )
             }
             Icon(
-                imageVector = Icons.Rounded.Close,
+                imageVector = FluidIcons.Close,
                 contentDescription = "Chiudi il pianificatore",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier

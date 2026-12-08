@@ -166,7 +166,30 @@ class TransitBackupManager(
     }
 
     suspend fun restoreLatest(): RestoreOutcome = withContext(Dispatchers.IO) {
-        val list = refreshAvailable()
+        if (gateway.state.value !is AccountState.SignedIn) {
+            return@withContext RestoreOutcome.SignedOut
+        }
+        val fromStore = runCatching { gateway.availableBackups() }.getOrDefault(emptyList())
+        val list = if (fromStore.isNotEmpty()) {
+            fromStore.sortedByDescending { it.n }
+        } else {
+            val token = when (val t = gateway.token("sync", setOf("sync.backup"))) {
+                is TokenResult.Ok -> t.token
+                TokenResult.Offline -> return@withContext RestoreOutcome.Offline
+                TokenResult.SignedOut -> return@withContext RestoreOutcome.SignedOut
+                else -> return@withContext RestoreOutcome.Failed("token_non_disponibile")
+            }
+            try {
+                listServerBackupsOrThrow(token).sortedByDescending { it.n }
+            } catch (_: IOException) {
+                return@withContext RestoreOutcome.Offline
+            } catch (e: BackupListException) {
+                return@withContext RestoreOutcome.Failed(e.code)
+            } catch (e: BackupHttpException) {
+                return@withContext if (e.code >= 500) RestoreOutcome.Offline else RestoreOutcome.Failed("http_${e.code}")
+            }
+        }
+        _available.value = list
         val latest = list.firstOrNull() ?: return@withContext RestoreOutcome.NoneAvailable
         restoreBackup(latest)
     }

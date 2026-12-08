@@ -1001,6 +1001,12 @@ class Fase6SyncAccountBackupTest {
                     assertEquals(TravelMode.PRECISO, dstMode)
                     // Verifica che restoreUnderLock abbia spinto lo stato ripristinato sul relay sync
                     assertFalse("Il ripristino deve riallineare gli spazi sync sul relay", relay.rows(TransitSyncSchema.SpaceStops).isEmpty())
+
+                    // Se lo Store non ha cache e il server risponde 500, restoreLatest() riporta Offline (mai NoneAvailable)
+                    gwDst.backups = emptyList()
+                    server.enqueue(MockResponse().setResponseCode(500).setBody("""{"error":"down"}"""))
+                    assertEquals(TransitBackupManager.RestoreOutcome.Offline, mgrDst.restoreLatest())
+                    assertEquals("/v1/backups", server.takeRequest().path)
                 } finally {
                     devDst.close(deleteDir = false)
                 }

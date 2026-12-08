@@ -961,6 +961,12 @@ class Fase6SyncAccountBackupTest {
                 assertEquals("/v1/backups", server.takeRequest().path)
                 assertEquals(4, server.requestCount)
 
+                server.enqueue(MockResponse().setResponseCode(200).setBody("""{"backups":[{}]}"""))
+                val upMalformedItem = mgrSrc.backupNow()
+                assertEquals(TransitBackupManager.BackupOutcome.Failed("elenco_illeggibile"), upMalformedItem)
+                assertEquals("/v1/backups", server.takeRequest().path)
+                assertEquals(5, server.requestCount)
+
                 // 4. Ripristino su dispositivo pulito B: scarica blob, apre con K_bak e coordina sotto syncMutex
                 val gwDst = FakeAccountGateway(
                     initialState = AccountState.SignedIn(profileA),
@@ -1007,6 +1013,122 @@ class Fase6SyncAccountBackupTest {
                     server.enqueue(MockResponse().setResponseCode(500).setBody("""{"error":"down"}"""))
                     assertEquals(TransitBackupManager.RestoreOutcome.Offline, mgrDst.restoreLatest())
                     assertEquals("/v1/backups", server.takeRequest().path)
+
+                    // HTTP 200 con voce malformata `{"backups":[{}]}` riporta Failed("elenco_illeggibile"), mai NoneAvailable
+                    server.enqueue(MockResponse().setResponseCode(200).setBody("""{"backups":[{}]}"""))
+                    assertEquals(
+                        TransitBackupManager.RestoreOutcome.Failed("elenco_illeggibile"),
+                        mgrDst.restoreLatest(),
+                    )
+                    assertEquals("/v1/backups", server.takeRequest().path)
+
+                    // HTTP 200 con elenco davvero vuoto `{"backups":[]}` riporta NoneAvailable
+                    server.enqueue(MockResponse().setResponseCode(200).setBody("""{"backups":[]}"""))
+                    assertEquals(TransitBackupManager.RestoreOutcome.NoneAvailable, mgrDst.restoreLatest())
+                    assertEquals("/v1/backups", server.takeRequest().path)
+
+                    // Cambio account A -> B mentre restoreLatest() riceve la risposta HTTP di GET /v1/backups:
+                    // interrompe con SignedOut senza pubblicare `_available` ne' scaricare il backup di B
+                    val switchHttp = okhttp3.OkHttpClient.Builder()
+                        .addInterceptor { chain ->
+                            val resp = chain.proceed(chain.request())
+                            if (chain.request().url.encodedPath == "/v1/backups") {
+                                gwDst.state.value = AccountState.SignedIn(profileB)
+                            }
+                            resp
+                        }
+                        .build()
+                    val mgrSwitch = TransitBackupManager(
+                        gateway = gwDst,
+                        source = dstBackupSource,
+                        syncCoordinator = devDst.coordinator,
+                        appVersion = "1.4.2",
+                        fingerprintFile = File(dstDir, "switch_fp.txt"),
+                        baseUrl = server.url("/").toString(),
+                        http = switchHttp,
+                    )
+                    gwDst.state.value = AccountState.SignedIn(profileA)
+                    gwDst.backups = emptyList()
+                    server.enqueue(
+                        MockResponse().setResponseCode(200)
+                            .setBody("""{"backups":[{"n":1,"createdAt":1750000000000,"size":${uploadedBlob.size},"epoch":1}]}"""),
+                    )
+                    val reqCountBeforeHttpSwitch = server.requestCount
+                    assertEquals(TransitBackupManager.RestoreOutcome.SignedOut, mgrSwitch.restoreLatest())
+                    assertEquals("/v1/backups", server.takeRequest().path)
+                    assertEquals(reqCountBeforeHttpSwitch + 1, server.requestCount)
+                    assertTrue("`_available` non deve ricevere l'elenco di A dopo il passaggio a B", mgrSwitch.available.value.isEmpty())
+                    assertEquals(listOf("aa11"), devDst.favorites.stops().map { it.idHashHex })
+
+                    // Anche durante `backupNow()` un cambio A -> B mentre arriva GET /v1/backups blocca il PUT
+                    gwDst.state.value = AccountState.SignedIn(profileA)
+                    server.enqueue(MockResponse().setResponseCode(200).setBody("""{"backups":[]}"""))
+                    val reqCountBeforeBakSwitch = server.requestCount
+                    assertEquals(TransitBackupManager.BackupOutcome.SignedOut, mgrSwitch.backupNow())
+                    assertEquals("/v1/backups", server.takeRequest().path)
+                    assertEquals(reqCountBeforeBakSwitch + 1, server.requestCount)
+                    assertTrue(mgrSwitch.available.value.isEmpty())
+
+                    // Anche passando esplicitamente expectedAccountId di A mentre e' connesso B: SignedOut senza HTTP
+                    gwDst.tokenHook = null
+                    val reqCountAfterSwitch = server.requestCount
+                    assertEquals(
+                        TransitBackupManager.RestoreOutcome.SignedOut,
+                        mgrDst.restoreBackup(
+                            BackupInfo(n = 1L, createdAt = 1_750_000_000_000L, size = uploadedBlob.size.toLong(), epoch = 1),
+                            expectedAccountId = profileA.id,
+                        ),
+                    )
+                    assertEquals(reqCountAfterSwitch, server.requestCount)
+
+                    // Cambio account A -> B durante `afterRestore`: non scrive l'impronta di A e torna SignedOut
+                    val afterSwitchFp = File(dstDir, "after_restore_switch_fp.txt")
+                    val mgrAfterSwitch = TransitBackupManager(
+                        gateway = gwDst,
+                        source = dstBackupSource,
+                        syncCoordinator = devDst.coordinator,
+                        appVersion = "1.4.2",
+                        fingerprintFile = afterSwitchFp,
+                        baseUrl = server.url("/").toString(),
+                        afterRestore = { gwDst.state.value = AccountState.SignedIn(profileB) },
+                    )
+                    gwDst.state.value = AccountState.SignedIn(profileA)
+                    server.enqueue(MockResponse().setResponseCode(200).setBody(Buffer().write(uploadedBlob)))
+                    assertEquals(
+                        TransitBackupManager.RestoreOutcome.SignedOut,
+                        mgrAfterSwitch.restoreBackup(
+                            BackupInfo(n = 1L, createdAt = 1_750_000_000_000L, size = uploadedBlob.size.toLong(), epoch = 1),
+                            expectedAccountId = profileA.id,
+                        ),
+                    )
+                    assertEquals("/v1/backups/1", server.takeRequest().path)
+                    assertFalse("Non deve lasciare su disco l'impronta di A dopo cambio account in afterRestore", afterSwitchFp.exists())
+
+                    // Se durante `afterRestore` B ha gia' scritto la propria impronta, A torna SignedOut senza toccarla
+                    val fpOfB = "${profileB.id}|1|impronta_b"
+                    val mgrAfterSwitchWithB = TransitBackupManager(
+                        gateway = gwDst,
+                        source = dstBackupSource,
+                        syncCoordinator = devDst.coordinator,
+                        appVersion = "1.4.2",
+                        fingerprintFile = afterSwitchFp,
+                        baseUrl = server.url("/").toString(),
+                        afterRestore = {
+                            gwDst.state.value = AccountState.SignedIn(profileB)
+                            afterSwitchFp.writeText(fpOfB)
+                        },
+                    )
+                    gwDst.state.value = AccountState.SignedIn(profileA)
+                    server.enqueue(MockResponse().setResponseCode(200).setBody(Buffer().write(uploadedBlob)))
+                    assertEquals(
+                        TransitBackupManager.RestoreOutcome.SignedOut,
+                        mgrAfterSwitchWithB.restoreBackup(
+                            BackupInfo(n = 1L, createdAt = 1_750_000_000_000L, size = uploadedBlob.size.toLong(), epoch = 1),
+                            expectedAccountId = profileA.id,
+                        ),
+                    )
+                    assertEquals("/v1/backups/1", server.takeRequest().path)
+                    assertEquals("L'impronta gia' scritta da B deve restare intatta", fpOfB, afterSwitchFp.readText())
                 } finally {
                     devDst.close(deleteDir = false)
                 }

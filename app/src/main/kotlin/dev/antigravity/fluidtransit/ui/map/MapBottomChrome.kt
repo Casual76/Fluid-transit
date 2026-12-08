@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -66,6 +67,7 @@ internal fun MapBottomChrome(
             // copre la mappa, ed e' quella che serve al logo.
             .onSizeChanged { onHeightChanged(it.height) }
             .navigationBarsPadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -118,6 +120,7 @@ internal fun MapBottomChrome(
                 // il tocco comincia a seguire, non cicla oltre.
                 onClick = onRequestLocationFromNotice,
                 modifier = Modifier
+                    .widthIn(max = 520.dp)
                     .padding(top = 10.dp)
                     .padding(horizontal = FluidFloatingTabBarDefaults.HorizontalMargin),
             )
@@ -143,6 +146,7 @@ internal fun MapBottomChrome(
                 detail = "Fluid Transit copre la Toscana",
                 backdrop = backdrop,
                 modifier = Modifier
+                    .widthIn(max = 520.dp)
                     .padding(top = 10.dp)
                     .padding(horizontal = FluidFloatingTabBarDefaults.HorizontalMargin),
             )
@@ -163,6 +167,7 @@ internal fun MapBottomChrome(
                 backdrop = backdrop,
                 onClick = onOpenDataStatus,
                 modifier = Modifier
+                    .widthIn(max = 520.dp)
                     .padding(top = 10.dp)
                     .padding(horizontal = FluidFloatingTabBarDefaults.HorizontalMargin),
             )
@@ -190,6 +195,7 @@ internal fun MapBottomChrome(
                 backdrop = backdrop,
                 onClick = onOpenNearby,
                 modifier = Modifier
+                    .widthIn(max = 520.dp)
                     .padding(top = 10.dp)
                     .padding(horizontal = FluidFloatingTabBarDefaults.HorizontalMargin),
             )

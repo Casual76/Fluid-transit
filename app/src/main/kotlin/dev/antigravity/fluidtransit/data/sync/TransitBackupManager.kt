@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
@@ -76,16 +77,27 @@ class TransitBackupManager(
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
 
+    // Serializza lettura, scrittura e rimozione di `fingerprintFile` (solo I/O locale,
+    // nessun lock esterno) cosi' un cambio account concorrente non puo' cancellare l'impronta di B.
+    private val fingerprintLock = Any()
+
     suspend fun refreshAvailable(): List<BackupInfo> = withContext(Dispatchers.IO) {
-        if (gateway.state.value !is AccountState.SignedIn) {
+        val accountId = currentSignedInId()
+        if (accountId == null) {
             _available.value = emptyList()
             return@withContext emptyList()
         }
         val fromStore = runCatching { gateway.availableBackups() }.getOrDefault(emptyList())
+        if (currentSignedInId() != accountId) {
+            return@withContext emptyList()
+        }
         val list = if (fromStore.isNotEmpty()) {
             fromStore.sortedByDescending { it.n }
         } else {
-            fetchListFromServer().sortedByDescending { it.n }
+            fetchListFromServer(accountId).sortedByDescending { it.n }
+        }
+        if (currentSignedInId() != accountId) {
+            return@withContext emptyList()
         }
         _available.value = list
         list
@@ -111,7 +123,7 @@ class TransitBackupManager(
                 files = source.collect(),
             )
             val fp = "$accountId|${keys.current}|" + PampaBase64.encode(PampaBackupFormat.fingerprint(pkg))
-            if (fingerprintFile.isFile && runCatching { fingerprintFile.readText() }.getOrNull() == fp) {
+            if (matchesSavedFingerprint(fp)) {
                 return@withContext BackupOutcome.Unchanged
             }
             val token = when (val t = gateway.token("sync", setOf("sync.backup"))) {
@@ -132,6 +144,9 @@ class TransitBackupManager(
             } catch (e: BackupHttpException) {
                 return@withContext if (e.code >= 500) BackupOutcome.Offline else BackupOutcome.Failed("http_${e.code}")
             }
+            if (currentSignedInId() != accountId) {
+                return@withContext BackupOutcome.SignedOut
+            }
             val nextN = (existing.maxOfOrNull { it.n } ?: 0L) + 1L
             val blob = PampaBackupFormat.seal(
                 p = pkg,
@@ -140,6 +155,9 @@ class TransitBackupManager(
                 accountId = accountId,
                 n = nextN,
             )
+            if (currentSignedInId() != accountId) {
+                return@withContext BackupOutcome.SignedOut
+            }
             val req = Request.Builder()
                 .url("${baseUrl.trimEnd('/')}/v1/backups/$nextN")
                 .put(blob.toRequestBody(OCTET_STREAM))
@@ -152,8 +170,13 @@ class TransitBackupManager(
                     return@withContext if (resp.code >= 500) BackupOutcome.Offline else BackupOutcome.Failed("http_${resp.code}")
                 }
             }
-            runCatching { Durable.write(fingerprintFile, fp) }
+            if (!writeFingerprintIfSameAccount(accountId, fp)) {
+                return@withContext BackupOutcome.SignedOut
+            }
             val createdInfo = BackupInfo(n = nextN, createdAt = pkg.createdAt, size = blob.size.toLong(), epoch = keys.current)
+            if (currentSignedInId() != accountId) {
+                return@withContext BackupOutcome.SignedOut
+            }
             _available.value = (listOf(createdInfo) + existing.filter { it.n != nextN }).sortedByDescending { it.n }
             BackupOutcome.Uploaded(nextN, blob.size)
         } catch (_: IOException) {
@@ -166,10 +189,12 @@ class TransitBackupManager(
     }
 
     suspend fun restoreLatest(): RestoreOutcome = withContext(Dispatchers.IO) {
-        if (gateway.state.value !is AccountState.SignedIn) {
+        val accountId = currentSignedInId()
+            ?: return@withContext RestoreOutcome.SignedOut
+        val fromStore = runCatching { gateway.availableBackups() }.getOrDefault(emptyList())
+        if (currentSignedInId() != accountId) {
             return@withContext RestoreOutcome.SignedOut
         }
-        val fromStore = runCatching { gateway.availableBackups() }.getOrDefault(emptyList())
         val list = if (fromStore.isNotEmpty()) {
             fromStore.sortedByDescending { it.n }
         } else {
@@ -178,6 +203,9 @@ class TransitBackupManager(
                 TokenResult.Offline -> return@withContext RestoreOutcome.Offline
                 TokenResult.SignedOut -> return@withContext RestoreOutcome.SignedOut
                 else -> return@withContext RestoreOutcome.Failed("token_non_disponibile")
+            }
+            if (currentSignedInId() != accountId) {
+                return@withContext RestoreOutcome.SignedOut
             }
             try {
                 listServerBackupsOrThrow(token).sortedByDescending { it.n }
@@ -189,14 +217,24 @@ class TransitBackupManager(
                 return@withContext if (e.code >= 500) RestoreOutcome.Offline else RestoreOutcome.Failed("http_${e.code}")
             }
         }
+        if (currentSignedInId() != accountId) {
+            return@withContext RestoreOutcome.SignedOut
+        }
         _available.value = list
         val latest = list.firstOrNull() ?: return@withContext RestoreOutcome.NoneAvailable
-        restoreBackup(latest)
+        restoreBackup(latest, expectedAccountId = accountId)
     }
 
-    suspend fun restoreBackup(info: BackupInfo): RestoreOutcome = withContext(Dispatchers.IO) {
-        val accountId = (gateway.state.value as? AccountState.SignedIn)?.profile?.id
+    suspend fun restoreBackup(
+        info: BackupInfo,
+        expectedAccountId: String? = null,
+    ): RestoreOutcome = withContext(Dispatchers.IO) {
+        val currentId = currentSignedInId()
             ?: return@withContext RestoreOutcome.SignedOut
+        if (expectedAccountId != null && currentId != expectedAccountId) {
+            return@withContext RestoreOutcome.SignedOut
+        }
+        val accountId = expectedAccountId ?: currentId
         _busy.value = true
         try {
             val keys = when (val k = gateway.appKey(KeyPurpose.BACKUP)) {
@@ -206,11 +244,17 @@ class TransitBackupManager(
                 AppKeyResult.SignedOut, AppKeyResult.NoStore -> return@withContext RestoreOutcome.SignedOut
                 AppKeyResult.NotAllowed -> return@withContext RestoreOutcome.Failed("non_consentito")
             }
+            if (currentSignedInId() != accountId) {
+                return@withContext RestoreOutcome.SignedOut
+            }
             val token = when (val t = gateway.token("sync", setOf("sync.backup"))) {
                 is TokenResult.Ok -> t.token
                 TokenResult.Offline -> return@withContext RestoreOutcome.Offline
                 TokenResult.SignedOut -> return@withContext RestoreOutcome.SignedOut
                 else -> return@withContext RestoreOutcome.Failed("token_non_disponibile")
+            }
+            if (currentSignedInId() != accountId) {
+                return@withContext RestoreOutcome.SignedOut
             }
             val req = Request.Builder()
                 .url("${baseUrl.trimEnd('/')}/v1/backups/${info.n}")
@@ -223,7 +267,7 @@ class TransitBackupManager(
                 }
                 resp.body?.bytes() ?: return@withContext RestoreOutcome.Failed("backup_vuoto")
             }
-            if ((gateway.state.value as? AccountState.SignedIn)?.profile?.id != accountId) {
+            if (currentSignedInId() != accountId) {
                 return@withContext RestoreOutcome.SignedOut
             }
             val opened = try {
@@ -246,7 +290,9 @@ class TransitBackupManager(
             )
             if (!applied) return@withContext RestoreOutcome.SignedOut
             val fp = "$accountId|${keys.current}|" + PampaBase64.encode(PampaBackupFormat.fingerprint(opened))
-            runCatching { Durable.write(fingerprintFile, fp) }
+            if (!writeFingerprintIfSameAccount(accountId, fp)) {
+                return@withContext RestoreOutcome.SignedOut
+            }
             RestoreOutcome.Restored(info)
         } catch (_: IOException) {
             RestoreOutcome.Offline
@@ -259,11 +305,33 @@ class TransitBackupManager(
 
     fun clearOnWipe() {
         _available.value = emptyList()
-        runCatching { fingerprintFile.delete() }
+        synchronized(fingerprintLock) {
+            runCatching { fingerprintFile.delete() }
+        }
     }
 
-    private suspend fun fetchListFromServer(): List<BackupInfo> {
+    private fun currentSignedInId(): String? =
+        (gateway.state.value as? AccountState.SignedIn)?.profile?.id
+
+    private fun matchesSavedFingerprint(fp: String): Boolean = synchronized(fingerprintLock) {
+        fingerprintFile.isFile && runCatching { fingerprintFile.readText() }.getOrNull() == fp
+    }
+
+    private fun writeFingerprintIfSameAccount(accountId: String, fp: String): Boolean = synchronized(fingerprintLock) {
+        if (currentSignedInId() != accountId) return false
+        runCatching { Durable.write(fingerprintFile, fp) }
+        if (currentSignedInId() != accountId) {
+            if (runCatching { fingerprintFile.readText() }.getOrNull() == fp) {
+                runCatching { fingerprintFile.delete() }
+            }
+            return false
+        }
+        true
+    }
+
+    private suspend fun fetchListFromServer(expectedAccountId: String): List<BackupInfo> {
         val token = (gateway.token("sync", setOf("sync.backup")) as? TokenResult.Ok)?.token ?: return emptyList()
+        if (currentSignedInId() != expectedAccountId) return emptyList()
         return runCatching { listServerBackupsOrThrow(token) }.getOrDefault(emptyList())
     }
 
@@ -286,18 +354,44 @@ class TransitBackupManager(
                 ?: throw BackupListException("elenco_illeggibile")
             val array = obj["backups"] as? JsonArray
                 ?: throw BackupListException("elenco_illeggibile")
-            array.mapNotNull { elem ->
-                val item = elem as? JsonObject ?: return@mapNotNull null
-                val pkg = (item["package"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-                if (pkg != null && pkg != gateway.packageName) return@mapNotNull null
-                val n = (item["n"] as? JsonPrimitive)?.longOrNull ?: return@mapNotNull null
-                BackupInfo(
-                    n = n,
-                    createdAt = (item["createdAt"] as? JsonPrimitive)?.longOrNull ?: 0L,
-                    size = (item["size"] as? JsonPrimitive)?.longOrNull ?: 0L,
-                    epoch = (item["epoch"] as? JsonPrimitive)?.intOrNull ?: 0,
+            val result = mutableListOf<BackupInfo>()
+            var malformed = 0
+            for (elem in array) {
+                val item = elem as? JsonObject
+                if (item == null) {
+                    malformed++
+                    continue
+                }
+                val pkgElem = item["package"]
+                val pkg = if (pkgElem == null || pkgElem is JsonNull) {
+                    null
+                } else {
+                    val prim = pkgElem as? JsonPrimitive
+                    if (prim == null || !prim.isString) {
+                        malformed++
+                        continue
+                    }
+                    prim.content
+                }
+                if (pkg != null && pkg != gateway.packageName) continue
+                val n = (item["n"] as? JsonPrimitive)?.longOrNull
+                if (n == null || n <= 0L) {
+                    malformed++
+                    continue
+                }
+                result.add(
+                    BackupInfo(
+                        n = n,
+                        createdAt = (item["createdAt"] as? JsonPrimitive)?.longOrNull ?: 0L,
+                        size = (item["size"] as? JsonPrimitive)?.longOrNull ?: 0L,
+                        epoch = (item["epoch"] as? JsonPrimitive)?.intOrNull ?: 0,
+                    ),
                 )
             }
+            if (malformed > 0) {
+                throw BackupListException("elenco_illeggibile")
+            }
+            result
         }
     }
 

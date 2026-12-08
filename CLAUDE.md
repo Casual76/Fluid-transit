@@ -12,11 +12,11 @@ fatto perdere tempo una volta. Il *cosa* sta nel codice; i commenti dicono il
 
 | modulo | cos'e' | vincolo |
 |---|---|---|
-| `:app` | l'app Android: Compose, MapLibre, widget Glance | |
+| `:app` | l'app Android: Compose, MapLibre (`engine-map`), widget Glance, Account/Sync | |
 | `:core-routing` | formato `.ftb`, lettore mmap, RAPTOR, orari | **Kotlin/JVM puro, niente Android**: i golden test girano in CI sulla JVM |
-| `:core-ai` | l'assistente sopra `engine-ai`: strumenti dei trasporti, prompt, sessione | niente Compose; provider, chiavi, orchestratore e voce sono dell'engine |
+| `:core-ai` | ponte verso PampAI / Aria sopra `engine-ai-bridge`: 27 strumenti, scheda `bus/departures`, `describe()` | niente Compose, niente BYOK/chiavi locali ne' voce (D-01: solo PampAI/Aria via `FluidAskAria`) |
 | `:bundler` (`tools/bundler`) | GTFS CSV -> `.ftb`, overlay PMTiles, luoghi | gira in CI di notte |
-| `engine/` | Fluid Engine, submodule | dieci moduli (con `engine-ai-ui`), versione in `engine.properties` |
+| `engine/` | Fluid Engine 4.0 (R35), submodule | diciannove moduli (fino a `engine-map`, `engine-account`, `engine-sync`, `engine-feedback`, `engine-diagnostics`), versione in `engine.properties` |
 | `worker/` | proxy realtime su Cloudflare, JavaScript | nessuna dipendenza a runtime |
 
 Due backend, non uno:
@@ -87,12 +87,32 @@ pan, quindi `FluidBackSwipe.EdgeOnly`.
 
 **Le quattro schede restano vive dentro `FluidTabPages`, non nella pila di `FluidPageHost`.**
 `FluidPageHost` ospita la radice fissa `RouteTabsRoot` piu' le sole schermate di
-dettaglio sopra le schede (`RouteAlerts`, `RouteDataStatus`). Dentro la radice,
-`FluidTabPages` (senza `step` laterale, handover F8.58 in un fotogramma) tiene
-composte le schede visitate con lo stato preservato e il ciclo di vita di quelle
-nascoste fermo a `CREATED`: la `MapView` ascolta quello e va in pausa da sola
-senza rimbalzi `START`/`RESUME`, mentre i suoi cicli periodici usano
-`repeatOnLifecycle(STARTED)` per fermarsi quando si cambia scheda.
+dettaglio sopra le schede (`RouteAlerts`, `RouteDataStatus`, `RouteNotifications`,
+`RouteUpcomingReminders`, `RouteNotificationHealth`, `RouteWidgets`,
+`RouteDiagnosticsData`). Dentro la radice, `FluidTabPages` (senza `step` laterale,
+handover F8.58 in un fotogramma) tiene composte le schede visitate con lo stato
+preservato e il ciclo di vita di quelle nascoste fermo a `CREATED`: la `MapView`
+ascolta quello e va in pausa da sola senza rimbalzi `START`/`RESUME`, mentre i suoi
+cicli periodici usano `repeatOnLifecycle(STARTED)` per fermarsi quando si cambia scheda.
+
+**Lingua italiana fissa e pillola sempre in basso anche su tablet.**
+`FluidTransitApp.pinItalianLocale()` fissa l'italiano coerente su tutta l'app
+(`LocalFluidLanguage = FluidLanguage.Italian`, D-06). Le schermate adattive
+calcolano il numero di colonne tramite `FluidScreenMetrics.columns(...)` in
+base a larghezza utile del contenuto, larghezza minima scalata con `fontScale`,
+spaziatura e massimo di colonne (in aggiunta, `TodayTab` forza una colonna
+unica quando c'e' una sola sezione), mantenendo sempre la pillola fluttuante
+in basso (`FluidFloatingTabBar`, mai rail laterale, D-05).
+
+**Account Pampa, sync cifrata E2E e diagnostica solo locale.**
+`TransitSyncCoordinator` sincronizza quattro spazi cifrati (`transit.stops`,
+`transit.routes`, `transit.places`, `transit.routines`) con isolamento multi-account
+(`fluid_sync_owner.json`) e coda offline durevole (`fluid_sync_pending.jsonl`), piu'
+backup cifrati su richiesta (`TransitBackupManager`), luoghi condivisi `Places.ASK`
+e tema condiviso Pampa Store con override locale reversibile (F8.78). La diagnostica
+(`engine-diagnostics`) e' opt-in e puramente locale (`endpoint = null`); le
+segnalazioni (`engine-feedback` + `engine-ink`) allegano una sezione tecnica
+"Stato trasporti" ripulita da PII.
 
 **Solo `arm64-v8a` e `armeabi-v7a`.** Le due ABI x86 di MapLibre pesavano 22,5
 dei 50 MB dell'APK e servono solo agli emulatori, che usano la build di debug.
@@ -277,7 +297,7 @@ verifica. Se un giorno il feed cambiasse, si vedrebbe da qui.
 ## Compilare e verificare
 
 ```bash
-./gradlew :core-routing:test :core-ai:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug
+./gradlew :core-routing:test :bundler:test :core-ai:testDebugUnitTest :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
 cd worker && npm test
 ```
 

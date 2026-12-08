@@ -726,7 +726,7 @@ fun TodayTab(
 
         fluidColumns(
             key = "today-columns",
-            columns = columns,
+            columns = if (sections.size <= 1) 1 else columns,
             sections = sections,
         )
     }

@@ -57,44 +57,63 @@ fermata, e quanto costa in batteria. Resta aperto il ripiego dei ritardi dentro
 previsioni rinfrescate ogni giro si rinnova a ogni snapshot nuovo, ma un 304 lo
 lascia com'e'. — 30/09/2026
 
-**Posizione spenta, microfono senza riconoscimento e notifiche negate: scritti e provati nei test, non su un telefono.**
+**Posizione spenta e notifiche negate: scritti e provati nei test, non su un telefono.**
 Il 30/09/2026 sono stati corretti tre tasti che non facevano niente: il
 mirino con la Posizione di Android spenta (adesso lo dice e porta
 all'interruttore), il microfono della barra dove non c'e' un servizio di
-riconoscimento vocale (adesso apre la barra con la tastiera) e il permesso
+riconoscimento vocale (poi rimosso nella migrazione 4.0 R35 con D-01, solo
+PampAI/Aria via `FluidAskAria`) e il permesso
 delle notifiche negato dopo aver creato una routine (adesso lo dice e, se
 Android non chiede piu', porta alle impostazioni). Le decisioni a tre rami
 hanno il loro test sulla JVM, ma l'emulatore non ha dato modo di vedere i
-tre casi veri: la Posizione spenta dal pannello rapido col permesso gia'
-concesso, un telefono senza Google (l'eccezione arriva dal lancio
-dell'intent, e senza `<queries>` non si puo' chiedere prima), e la seconda
-negazione delle notifiche su Android 13. Da vedere su un telefono vero. —
-30/09/2026
+casi veri: la Posizione spenta dal pannello rapido col permesso gia'
+concesso e la seconda negazione delle notifiche su Android 13. Da vedere su
+un telefono vero. — 30/09/2026, aggiornato il 08/12/2026
 
-**Le pastiglie delle linee: il bianco regge il contrasto su 3 tinte su 12.**
+**Le pastiglie delle linee: chiuso con contrasto >= 4,5:1 su tutte le 12 tinte.**
 Misurato il 30/09/2026 sulle dodici tinte di `RouteColoring.PALETTE`, col
 testo delle pastiglie (14 sp in grassetto, che per le linee guida WCAG e'
-testo normale: serve 4,5:1). Col bianco arrivano a 4,5 solo viola (5,2), blu
-(5,3) e magenta (4,6); arancio e ciano stanno a 3,0, verde acqua a 3,1.
-Scegliendo per ogni tinta il testo migliore fra bianco e quasi nero, otto
-pastiglie su dodici passerebbero al testo scuro, e rosso (3,9 / 4,4), rosa
-(4,1 / 4,2) e indaco (4,4 / 3,9) non arrivano a 4,5 in nessuno dei due modi.
-Non e' una correzione ma una scelta d'aspetto — cambia la faccia di ogni
-linea in tutta l'app, widget compresi — quindi si decide, non si fa di
-passaggio. Le strade possibili: testo scuro dove rende di piu', oppure tinte
-un poco piu' scure (che pero' sono anche il colore delle tratte sulla mappa,
-e sulla basemap scura si leggerebbero peggio). — misurato il 30/09/2026
+testo normale: serve 4,5:1): col bianco arrivavano a 4,5 solo viola (5,2),
+blu (5,3) e magenta (4,6), mentre arancio e ciano stavano a 3,0 e verde acqua
+a 3,1. Deciso con Alessio (D-07) nella migrazione a Fluid Engine 4.0 R35:
+`RoutePillColor.forWhiteText` scurisce leggermente solo le pastiglie UI e
+widget fino a garantire WCAG AA (>= 4,5:1 col bianco) su tutte e dodici le
+tinte, lasciando invariate le tratte colorate sulla mappa. Verificato sia nei
+test unitari sia sui pixel reali del Galaxy Tab S9 il 08/12/2026 (linea 28
+`#7963D7` a 4,59:1, linea 2 `#8E4EC6` a 5,18:1, linea 64 `#E30069` a 4,70:1).
+— misurato il 30/09/2026, chiuso e verificato il 08/12/2026
 
-**Il vetro dei pannelli lascia leggere le etichette della mappa sotto.**
+**Il vetro dei pannelli sopra le etichette della mappa: risolto dal vetro adattivo 4.0.**
 Visto su un Galaxy S25 il 30/09/2026, pannello "Qui intorno" sopra Sesto
 Fiorentino: la destinazione "CALENZANO UNIVERSITÀ" finiva a ridosso
 dell'etichetta "Cimitero Maggiore" della basemap, e si leggeva
-"CALENZANO UNIVERSITÀggiore". Il vetro e' dell'engine e la trasparenza e'
-voluta; ma sopra una mappa piena di scritte il testo del pannello e quello
-della mappa sono dello stesso colore e della stessa famiglia. Le strade: una
-velatura un po' piu' coprente per i pannelli con righe di testo, o le
-etichette della basemap attenuate quando un pannello e' aperto. Scelta
-d'aspetto, quindi da decidere. — 30/09/2026
+"CALENZANO UNIVERSITÀggiore". Verificato su Galaxy Tab S9 il 08/12/2026 con
+il vetro adattivo di Fluid Engine 4.0 R35: sul pannello "Qui intorno" sopra la
+basemap di Firenze non c'e' piu' interferenza delle etichette sottostanti, con
+contrasto misurato di **16,97:1 (AAA)** sul testo primario e **5,02:1 (AA)**
+sul secondario in chiaro (`#F3F4F3`), e **13,48:1 (AAA)** / **6,53:1 (AA)**
+in scuro (`#26262B`). — visto il 30/09/2026, verificato e chiuso il 08/12/2026
+
+**Ecosistema Pampa 4.0, RTL specchiato e video README su Tab S9: da completare con Store 2.x e PampAI 4.0.**
+Il 08/12/2026 la build release R8 su Fluid Engine 4.0 R35 e' stata provata su
+Galaxy Tab S9 (`R52X50DKRBW`, 1600x2560 a 120 Hz): 3.137 fotogrammi, 1,59%
+janky, P95 14 ms, GPU P99 9 ms, 0 crash, 0 ANR, 0 errori AGSL, 33.717 fermate
+e 944 linee scaricate e realtime attivo. Sul tablet pero' erano ancora
+installati `com.pampa.store` 1.9.1 (pre Account v1) e `dev.pampa.pampai` 1.4.0
+(pre Engine 4.0), quindi dal vero si sono verificati solo gli stati di
+degradazione pulita (`StoreTooOld` e "PampAI va aggiornata"), mentre
+protocollo, cifratura e ponte sono coperti da 575 test `:app` e 50 `:core-ai`.
+Restano da vedere dal vero appena i due pacchetti aggiornati arriveranno sul
+dispositivo: (1) accesso Account Pampa, sincronizzazione E2E e backup cifrato;
+(2) sessione viva `FluidAskAria` <-> PampAI con scheda `bus/departures`;
+(3) una cattura RTL realmente specchiata dall'Activity (su Android 15/One UI
+del Tab S9 `settings put global debug.force_rtl 1` non ha specchiato la
+schermata, pur avendo `android:supportsRtl="true"` e test Robolectric RTL a
+`fontScale = 2.0`); (4) la registrazione breve del video per il README in Demo
+Mode con preferiti e routine popolati. Lato engine restano aperte per R36 le
+due segnalazioni `FT-01` (`onlyAlertOnce` su `FluidNotifyMessage`) e `FT-02`
+(`FluidFloatingTabBar` a `font_scale = 2.0`: troncamento orizzontale di
+"Impostazioni" e dei discendenti su "Mappa"/"Oggi"). — 08/12/2026
 
 **Passata l'ora di salita, la navigazione ti crede a bordo.** Adesso il bus
 gia' passato si dice mentre si cammina e mentre si aspetta ("La 20 e' gia'
@@ -209,14 +228,17 @@ tabellone e routine DENTRO `provideContent` e si ricaricano al contatore
 widget nuovo.
 — corretto il 30/09/2026, da verificare su un dispositivo
 
-**Un numero vecchio sul widget stretto non dice la sua eta'.** Sotto i 270 dp
-la riga compatta non ha posto per "visto 15 min fa" senza tagliare i minuti
-(conto fatto a mano, non misurato su un telefono): li' resta solo il pallino
-spento, e chi guarda non sa di quando e' il numero. Un posto per dirlo sul
-formato 2x2 e 3x2 non c'e' ancora: la testata ha l'ora del disegno, non l'eta'
-del ritardo. Stessa cosa per la routine: nel formato stretto a destra non c'e'
-piu' l'ora del bus, che si legge toccando la riga.
-— 30/09/2026
+**Un numero vecchio sul widget stretto: ora mostra l'eta' anche su 2x2 e 3x2.**
+Fino al 30/09/2026 sotto i 270 dp la riga compatta non aveva posto per "visto
+15 min fa" senza tagliare i minuti (restando solo col pallino spento), e la
+routine stretta nascondeva l'ora del bus. Chiuso nella migrazione a
+`engine-widget` 4.0: `StopWidgetBody` usa il layout impilato (`stacked`) sul
+2x2 con nota breve dell'eta' ("15 min fa" gia' a 130 dp, adattando la
+larghezza della pastiglia oltre `fontScale = 1,05`) e mostra l'eta' sotto la
+destinazione sul 3x2; `RoutineWidgetBody` ha taglia predefinita 4x2 e mostra
+"bus HH:mm" anche nei formati compatti (2x2 e 3x2). Verificato nei test
+Glance/Robolectric e nella vetrina widget su Galaxy Tab S9.
+— aperto il 30/09/2026, chiuso il 08/12/2026
 
 **Le parole del pannello corsa, viste su un bus vivo.** Aspettate le ore di
 servizio e fatte alle 05:10 sulla linea 23 verso CROCE A VARLIANO: "Posizione

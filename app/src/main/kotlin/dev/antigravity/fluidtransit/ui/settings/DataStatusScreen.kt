@@ -161,8 +161,8 @@ fun DataStatusScreen(app: FluidTransitApp, onBack: () -> Unit) {
                                     title = "Orari caricati",
                                     subtitle = when {
                                         daysLeft < 0 ->
-                                            "SCADUTI il $al. Gli orari non coprono piu' oggi: " +
-                                                "finche' non arriva un bundle nuovo, molte ricerche " +
+                                            "SCADUTI il $al. Gli orari non coprono più oggi: " +
+                                                "finché non arriva un bundle nuovo, molte ricerche " +
                                                 "non troveranno passaggi."
                                         daysLeft <= 3 ->
                                             "Validi dal $dal al $al — in scadenza"
@@ -199,13 +199,13 @@ fun DataStatusScreen(app: FluidTransitApp, onBack: () -> Unit) {
                                             // essere cambiata da quando la domanda e' stata
                                             // fatta, e la riga non si ricalcola da sola.
                                             subtitle = "$motivo L'ultimo controllo l'ho fatto su rete mobile, " +
-                                                "e li' non scarico senza chiedere.",
+                                                "e lì non scarico senza chiedere.",
                                             onClick = app.bundleManager::acceptUpdateOnMetered,
                                         )
                                         FluidListDivider()
                                         FluidListRow(
                                             title = "Aspetta il Wi-Fi",
-                                            subtitle = "Gli orari nuovi arrivano da soli appena c'e' un Wi-Fi",
+                                            subtitle = "Gli orari nuovi arrivano da soli appena c'è un Wi-Fi",
                                             onClick = app.bundleManager::waitForWifiToUpdate,
                                         )
                                     }
@@ -214,13 +214,13 @@ fun DataStatusScreen(app: FluidTransitApp, onBack: () -> Unit) {
                                         FluidListDivider()
                                         FluidListRow(
                                             title = "Aspetto il Wi-Fi per aggiornare gli orari",
-                                            subtitle = "$motivo Appena c'e' una rete non a consumo, parto da solo.",
+                                            subtitle = "$motivo Appena c'è una rete non a consumo, parto da solo.",
                                             meta = "in attesa",
                                         )
                                         FluidListDivider()
                                         FluidListRow(
                                             title = "Aggiorna ora, circa ${BundleRefreshPolicy.megabytes(o.bytes)} MB su rete mobile",
-                                            subtitle = "Non aspetto piu': scarico con la rete che c'e'",
+                                            subtitle = "Non aspetto più: scarico con la rete che c'è",
                                             onClick = app.bundleManager::acceptUpdateOnMetered,
                                         )
                                     }
@@ -247,7 +247,7 @@ fun DataStatusScreen(app: FluidTransitApp, onBack: () -> Unit) {
                                         FluidListDivider()
                                         FluidListRow(
                                             title = "Riprova ora",
-                                            subtitle = "Usa la rete che c'e', anche se e' mobile",
+                                            subtitle = "Usa la rete che c'è, anche se è mobile",
                                             onClick = app.bundleManager::acceptUpdateOnMetered,
                                         )
                                     }
@@ -293,7 +293,7 @@ fun DataStatusScreen(app: FluidTransitApp, onBack: () -> Unit) {
                                 )
                                 FluidListDivider()
                                 FluidListRow(
-                                    title = "Velocita' di ricerca",
+                                    title = "Velocità di ricerca",
                                     subtitle = "Quanto ci ha messo l'ultima ricerca di passaggi",
                                     // Microsecondi in faccia a chi apre le impostazioni non
                                     // dicono niente: si dice se e' veloce, e quanto.
@@ -356,21 +356,21 @@ fun DataStatusScreen(app: FluidTransitApp, onBack: () -> Unit) {
                         }
                         FluidListDivider()
                         FluidListRow(
-                            title = "Eta' del dato",
-                            subtitle = if (aperta == "Eta' del dato") {
-                                "Quanto e' vecchia l'ultima posizione, rispetto all'origine. L'origine si rigenera ogni ~2 minuti: sotto i cinque minuti e' normale." +
+                            title = "Età del dato",
+                            subtitle = if (aperta == "Età del dato") {
+                                "Quanto è vecchia l'ultima posizione, rispetto all'origine. L'origine si rigenera ogni ~2 minuti: sotto i cinque minuti è normale." +
                                     (controllato?.let { " Ultimo giro: $it." } ?: "")
                             } else {
-                                "Quanto e' vecchia l'ultima posizione" + (controllato?.let { " · $it" } ?: "")
+                                "Quanto è vecchia l'ultima posizione" + (controllato?.let { " · $it" } ?: "")
                             },
                             meta = etaAdesso?.let { Words.age(it) } ?: "—",
-                            onClick = { aperta = if (aperta == "Eta' del dato") null else "Eta' del dato" },
+                            onClick = { aperta = if (aperta == "Età del dato") null else "Età del dato" },
                         )
                         FluidListDivider()
                         FluidListRow(
                             title = "Veicoli e ritardi",
                             subtitle = if (aperta == "Veicoli e ritardi") {
-                                "Quanti bus vivi e quante corse con un ritardo dichiarato nell'ultimo aggiornamento. Si rinnovano finche' questa schermata e' aperta."
+                                "Quanti bus vivi e quante corse con un ritardo dichiarato nell'ultimo aggiornamento. Si rinnovano finché questa schermata è aperta."
                             } else {
                                 "Bus vivi e ritardi dell'ultimo giro"
                             },
@@ -413,9 +413,9 @@ fun DataStatusScreen(app: FluidTransitApp, onBack: () -> Unit) {
                         FluidListRow(
                             title = "Copertura del tempo reale",
                             subtitle = if (aperta == "Copertura del tempo reale") {
-                                "Quante delle corse che gli ORARI dicono in strada in questo momento hanno qualcosa dal vivo. E' la risposta alla domanda che viene guardando un tabellone dove meta' delle righe dicono \"orario da tabella\": non e' un aggancio fallito, sono corse di cui il feed non parla."
+                                "Quante delle corse che gli ORARI dicono in strada in questo momento hanno qualcosa dal vivo. È la risposta alla domanda che viene guardando un tabellone dove metà delle righe dicono \"orario da tabella\": non è un aggancio fallito, sono corse di cui il feed non parla."
                             } else {
-                                "Quanta parte dei bus in strada e' seguita"
+                                "Quanta parte dei bus in strada è seguita"
                             },
                             meta = copertura?.let { c ->
                                 c.percento?.let { "${c.seguite} di ${c.inViaggio} · $it%" }
@@ -427,7 +427,7 @@ fun DataStatusScreen(app: FluidTransitApp, onBack: () -> Unit) {
                         FluidListRow(
                             title = "Corse seguite adesso",
                             subtitle = if (aperta == "Corse seguite adesso") {
-                                "Quante corse hanno un ritardo in memoria, e quante hanno un mezzo vivo. E' da queste che escono i minuti veri nei tabelloni: se la prima e' zero mentre i ritardi scaricati sono tanti, il feed e gli orari non si stanno agganciando. Comprende le corse che devono ancora partire, quindi puo' essere piu' grande del numero di corse in strada."
+                                "Quante corse hanno un ritardo in memoria, e quante hanno un mezzo vivo. È da queste che escono i minuti veri nei tabelloni: se la prima è zero mentre i ritardi scaricati sono tanti, il feed e gli orari non si stanno agganciando. Comprende le corse che devono ancora partire, quindi può essere più grande del numero di corse in strada."
                             } else {
                                 "Corse con un ritardo in memoria"
                             },
@@ -439,7 +439,7 @@ fun DataStatusScreen(app: FluidTransitApp, onBack: () -> Unit) {
                         FluidListRow(
                             title = "Previsioni fermata per fermata",
                             subtitle = if (aperta == "Previsioni fermata per fermata") {
-                                "Quante corse arrivano col ritardo dichiarato a OGNI fermata, e non con un numero solo da propagare a mano. E' quello che fa combaciare i minuti con quelli ufficiali: dove non arrivano, i numeri restano una nostra stima e l'app lo dice."
+                                "Quante corse arrivano col ritardo dichiarato a OGNI fermata, e non con un numero solo da propagare a mano. È quello che fa combaciare i minuti con quelli ufficiali: dove non arrivano, i numeri restano una nostra stima e l'app lo dice."
                             } else {
                                 "Corse col ritardo dichiarato a ogni fermata"
                             },
@@ -456,7 +456,7 @@ fun DataStatusScreen(app: FluidTransitApp, onBack: () -> Unit) {
                         FluidListRow(
                             title = "Previsioni agganciate",
                             subtitle = if (aperta == "Previsioni agganciate") {
-                                "Una previsione serve solo se si sa a quale corsa e a quale fermata appartiene: la corsa si riconosce dall'identificatore, la fermata confrontando le due estremita' della sequenza con quelle degli orari. Quelle che non si agganciano tornano a essere una nostra stima, e finche' questo numero non c'era la cosa non si vedeva da nessuna parte."
+                                "Una previsione serve solo se si sa a quale corsa e a quale fermata appartiene: la corsa si riconosce dall'identificatore, la fermata confrontando le due estremità della sequenza con quelle degli orari. Quelle che non si agganciano tornano a essere una nostra stima, e finché questo numero non c'era la cosa non si vedeva da nessuna parte."
                             } else {
                                 "Quante si attaccano alla corsa e alla fermata giuste"
                             },
@@ -525,7 +525,7 @@ fun DataStatusScreen(app: FluidTransitApp, onBack: () -> Unit) {
                         when (val p = placesState) {
                             is PlacesManager.State.Ready -> FluidListRow(
                                 title = "Luoghi caricati",
-                                subtitle = "%,d fra POI e localita' · %,d vie con civici · %,d numeri"
+                                subtitle = "%,d fra POI e località · %,d vie con civici · %,d numeri"
                                     .format(p.reader.fastCount, p.reader.streetCount, p.reader.civiciCount)
                                     .replace(',', '.'),
                                 meta = "ok",
@@ -545,14 +545,14 @@ fun DataStatusScreen(app: FluidTransitApp, onBack: () -> Unit) {
                             // una rete a consumo.
                             is PlacesManager.State.WaitingForWifi -> FluidListRow(
                                 title = "Luoghi in attesa del Wi-Fi",
-                                subtitle = "Sono un file grosso: li scarico da solo appena c'e' un Wi-Fi. " +
+                                subtitle = "Sono un file grosso: li scarico da solo appena c'è un Wi-Fi. " +
                                     "Fino ad allora la ricerca trova fermate e linee",
                                 meta = "in attesa",
                             )
 
                             is PlacesManager.State.Failed -> FluidListRow(
                                 title = "Luoghi non scaricati",
-                                subtitle = "Il download non e' riuscito: riprovo da solo fra qualche minuto " +
+                                subtitle = "Il download non è riuscito: riprovo da solo fra qualche minuto " +
                                     "e a ogni riapertura. Fino ad allora la ricerca trova fermate e linee" +
                                     (BundleFailure.words(p.message).technical?.let { "\n$it" } ?: ""),
                                 meta = "errore",

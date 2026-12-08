@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -110,19 +111,22 @@ fun MapNoticeCapsule(
             modifier = Modifier.size(16.dp),
         )
         Spacer(Modifier.width(10.dp))
+        // Con caratteri ingranditi (es. 200% anche su telefoni da 320 dp) lascia
+        // andare a capo senza tetto fisso titolo e sottotitolo nella capsula da 520 dp.
+        val lineLimit = if (LocalDensity.current.fontScale > 1.15f) Int.MAX_VALUE else 1
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
+                maxLines = lineLimit,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = detail,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                maxLines = lineLimit,
                 overflow = TextOverflow.Ellipsis,
             )
         }

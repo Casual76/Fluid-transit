@@ -2,22 +2,25 @@
 
 L'app per muoversi coi mezzi pubblici in Toscana: una mappa con i bus che si muovono davvero, le
 partenze di ogni fermata con il ritardo detto da chi guida e non solo dall'orario di tabella, gli
-itinerari, le routine ("esci tra dodici minuti") e un assistente a cui si puo' chiedere a voce o per
-iscritto. Dati di Regione Toscana e Autolinee Toscane (CC-BY), rielaborati.
+itinerari con navigazione a bordo (inclusi i Live Update su Android 16), le routine ("esci tra
+dodici minuti"), i widget sulla Home, la sincronizzazione cifrata con Account Pampa e Aria
+(tramite PampAI) per chiedere di linee, fermate e percorsi. Dati di Regione Toscana e Autolinee
+Toscane (CC-BY), rielaborati.
 
-Android, Kotlin e Jetpack Compose sopra il [Fluid Engine](engine/) (il design system condiviso delle
-app Pampa), mappa con MapLibre. Si distribuisce dal Pampa Store, non dal Play Store.
+Android, Kotlin e Jetpack Compose sopra il [Fluid Engine 4.0](engine/) (il design system condiviso
+delle app Pampa), mappa con MapLibre (`engine-map`), layout adattivo a colonne per tablet con
+barra fluttuante in basso. Si distribuisce dal Pampa Store, non dal Play Store.
 
 ## Struttura
 
 | cartella | cosa c'e' |
 |---|---|
-| `app/` | l'app Android: schermate, mappa, widget Glance, navigazione a bordo |
+| `app/` | l'app Android: schermate adattive, mappa, widget Glance e vetrina, navigazione Live Update, Account Pampa, segnalazioni e diagnostica locale |
 | `core-routing/` | formato degli orari (`.ftb`), lettore, motore degli itinerari: Kotlin/JVM puro |
-| `core-ai/` | l'assistente: gli strumenti dei trasporti, il prompt, la sessione |
+| `core-ai/` | il ponte verso PampAI / Aria: i 27 strumenti dei trasporti, la scheda `bus/departures` e le conferme dry-run |
 | `tools/bundler/` | costruisce il bundle degli orari dal GTFS, ogni notte in CI |
 | `worker/` | il proxy realtime su Cloudflare |
-| `engine/` | il Fluid Engine, submodule |
+| `engine/` | il Fluid Engine 4.0, submodule (19 moduli) |
 
 `CLAUDE.md` raccoglie i vincoli che non si ricavano dal codice e `APERTO.md` quello che e' osservato e
 ancora aperto.

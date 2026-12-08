@@ -54,6 +54,7 @@ import dev.antigravity.fluidengine.ui.fluid.fluidColumns
 import dev.antigravity.fluidengine.ui.fluid.fluidLicensesSection
 import dev.antigravity.fluidengine.ui.fluid.fluidUpdateSection
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.Info
 import dev.antigravity.fluidengine.ui.fluid.icons.MyLocation
 import dev.antigravity.fluidengine.ui.fluid.icons.Notifications
 import dev.antigravity.fluidengine.ui.fluid.icons.Widgets
@@ -328,6 +329,7 @@ fun SettingsTab(
                             FluidListRow(
                                 title = "Stato dei dati",
                                 subtitle = "Quanto sono freschi gli orari, e come sta andando",
+                                leading = { FluidIcon(FluidIcons.Info, contentDescription = null) },
                                 onClick = onOpenDataStatus,
                             )
                         }

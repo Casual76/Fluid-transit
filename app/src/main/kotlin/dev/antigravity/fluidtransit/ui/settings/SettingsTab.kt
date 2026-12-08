@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -19,6 +21,7 @@ import dev.antigravity.fluidengine.aiui.settings.fluidAiSettingsSection
 import dev.antigravity.fluidengine.foundation.EngineBuild
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.foundation.FluidLanguage
+import dev.antigravity.fluidengine.map.FluidMapLicenses
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
 import dev.antigravity.fluidengine.ui.fluid.FluidAppearanceStrings
 import dev.antigravity.fluidengine.ui.fluid.FluidColumnSection
@@ -27,13 +30,16 @@ import dev.antigravity.fluidengine.ui.fluid.FluidEngineLicenses
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
-import dev.antigravity.fluidengine.ui.fluid.FluidSegmentedControl
+import dev.antigravity.fluidengine.ui.fluid.FluidSelect
+import dev.antigravity.fluidengine.ui.fluid.FluidSelectOption
 import dev.antigravity.fluidengine.ui.fluid.FluidUpdateChannelStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidUpdateStrings
 import dev.antigravity.fluidengine.ui.fluid.fluidAppearanceSection
 import dev.antigravity.fluidengine.ui.fluid.fluidColumns
 import dev.antigravity.fluidengine.ui.fluid.fluidLicensesSection
 import dev.antigravity.fluidengine.ui.fluid.fluidUpdateSection
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.MyLocation
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidScreenMetrics
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
@@ -99,32 +105,52 @@ fun SettingsTab(app: FluidTransitApp, onOpenDataStatus: () -> Unit = {}) {
                         FluidSectionHeader(title = "A bordo")
                         Spacer(Modifier.height(8.dp))
                         var mode by remember { mutableStateOf(app.travelMode.mode) }
-                        FluidListGroup(glass = true) {
-                            FluidListRow(
-                                title = "Modo viaggio",
-                                subtitle = when (mode) {
-                                    TravelMode.PRECISO ->
-                                        "GPS continuo e aggiornamenti fitti: il massimo, la batteria se ne accorge"
-                                    TravelMode.BILANCIATO ->
-                                        "Preciso quando serve, gentile con la batteria"
-                                    TravelMode.RISPARMIO ->
-                                        "Aggiornamenti radi: quasi zero batteria"
-                                },
-                            )
-                            FluidSegmentedControl(
-                                options = TravelMode.entries.toList(),
-                                selected = mode,
-                                onSelect = {
-                                    mode = it
-                                    app.travelMode.mode = it
-                                },
-                                label = { it.label },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp)
-                                    .padding(bottom = 12.dp),
+                        val travelModeOptions = remember {
+                            listOf(
+                                FluidSelectOption(
+                                    value = TravelMode.PRECISO,
+                                    label = TravelMode.PRECISO.label,
+                                    supportingText = "GPS continuo e aggiornamenti fitti: il massimo, la batteria se ne accorge",
+                                    icon = FluidIcons.MyLocation,
+                                ),
+                                FluidSelectOption(
+                                    value = TravelMode.BILANCIATO,
+                                    label = TravelMode.BILANCIATO.label,
+                                    supportingText = "Preciso quando serve, gentile con la batteria",
+                                    icon = FluidIcons.MyLocation,
+                                ),
+                                FluidSelectOption(
+                                    value = TravelMode.RISPARMIO,
+                                    label = TravelMode.RISPARMIO.label,
+                                    supportingText = "Aggiornamenti radi: quasi zero batteria",
+                                    icon = FluidIcons.MyLocation,
+                                ),
                             )
                         }
+                        FluidSelect(
+                            options = travelModeOptions,
+                            selected = mode,
+                            onSelect = {
+                                mode = it
+                                app.travelMode.mode = it
+                            },
+                            label = "Modo viaggio",
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = when (mode) {
+                                TravelMode.PRECISO ->
+                                    "GPS continuo e aggiornamenti fitti: il massimo, la batteria se ne accorge"
+                                TravelMode.BILANCIATO ->
+                                    "Preciso quando serve, gentile con la batteria"
+                                TravelMode.RISPARMIO ->
+                                    "Aggiornamenti radi: quasi zero batteria"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        )
                     }
                 },
                 FluidColumnSection(key = "data") {
@@ -168,14 +194,15 @@ fun SettingsTab(app: FluidTransitApp, onOpenDataStatus: () -> Unit = {}) {
         )
 
         // Le licenze: quelle dell'engine (fra cui LibrePods, GPL-3.0, che fa di Fluid Transit
-        // un'opera GPL-3.0 con i sorgenti a disposizione) e le altre cose che l'APK porta.
+        // un'opera GPL-3.0 con i sorgenti a disposizione), quelle della mappa (:engine-map:
+        // MapLibre, OpenStreetMap, OpenFreeMap, OpenMapTiles) e quelle proprie dell'app.
         fluidLicensesSection(
             footnote = "Fluid Transit è software libero (GPL-3.0): chi riceve l'APK ha diritto ai " +
                 "sorgenti, che sono su github.com/Casual76/Fluid-transit. Il Fluid Engine " +
                 "${EngineBuild.VERSION} include opere di terze parti, fra cui codice GPL-3.0 " +
                 "(LibrePods); le licenze complete sono nel repository dell'engine, in LICENSES/. " +
                 "Orari e posizioni dei mezzi: Regione Toscana e Autolinee Toscane (CC-BY).",
-            licences = TransitLicenses + FluidEngineLicenses,
+            licences = TransitLicenses + FluidMapLicenses + FluidEngineLicenses,
             glass = true,
         )
     }

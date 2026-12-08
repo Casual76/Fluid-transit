@@ -1527,6 +1527,7 @@ fun TransitMap(
     initialCamera: DoubleArray? = null,
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val currentController = rememberUpdatedState(controller)
     val holder = remember { arrayOfNulls<MapView>(1) }
     // Il colore che la mappa mostra finche' lo stile non e' arrivato. Quello
@@ -1564,13 +1565,19 @@ fun TransitMap(
                 )
             MapView(context, options).apply {
                 holder[0] = this
+                // In TextureView MapLibre non aspetta il vsync dello schermo: su
+                // schermi a 120 Hz (Tab S9) disegnava >220 fps sprecando CPU. Il
+                // limite al refresh massimo dello schermo (F8.26c) allinea il filo
+                // di MapLibre allo schermo senza toccare la fluidita' percepita.
+                val maxFps = dev.antigravity.fluidengine.map.FluidMapLibreEngine.screenMaximumFps(context)
+                if (maxFps > 0) setMaximumFps(maxFps)
                 onCreate(null)
                 getMapAsync { map -> currentController.value.bind(map) }
             }
         },
     )
 
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, appContext) {
         val observer = LifecycleEventObserver { _, event ->
             val view = holder[0] ?: return@LifecycleEventObserver
             when (event) {
@@ -1594,12 +1601,11 @@ fun TransitMap(
                 }
             }
         }
-        val appContext = holder[0]?.context?.applicationContext
-        appContext?.registerComponentCallbacks(memoryCallbacks)
+        appContext.registerComponentCallbacks(memoryCallbacks)
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            appContext?.unregisterComponentCallbacks(memoryCallbacks)
+            appContext.unregisterComponentCallbacks(memoryCallbacks)
             // La chiusura completa, non solo onDestroy. La mappa esce di scena
             // anche con l'attivita' ancora viva — basta passare a Oggi — e
             // MapLibre ferma il componente della posizione in onStop: saltarlo

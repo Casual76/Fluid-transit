@@ -1,138 +1,74 @@
 package dev.antigravity.fluidtransit.ui.map
 
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import dev.antigravity.fluidengine.ui.fluid.icons.CloudOff
-import dev.antigravity.fluidengine.ui.fluid.icons.Download
-import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
-import dev.antigravity.fluidtransit.ui.icons.DirectionsBus
-import dev.antigravity.fluidtransit.ui.icons.Landscape
-import dev.antigravity.fluidtransit.ui.icons.LocationCity
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.antigravity.fluidengine.ui.fluid.FluidGlassButton
-import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleShape
+import dev.antigravity.fluidengine.ui.fluid.ContinuousCornerShape
+import dev.antigravity.fluidengine.ui.fluid.FluidButton
+import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassButtonGroup
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassButtonGroupItem
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassButtonGroupOrientation
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassButtonGroupSeparator
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassIconButton
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassTabs
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassTabsSize
+import dev.antigravity.fluidengine.ui.fluid.FluidRadius
 import dev.antigravity.fluidengine.ui.fluid.GlassBackdropState
 import dev.antigravity.fluidengine.ui.fluid.GlassDefaults
+import dev.antigravity.fluidengine.ui.fluid.LocalGlassBackdrop
 import dev.antigravity.fluidengine.ui.fluid.glassSurface
+import dev.antigravity.fluidengine.ui.fluid.icons.CloudOff
+import dev.antigravity.fluidengine.ui.fluid.icons.Download
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.Layers
+import dev.antigravity.fluidengine.ui.fluid.icons.LocationSearching
+import dev.antigravity.fluidengine.ui.fluid.icons.MyLocation
+import dev.antigravity.fluidtransit.ui.icons.DirectionsBus
+import dev.antigravity.fluidtransit.ui.icons.Explore
+import dev.antigravity.fluidtransit.ui.icons.Landscape
+import dev.antigravity.fluidtransit.ui.icons.LocationCity
 
 // La barra di ricerca vive in SearchGlass.kt: e' la stessa superficie che si
 // estende nel pannello, non un componente separato.
 
 @Composable
-private fun remember2() = androidx.compose.runtime.remember { MutableInteractionSource() }
-
-private class ChipSpec(
-    val filter: CategoryFilter,
-    val label: String,
-    val icon: ImageVector,
-    /**
-     * Quota di larghezza. Non uguale per tutti: "Extraurbani" e' tre volte
-     * "Tutti" e con quote pari mandava a capo l'ultima lettera — visto sul
-     * device. "Tutti" cede lo spazio che non gli serve.
-     */
-    val weight: Float,
-)
-
-private val Chips = listOf(
-    ChipSpec(CategoryFilter.ALL, "Tutti", FluidIcons.DirectionsBus, 0.78f),
-    ChipSpec(CategoryFilter.URBAN, "Urbani", FluidIcons.LocationCity, 1.0f),
-    ChipSpec(CategoryFilter.EXTRA, "Extraurbani", FluidIcons.Landscape, 1.42f),
-)
-
-/** Come si dispone la fila dei filtri: a quote, o scorrevole. */
-internal enum class ChipMode {
-    /** Tre chip che si dividono la larghezza per quote: com'e' sempre stato. */
-    WEIGHTED,
-
-    /** Ogni chip larga quanto la sua etichetta, e la fila scorre. */
-    SCROLLING,
-}
-
-internal class ChipLayout(
-    val mode: ChipMode,
-    val showIcon: Boolean,
-    val horizontalPaddingDp: Int,
-)
-
-/** Lo schermo su cui sono misurate le soglie di [chipLayout]. */
-private const val REFERENCE_WIDTH_DP = 360f
+private fun remember2() = remember { MutableInteractionSource() }
 
 /**
- * La disposizione dei chip per una scala del carattere.
+ * I filtri per categoria sotto la barra, con la lente di vetro scorrevole R35
+ * ([FluidGlassTabs]).
  *
- * Le quote di larghezza sono tarate a scala 1,0, dove "Tutti" ci sta di un
- * soffio (33 dp per 31 di testo, a 360 dp di schermo). Con il carattere
- * ingrandito — a 1,3 o a 2,0, cioe' proprio per chi fa fatica a leggere — le
- * tre etichette non stavano piu' nella loro quota, e siccome la riga e' a una
- * riga sola e senza puntini si leggeva "Tutt", "Urba", "Extraur": due filtri
- * che non si distinguevano piu' nemmeno dall'icona.
- *
- * Fino a 1,05 resta il disegno di sempre, con l'icona: oltre, "Tutti" non ci
- * sta piu'. Fra 1,05 e 1,5 si toglie l'icona (18 dp piu' 6 di spazio) e si
- * stringe il margine interno, e le tre etichette rientrano nelle loro quote
- * anche a 1,5; oltre non ci starebbero comunque, e si passa alla fila che
- * scorre, dove ogni etichetta ha tutto lo spazio che le serve.
- *
- * Le soglie valgono per uno schermo da 360 dp; su uno piu' stretto le quote
- * sono piu' piccole, quindi la scala si carica in proporzione: un telefono da
- * 320 dp a 1,3 sta stretto quanto uno da 360 a 1,46.
- */
-internal fun chipLayout(fontScale: Float, screenWidthDp: Float = REFERENCE_WIDTH_DP): ChipLayout {
-    val pressione = fontScale * REFERENCE_WIDTH_DP / screenWidthDp.coerceAtLeast(1f)
-    return when {
-        pressione <= 1.05f -> ChipLayout(ChipMode.WEIGHTED, showIcon = true, horizontalPaddingDp = 10)
-        pressione <= 1.5f -> ChipLayout(ChipMode.WEIGHTED, showIcon = false, horizontalPaddingDp = 6)
-        else -> ChipLayout(ChipMode.SCROLLING, showIcon = true, horizontalPaddingDp = 14)
-    }
-}
-
-/**
- * I filtri per categoria sotto la barra.
- *
- * La regola, arrivata guardando la prima build: **la fila non e' mai piu'
- * corta dello schermo**. Ogni chip prende una quota della larghezza (peso,
- * non misura fissa) senza crescere in corpo del testo, cosi' su qualunque
- * schermo la fila arriva esattamente al margine.
- *
- * Vale finche' le etichette ci stanno: con il carattere ingrandito la fila
- * perde prima l'icona e poi, oltre 1,5, le quote — diventa una fila che
- * scorre con ogni chip larga quanto il suo testo (vedi [chipLayout]). Meglio
- * una fila piu' lunga dello schermo che etichette tagliate a meta' parola.
- * Quando i chip diventeranno troppi per starci (Tram, Treni) scorrera' anche
- * a scala 1,0, con la degradazione delle etichette come da spec.
+ * Prima tre chip divisi a quote dovevano perdere l'icona a 1,15x e passare a
+ * una riga scorrevole a mano oltre 1,5x per non tagliare "Tutti", "Urbani" ed
+ * "Extraurbani" sui telefoni da 320-360 dp. [FluidGlassTabs] misura ciascuna
+ * scheda sulla sua larghezza naturale, scorre in sicurezza al 200% e in RTL e
+ * porta in vista la scheda scelta al primo fotogramma.
  */
 @Composable
 fun CategoryChipsRow(
@@ -141,100 +77,94 @@ fun CategoryChipsRow(
     onSelect: (CategoryFilter) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val layout = chipLayout(
-        fontScale = LocalDensity.current.fontScale,
-        screenWidthDp = LocalConfiguration.current.screenWidthDp.toFloat(),
-    )
-    val scrolling = layout.mode == ChipMode.SCROLLING
-    val scroll = rememberScrollState()
-    // Nella fila che scorre, il chip acceso si porta in vista. Il filtro e'
-    // ricordato fra un'apertura e l'altra: coi caratteri grandi chi aveva
-    // lasciato "Extraurbani" riapriva l'app con quel chip tagliato fuori dal
-    // bordo, la mappa filtrata e nessun segno del perche' mancassero i bus
-    // urbani — proprio chi ingrandisce i caratteri per vederci meglio.
-    val inVista = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
-    LaunchedEffect(selected, scrolling) {
-        if (scrolling) inVista.bringIntoView()
-    }
-    Row(
-        // Un gruppo di scelte esclusive, detto come tale: con un lettore di
-        // schermo i tre chip erano tre pulsanti uguali, e quale fosse acceso
-        // lo diceva solo il colore.
-        modifier = modifier
-            .fillMaxWidth()
-            .then(if (scrolling) Modifier.horizontalScroll(scroll) else Modifier)
-            .selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        for (chip in Chips) {
-            val isSelected = chip.filter == selected
-            Row(
-                modifier = Modifier
-                    // Nella fila che scorre le quote non hanno senso (la
-                    // larghezza a disposizione e' infinita): ognuna prende
-                    // quanto le serve, con un minimo per restare toccabile.
-                    .then(
-                        if (scrolling) {
-                            Modifier.widthIn(min = 48.dp)
-                        } else {
-                            Modifier.weight(chip.weight)
-                        },
-                    )
-                    // Minimo, non fisso: a carattere grande la riga di testo
-                    // da sola e' alta quanto i 40 dp, e un'altezza fissa la
-                    // tagliava in alto e in basso.
-                    .heightIn(min = 40.dp)
-                    .then(
-                        if (isSelected) {
-                            Modifier.bringIntoViewRequester(inVista)
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .glassSurface(
-                        state = backdrop,
-                        tint = GlassDefaults.floatingTint(),
-                        shape = FluidCapsuleShape,
-                    )
-                    .selectable(
-                        selected = isSelected,
-                        interactionSource = remember2(),
-                        indication = null,
-                        role = Role.RadioButton,
-                        onClick = { onSelect(chip.filter) },
-                    )
-                    .padding(horizontal = layout.horizontalPaddingDp.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-            ) {
-                if (layout.showIcon) {
+    CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
+        Box(
+            modifier = modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center,
+        ) {
+            FluidGlassTabs(
+                options = CategoryFilter.entries,
+                selected = selected,
+                onSelect = onSelect,
+                size = FluidGlassTabsSize.Regular,
+                scrollable = true,
+                icon = { filter, _ ->
                     Icon(
-                        imageVector = chip.icon,
-                        contentDescription = null,
-                        tint = if (isSelected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
+                        imageVector = when (filter) {
+                            CategoryFilter.ALL -> FluidIcons.DirectionsBus
+                            CategoryFilter.URBAN -> FluidIcons.LocationCity
+                            CategoryFilter.EXTRA -> FluidIcons.Landscape
                         },
-                        modifier = Modifier.size(18.dp),
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
                     )
-                }
-                Text(
-                    text = chip.label,
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                    softWrap = false,
-                    // Solo una rete di sicurezza: a tagliare per bene ci
-                    // pensa la disposizione, qui si evita che il taglio
-                    // sia muto se un giorno un'etichetta diventa piu' lunga.
-                    overflow = TextOverflow.Ellipsis,
-                    color = if (isSelected) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                )
-            }
+                },
+                label = { filter ->
+                    when (filter) {
+                        CategoryFilter.ALL -> "Tutti"
+                        CategoryFilter.URBAN -> "Urbani"
+                        CategoryFilter.EXTRA -> "Extraurbani"
+                    }
+                },
+            )
+        }
+    }
+}
+
+/**
+ * I due comandi fissi della mappa (livelli stradale/ibrida e posizione/bussola)
+ * riuniti in un solo corpo di vetro verticale [FluidGlassButtonGroup]: una sola
+ * cattura del fondale, risposta elastica coesa al tocco e stessa grammatica di
+ * Mappe / `:engine-map`.
+ */
+@Composable
+fun MapControlsGroup(
+    backdrop: GlassBackdropState,
+    mode: MapCatalog.MapMode,
+    follow: FollowMode,
+    iconRotation: () -> Float,
+    onToggleMode: () -> Unit,
+    onLocationClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    FluidGlassButtonGroup(
+        modifier = modifier,
+        backdrop = backdrop,
+        orientation = FluidGlassButtonGroupOrientation.Vertical,
+        label = "Comandi mappa",
+    ) {
+        FluidGlassButtonGroupItem(
+            icon = FluidIcons.Layers,
+            contentDescription = if (mode == MapCatalog.MapMode.STREETS) {
+                "Passa alla vista ibrida"
+            } else {
+                "Passa alla vista stradale"
+            },
+            selected = mode == MapCatalog.MapMode.HYBRID,
+            onClick = onToggleMode,
+        )
+        FluidGlassButtonGroupSeparator()
+        FluidGlassButtonGroupItem(
+            onClick = onLocationClick,
+            selected = follow != FollowMode.FREE,
+            contentDescription = when (follow) {
+                FollowMode.FREE -> "Centrati sulla mia posizione"
+                FollowMode.FOLLOW -> "Passa alla bussola"
+                FollowMode.COMPASS, FollowMode.NAV_CAMMINO ->
+                    "Torna alla vista normale"
+            },
+        ) {
+            Icon(
+                imageVector = when (follow) {
+                    FollowMode.FREE -> FluidIcons.LocationSearching
+                    FollowMode.FOLLOW -> FluidIcons.MyLocation
+                    FollowMode.COMPASS, FollowMode.NAV_CAMMINO -> FluidIcons.Explore
+                },
+                contentDescription = null,
+                modifier = Modifier
+                    .size(22.dp)
+                    .graphicsLayer { rotationZ = iconRotation() },
+            )
         }
     }
 }
@@ -449,20 +379,20 @@ fun UpdateCapsule(
             )
         }
         if (expanded) {
+            // Tasti pieni/plain dentro la capsula di vetro: zero vetro-su-vetro.
             Row(
                 modifier = Modifier.padding(top = 8.dp),
-                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                FluidGlassButton(
+                FluidButton(
                     text = "Installa",
-                    backdrop = backdrop,
                     onClick = onInstall,
-                    selected = true,
+                    style = FluidButtonStyle.Filled,
                 )
-                FluidGlassButton(
+                FluidButton(
                     text = "Non ora",
-                    backdrop = backdrop,
                     onClick = onDismiss,
+                    style = FluidButtonStyle.Plain,
                 )
             }
         }

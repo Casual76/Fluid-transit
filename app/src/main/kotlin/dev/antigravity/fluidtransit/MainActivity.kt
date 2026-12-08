@@ -17,6 +17,9 @@ import dev.antigravity.fluidtransit.ui.theme.FluidTransitTheme
 class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // D-06: rifissa la Locale di processo all'italiano anche dopo cambi
+        // configurazione o ricreazioni dell'Activity su telefoni non italiani.
+        FluidTransitApp.pinItalianLocale()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         // F8.151: toglie lo scrim grigio di sistema sotto la barra dei gesti,

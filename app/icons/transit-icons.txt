@@ -1,11 +1,10 @@
 # Icone specifiche di Fluid Transit (Material Symbols Rounded, peso 500).
 # Generate da engine/tools/icons/gen_fluid_icons.py --app: il codice Kotlin
 # in app/src/main/kotlin/dev/antigravity/fluidtransit/ui/icons/ non si tocca a mano.
-directions            # indicazioni / calcola percorso
+# (`directions` e `near_me` vengono direttamente da :engine-map.)
 directions_bus        # autobus: fermate, linee, navigazione
 directions_walk       # tratti a piedi negli itinerari e nella navigazione
 explore               # bussola e orientamento mappa
 flag                  # arrivo a destinazione nella navigazione
 landscape             # filtro linee extraurbane
 location_city         # filtro linee urbane
-near_me               # fermate vicine e avvio percorso

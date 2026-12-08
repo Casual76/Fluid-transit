@@ -53,6 +53,7 @@ if (engineDir.exists()) {
   listOf(
   "engine-foundation",
   "engine-ui",
+  "engine-map",
   "engine-storage",
   "engine-net",
   "engine-config",

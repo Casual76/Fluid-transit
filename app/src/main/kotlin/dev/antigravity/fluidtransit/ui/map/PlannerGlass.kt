@@ -31,7 +31,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.ContinuousCornerShape
-import dev.antigravity.fluidengine.ui.fluid.FluidGlassIconButton
+import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleAction
 import dev.antigravity.fluidengine.ui.fluid.FluidHairline
 import dev.antigravity.fluidengine.ui.fluid.FluidRadius
 import dev.antigravity.fluidengine.ui.fluid.GlassBackdropState
@@ -123,14 +123,14 @@ fun PlannerGlass(
                     onClick = onPickTo,
                 )
             }
-            FluidGlassIconButton(onClick = onSwap, backdrop = backdrop) {
-                Icon(
-                    imageVector = FluidIcons.SwapVert,
-                    contentDescription = "Scambia partenza e arrivo",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
+            // Tasto tonale dentro la superficie di vetro del pianificatore: zero vetro-su-vetro.
+            FluidCapsuleAction(
+                icon = FluidIcons.SwapVert,
+                contentDescription = "Scambia partenza e arrivo",
+                onClick = onSwap,
+                tint = MaterialTheme.colorScheme.primary,
+                size = 40.dp,
+            )
             Spacer(Modifier.width(10.dp))
         }
 

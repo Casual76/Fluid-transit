@@ -141,6 +141,7 @@ dependencies {
     // Fluid Engine. engine-ui esporta Compose, Material 3 ed engine-foundation
     // come api: non vanno ridichiarati.
     implementation(project(":engine-ui"))
+    implementation(project(":engine-map")) // MapLibre 13.7.1 OpenGL ES, cartoline, GeoFormat e licenze mappa
     implementation(project(":engine-storage")) // impostazioni su DataStore
     implementation(project(":engine-config")) // feature flag remoti, kill switch
     implementation(project(":engine-net")) // HTTP minimale per il manifest
@@ -164,9 +165,11 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
 
-    // La mappa. MapLibre porta gia' OkHttp; la versione esplicita serve per
-    // condividere il client (cache tile + trucchi PMTiles) con il resto.
-    implementation("org.maplibre.gl:android-sdk:11.11.0")
+    // La mappa specializzata (TransitMapHost): stesso artefatto OpenGL ES 13.7.1
+    // di :engine-map (engine/versions.gradle), cosi' nell'APK c'e' una sola versione
+    // di libmaplibre.so (allineata a 16 KB). OkHttp esplicito per condividere il client
+    // (cache tile + trucchi PMTiles) con il resto.
+    implementation("org.maplibre.gl:android-sdk-opengl:13.7.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     // Crashlytics e basta: niente Analytics. Non serve a raccogliere i

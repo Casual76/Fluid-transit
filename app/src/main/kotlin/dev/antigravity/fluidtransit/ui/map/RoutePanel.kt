@@ -40,9 +40,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
 import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleAction
 import dev.antigravity.fluidengine.ui.fluid.ContinuousCornerShape
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassTabs
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassTabsSize
 import dev.antigravity.fluidengine.ui.fluid.FluidHairline
 import dev.antigravity.fluidengine.ui.fluid.FluidRadius
-import dev.antigravity.fluidengine.ui.fluid.FluidSegmentedControl
 import dev.antigravity.fluidtransit.routing.BundleReader
 import dev.antigravity.fluidtransit.routing.DepartureText
 import dev.antigravity.fluidtransit.routing.ServiceDays
@@ -569,17 +570,17 @@ fun RouteFullContent(
 
         // --- direzione ---------------------------------------------------
         if (info.directions.size > 1) {
-            FluidSegmentedControl(
+            FluidGlassTabs(
                 options = info.directions.indices.toList(),
                 selected = direction.coerceIn(info.directions.indices),
                 onSelect = onDirectionChange,
+                size = FluidGlassTabsSize.Compact,
                 label = { i ->
                     info.directions[i].headsign.let {
-                        if (it.length > 18) it.take(17) + "…" else it
+                        if (it.length > 22) it.take(21) + "…" else it
                     }
                 },
                 modifier = Modifier
-                    .fillMaxWidth()
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 6.dp),
             )

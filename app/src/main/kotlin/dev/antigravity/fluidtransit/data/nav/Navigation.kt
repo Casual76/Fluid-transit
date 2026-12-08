@@ -293,6 +293,21 @@ class NavigationHolder {
     private val _plan = MutableStateFlow<NavPlan?>(null)
     val plan: StateFlow<NavPlan?> = _plan
 
+    /**
+     * Se la conferma a tutto schermo dell'arrivo e' gia' stata mostrata per
+     * la sessione di navigazione corrente. Vive qui (sull'Application) e non
+     * in un `remember` di Compose: cosi' ruotare lo schermo o cambiare scheda
+     * a viaggio arrivato non rilancia l'animazione e l'aptica.
+     */
+    private var arrivalConfirmed = false
+
+    @Synchronized
+    fun consumeArrivalConfirmation(): Boolean {
+        if (arrivalConfirmed) return false
+        arrivalConfirmed = true
+        return true
+    }
+
     internal fun publish(s: NavState?) {
         _state.value = s
     }
@@ -302,16 +317,21 @@ class NavigationHolder {
     }
 
     internal fun publishPlan(p: NavPlan?) {
+        if (p !== _plan.value) {
+            synchronized(this) { arrivalConfirmed = false }
+        }
         _plan.value = p
     }
 
     fun start(context: Context, plan: NavPlan) {
+        synchronized(this) { arrivalConfirmed = false }
         pendingPlan = plan
         _plan.value = plan
         context.startForegroundService(Intent(context, NavigationService::class.java))
     }
 
     fun stop(context: Context) {
+        synchronized(this) { arrivalConfirmed = false }
         context.stopService(Intent(context, NavigationService::class.java))
         _state.value = null
         _focus.value = null

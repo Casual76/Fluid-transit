@@ -300,6 +300,11 @@ class FluidTransitApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // D-06: l'app e' integralmente in italiano anche su telefoni impostati
+        // in un'altra lingua. Fissare la Locale di processo assicura che anche
+        // i componenti fuori da Compose (es. toponimi e chiave cache delle
+        // cartoline MapLibre di :engine-map, notifiche e widget) usino `it`.
+        pinItalianLocale()
         // Le due trappole di MapLibre trovate in Fase 1, nell'ordine giusto:
         // getInstance a tre argomenti con chiave nulla, e il client OkHttp
         // registrato DOPO — invertendole si ottiene la stessa eccezione della
@@ -565,6 +570,13 @@ class FluidTransitApp : Application() {
         refreshRemoteConfig()
     }
 
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // Android puo' ripristinare Locale.getDefault() dalla configurazione
+        // di sistema al cambio orientamento o impostazioni: lo rifissiamo a it.
+        pinItalianLocale()
+    }
+
     /**
      * Rilegge il manifest remoto se la copia in cache e' piu' vecchia
      * dell'intervallo (sei ore, lo decide l'engine).
@@ -734,6 +746,11 @@ class FluidTransitApp : Application() {
 
         const val MANIFEST_URL =
             "https://raw.githubusercontent.com/Casual76/Fluid-transit/main/manifest.json"
+
+        /** Fissa la Locale di processo all'italiano (decisione D-06). */
+        internal fun pinItalianLocale() {
+            java.util.Locale.setDefault(java.util.Locale.ITALY)
+        }
     }
 }
 

@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Icon
@@ -17,6 +18,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.antigravity.fluidengine.map.FluidGeoFormat
+import dev.antigravity.fluidengine.map.FluidGeoPoint
+import dev.antigravity.fluidengine.map.FluidMapPostcard
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
@@ -29,6 +33,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidNotificationHostState
 import dev.antigravity.fluidengine.ui.fluid.fluidColumns
+import dev.antigravity.fluidengine.ui.fluid.fluidFormatLocale
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.LocationOn
 import dev.antigravity.fluidengine.ui.fluid.icons.Star
@@ -155,15 +160,22 @@ fun FavoritesTab(
             if (places.isNotEmpty()) {
                 add(
                     FluidColumnSection(key = "places") {
+                        val formatLocale = fluidFormatLocale()
                         Column {
                             FluidSectionTitle(eyebrow = "Posti", title = "I tuoi posti")
                             Spacer(Modifier.height(10.dp))
                             FluidListGroup(glass = true) {
                                 for ((i, p) in places.withIndex()) {
                                     if (i > 0) FluidListDivider()
+                                    val point = remember(p.lat, p.lon) {
+                                        runCatching { FluidGeoPoint(p.lat, p.lon) }.getOrNull()
+                                    }
+                                    val coords = remember(point, formatLocale) {
+                                        point?.let { FluidGeoFormat.display(it, formatLocale) }
+                                    }
                                     FluidListRow(
                                         title = p.label,
-                                        subtitle = "Portami qui dalla mappa",
+                                        subtitle = coords ?: "Portami qui dalla mappa",
                                         leading = {
                                             Icon(
                                                 imageVector = FluidIcons.LocationOn,
@@ -198,6 +210,22 @@ fun FavoritesTab(
                                             )
                                         },
                                     )
+                                    // Cartolina statica (:engine-map): fotografia ferma su cache disco e
+                                    // memoria, zero MapView viva nello scorrimento dei Preferiti (D-02).
+                                    if (point != null) {
+                                        FluidMapPostcard(
+                                            point = point,
+                                            title = p.label,
+                                            zoom = 15.0,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
+                                                .height(108.dp),
+                                            onClick = {
+                                                onOpenOnMap(MapIntent.Place(p.label, p.lat, p.lon, p.id))
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }

@@ -1,54 +1,50 @@
 package dev.antigravity.fluidtransit.ui.map
 
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import dev.antigravity.fluidengine.ui.fluid.icons.Close
-import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
-import dev.antigravity.fluidengine.ui.fluid.icons.MyLocation
-import dev.antigravity.fluidengine.ui.fluid.icons.Star
-import dev.antigravity.fluidtransit.ui.icons.Directions
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.antigravity.fluidengine.map.FluidGeoFormat
+import dev.antigravity.fluidengine.map.FluidGeoPoint
+import dev.antigravity.fluidengine.map.icons.Directions
+import dev.antigravity.fluidengine.ui.fluid.FluidButton
+import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleAction
-import dev.antigravity.fluidengine.ui.fluid.FluidGlassButton
-import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleShape
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingTabBarDefaults
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassButtonStyle
+import dev.antigravity.fluidengine.ui.fluid.FluidTextField
+import dev.antigravity.fluidengine.ui.fluid.FluidTextFieldErrorStyle
 import dev.antigravity.fluidengine.ui.fluid.GlassBackdropState
-import dev.antigravity.fluidengine.ui.fluid.GlassDefaults
-import dev.antigravity.fluidengine.ui.fluid.glassSurface
+import dev.antigravity.fluidengine.ui.fluid.action.FluidActionState
+import dev.antigravity.fluidengine.ui.fluid.action.FluidDropletActionButton
+import dev.antigravity.fluidengine.ui.fluid.fluidFormatLocale
+import dev.antigravity.fluidengine.ui.fluid.icons.Check
+import dev.antigravity.fluidengine.ui.fluid.icons.Close
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.MyLocation
+import dev.antigravity.fluidengine.ui.fluid.icons.Star
 
 /** Un luogo scelto: dalla ricerca, da un posto salvato o dal tieni-premuto. */
 class PlaceRef(
@@ -86,7 +82,19 @@ fun PlacePanelContent(
 ) {
     var saving by remember { mutableStateOf(false) }
     var customLabel by remember { mutableStateOf("") }
+    var blankError by remember { mutableStateOf(false) }
+    var errorTrigger by remember { mutableIntStateOf(0) }
     val focusManager = LocalFocusManager.current
+    val formatLocale = fluidFormatLocale()
+    // Quando il luogo arriva da un tocco prolungato sulla mappa senza indirizzo
+    // noto, mostriamo le coordinate formattate con FluidGeoFormat (in italiano,
+    // D-06) al posto di una riga muta.
+    val subtitleText = remember(ref.context, ref.lat, ref.lon, formatLocale) {
+        ref.context.ifEmpty {
+            runCatching { FluidGeoFormat.display(FluidGeoPoint(ref.lat, ref.lon), formatLocale) }
+                .getOrDefault("")
+        }
+    }
     LaunchedEffect(saving) { onEditing(saving) }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { onEditing(false) } }
     // Salvato, il modulo si chiude. La scheda che torna ha lo stesso punto, e
@@ -94,7 +102,14 @@ fun PlacePanelContent(
     // o "Fatto" il modulo era ancora aperto col nome scritto dentro, senza
     // nessun segno che il posto fosse stato salvato.
     fun salva(nome: String) {
-        onSave(nome)
+        val trimmed = nome.trim()
+        if (trimmed.isEmpty()) {
+            blankError = true
+            errorTrigger++
+            return
+        }
+        blankError = false
+        onSave(trimmed)
         saving = false
         customLabel = ""
     }
@@ -113,9 +128,9 @@ fun PlacePanelContent(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (ref.context.isNotEmpty()) {
+            if (subtitleText.isNotEmpty()) {
                 Text(
-                    text = ref.context,
+                    text = subtitleText,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -137,26 +152,25 @@ fun PlacePanelContent(
                 .padding(horizontal = 20.dp, vertical = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            FluidGlassButton(
+            FluidButton(
                 text = "Portami qui",
+                style = FluidButtonStyle.Filled,
                 leading = { Icon(FluidIcons.Directions, contentDescription = null) },
-                backdrop = backdrop,
                 onClick = onGo,
-                selected = true,
                 modifier = Modifier.weight(1f),
             )
             if (onRemoveSaved != null) {
-                FluidGlassButton(
+                FluidButton(
                     text = "Rimuovi",
+                    style = FluidButtonStyle.Tinted,
                     leading = { Icon(FluidIcons.Filled.Star, contentDescription = null) },
-                    backdrop = backdrop,
                     onClick = onRemoveSaved,
                 )
             } else {
-                FluidGlassButton(
+                FluidButton(
                     text = "Salva",
+                    style = FluidButtonStyle.Tinted,
                     leading = { Icon(FluidIcons.Star, contentDescription = null) },
-                    backdrop = backdrop,
                     onClick = { saving = true },
                 )
             }
@@ -171,11 +185,12 @@ fun PlacePanelContent(
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 14.dp),
             ) {
-                FluidGlassButton(
+                FluidButton(
                     text = "Parti da qui",
+                    style = FluidButtonStyle.Tinted,
                     leading = { Icon(FluidIcons.MyLocation, contentDescription = null) },
-                    backdrop = backdrop,
                     onClick = onStartHere,
+                    fillWidth = true,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -195,72 +210,66 @@ fun PlacePanelContent(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             for (label in listOf("Casa", "Lavoro", "Scuola")) {
-                FluidGlassButton(
+                FluidButton(
                     text = label,
-                    backdrop = backdrop,
+                    style = FluidButtonStyle.Tinted,
                     onClick = { salva(label) },
+                    fillWidth = true,
                     modifier = Modifier.weight(1f),
                 )
             }
         }
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .glassSurface(
-                        state = backdrop,
-                        tint = GlassDefaults.floatingTint(),
-                        shape = FluidCapsuleShape,
-                    )
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-            ) {
-                BasicTextField(
-                    value = customLabel,
-                    onValueChange = { customLabel = it },
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(
-                        color = MaterialTheme.colorScheme.onSurface,
-                    ),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    // "Fatto" sulla tastiera chiudeva la tastiera e basta: il
-                    // nome restava li', scritto, e per salvarlo si doveva
-                    // cercare "Salva" — che con la tastiera aperta era
-                    // coperto. Ora fa quello che fa il tasto accanto, con la
-                    // sua stessa regola: senza un nome non c'e' niente da
-                    // salvare, e Invio chiude solo la tastiera come prima.
-                    keyboardActions = KeyboardActions(
-                        onDone = {
-                            focusManager.clearFocus()
-                            if (customLabel.isNotBlank()) salva(customLabel)
-                        },
-                    ),
-                    decorationBox = { inner ->
-                        if (customLabel.isEmpty()) {
-                            Text(
-                                text = "Oppure un nome tuo…",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        inner()
+            // Campo testo R35 dentro il pannello di vetro (`glass = false` ed
+            // `errorStyle = Inline` per evitare vetro-su-vetro e doppie superfici
+            // rifrattive dentro `BottomGlassPanel`), con goccia `x` e scossa
+            // d'errore su invio a nome vuoto.
+            FluidTextField(
+                value = customLabel,
+                onValueChange = {
+                    customLabel = it
+                    if (blankError && it.isNotBlank()) blankError = false
+                },
+                placeholder = "Oppure un nome tuo…",
+                singleLine = true,
+                glass = false,
+                clearDroplet = true,
+                isError = blankError,
+                supportingText = if (blankError) "Scrivi un nome per questo posto" else null,
+                errorTrigger = errorTrigger,
+                errorStyle = FluidTextFieldErrorStyle.Inline,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                // "Fatto" sulla tastiera chiudeva la tastiera e basta: il
+                // nome restava li', scritto, e per salvarlo si doveva
+                // cercare "Salva" — che con la tastiera aperta era
+                // coperto. Ora fa quello che fa il tasto accanto, con la
+                // sua stessa regola: senza un nome mostra la pillola di
+                // errore, con un nome salva subito.
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        focusManager.clearFocus()
+                        salva(customLabel)
                     },
-                )
-            }
-            FluidGlassButton(
-                text = "Salva",
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            FluidDropletActionButton(
+                label = "Salva",
+                successLabel = "Salvato",
+                state = FluidActionState.Idle,
+                icon = FluidIcons.Check,
+                style = FluidGlassButtonStyle.Filled(fill = MaterialTheme.colorScheme.primary),
                 backdrop = backdrop,
-                selected = true,
-                // Senza un nome non c'e' niente da salvare: il campo accanto
-                // dice gia' cosa manca.
-                enabled = customLabel.isNotBlank(),
-                onClick = { salva(customLabel) },
+                onClick = {
+                    focusManager.clearFocus()
+                    salva(customLabel)
+                },
+                modifier = Modifier.fillMaxWidth(),
             )
         }
         // Il modulo sale sopra la tastiera.

@@ -96,7 +96,7 @@ in scuro (`#26262B`). — visto il 30/09/2026, verificato e chiuso il 08/12/2026
 
 **Ecosistema Pampa 4.0, RTL specchiato e video README su Tab S9: da completare con Store 2.x e PampAI 4.0.**
 Il 08/12/2026 la build release R8 su Fluid Engine 4.0 R35 e' stata provata su
-Galaxy Tab S9 (`R52X50DKRBW`, 1600x2560 a 120 Hz): 3.137 fotogrammi, 1,59%
+Galaxy Tab S9 (1600x2560 a 120 Hz): 3.137 fotogrammi, 1,59%
 janky, P95 14 ms, GPU P99 9 ms, 0 crash, 0 ANR, 0 errori AGSL, 33.717 fermate
 e 944 linee scaricate e realtime attivo. Sul tablet pero' erano ancora
 installati `com.pampa.store` 1.9.1 (pre Account v1) e `dev.pampa.pampai` 1.4.0

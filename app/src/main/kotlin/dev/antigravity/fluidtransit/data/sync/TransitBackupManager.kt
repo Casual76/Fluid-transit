@@ -71,8 +71,10 @@ class TransitBackupManager(
         data class Failed(val reason: String) : RestoreOutcome
     }
 
-    private val _available = MutableStateFlow<List<BackupInfo>>(emptyList())
-    val available: StateFlow<List<BackupInfo>> = _available.asStateFlow()
+    // `null` = elenco non ancora letto o non disponibile per errore rete/server (distinto da `emptyList()`,
+    // che certifica l'assenza reale di backup: regola "una lista vuota non e' mai una sola cosa" di CLAUDE.md).
+    private val _available = MutableStateFlow<List<BackupInfo>?>(null)
+    val available: StateFlow<List<BackupInfo>?> = _available.asStateFlow()
 
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
@@ -81,23 +83,23 @@ class TransitBackupManager(
     // nessun lock esterno) cosi' un cambio account concorrente non puo' cancellare l'impronta di B.
     private val fingerprintLock = Any()
 
-    suspend fun refreshAvailable(): List<BackupInfo> = withContext(Dispatchers.IO) {
+    suspend fun refreshAvailable(): List<BackupInfo>? = withContext(Dispatchers.IO) {
         val accountId = currentSignedInId()
         if (accountId == null) {
-            _available.value = emptyList()
-            return@withContext emptyList()
+            _available.value = null
+            return@withContext null
         }
         val fromStore = runCatching { gateway.availableBackups() }.getOrDefault(emptyList())
         if (currentSignedInId() != accountId) {
-            return@withContext emptyList()
+            return@withContext null
         }
         val list = if (fromStore.isNotEmpty()) {
             fromStore.sortedByDescending { it.n }
         } else {
-            fetchListFromServer(accountId).sortedByDescending { it.n }
+            fetchListFromServer(accountId)?.sortedByDescending { it.n }
         }
         if (currentSignedInId() != accountId) {
-            return@withContext emptyList()
+            return@withContext null
         }
         _available.value = list
         list
@@ -304,7 +306,7 @@ class TransitBackupManager(
     }
 
     fun clearOnWipe() {
-        _available.value = emptyList()
+        _available.value = null
         synchronized(fingerprintLock) {
             runCatching { fingerprintFile.delete() }
         }
@@ -329,10 +331,10 @@ class TransitBackupManager(
         true
     }
 
-    private suspend fun fetchListFromServer(expectedAccountId: String): List<BackupInfo> {
-        val token = (gateway.token("sync", setOf("sync.backup")) as? TokenResult.Ok)?.token ?: return emptyList()
-        if (currentSignedInId() != expectedAccountId) return emptyList()
-        return runCatching { listServerBackupsOrThrow(token) }.getOrDefault(emptyList())
+    private suspend fun fetchListFromServer(expectedAccountId: String): List<BackupInfo>? {
+        val token = (gateway.token("sync", setOf("sync.backup")) as? TokenResult.Ok)?.token ?: return null
+        if (currentSignedInId() != expectedAccountId) return null
+        return runCatching { listServerBackupsOrThrow(token) }.getOrNull()
     }
 
     private class BackupHttpException(val code: Int) : RuntimeException("HTTP $code")

@@ -163,7 +163,8 @@ fun SettingsTab(
                         runCatching { context.startActivity(intent) }
                     }
                 },
-                latestBackup = availableBackups.firstOrNull(),
+                latestBackup = availableBackups?.firstOrNull(),
+                backupListAvailable = availableBackups != null,
                 backupBusy = backupBusy,
                 onBackupNow = {
                     scope.launch {

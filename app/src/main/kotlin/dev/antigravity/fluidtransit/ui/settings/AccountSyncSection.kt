@@ -62,6 +62,7 @@ internal fun AccountSyncSection(
     onOpenStorePlaces: () -> Unit,
     modifier: Modifier = Modifier,
     latestBackup: BackupInfo? = null,
+    backupListAvailable: Boolean = true,
     backupBusy: Boolean = false,
     onBackupNow: () -> Unit = {},
     onRestoreLatest: () -> Unit = {},
@@ -81,7 +82,7 @@ internal fun AccountSyncSection(
                     },
                 ),
             )
-            if (latestBackup != null) {
+            if (latestBackup != null || !backupListAvailable) {
                 add(
                     FluidAlertAction(
                         label = "Ripristina ultimo backup",
@@ -119,12 +120,27 @@ internal fun AccountSyncSection(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                } else if (!backupListAvailable) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "Impossibile verificare l'elenco dei backup sul server in questo momento.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }
     }
 
-    if (confirmRestore && latestBackup != null && accountState is AccountState.SignedIn) {
+    if (confirmRestore && (latestBackup != null || !backupListAvailable) && accountState is AccountState.SignedIn) {
+        val restoreMessage = if (latestBackup != null) {
+            "Sostituisce fermate, linee preferite, posti salvati, routine e modo viaggio " +
+                "su questo telefono con il backup del ${formatBackupDate(latestBackup.createdAt)} " +
+                "e riallinea la sincronizzazione."
+        } else {
+            "Sostituisce fermate, linee preferite, posti salvati, routine e modo viaggio " +
+                "su questo telefono con l'ultimo backup disponibile sull'account e riallinea la sincronizzazione."
+        }
         FluidAlert(
             onDismissRequest = { confirmRestore = false },
             title = "Ripristinare l'ultimo backup?",
@@ -145,9 +161,7 @@ internal fun AccountSyncSection(
             ),
         ) {
             Text(
-                text = "Sostituisce fermate, linee preferite, posti salvati, routine e modo viaggio " +
-                    "su questo telefono con il backup del ${formatBackupDate(latestBackup.createdAt)} " +
-                    "e riallinea la sincronizzazione.",
+                text = restoreMessage,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -184,7 +198,7 @@ internal fun AccountSyncSection(
                 FluidListDivider()
                 FluidListRow(
                     title = "Backup cifrato",
-                    subtitle = backupSubtitle(latestBackup, backupBusy),
+                    subtitle = backupSubtitle(latestBackup, backupBusy, backupListAvailable),
                     leading = { FluidIcon(FluidIcons.CloudUpload, contentDescription = null) },
                     onClick = if (backupBusy) null else ({ showBackupDialog = true }),
                 )
@@ -247,8 +261,13 @@ internal fun formatBackupDetails(info: BackupInfo): String {
     return "Ultimo backup n. ${info.n} · ${formatBackupDate(info.createdAt)} · circa $kb KB"
 }
 
-internal fun backupSubtitle(latest: BackupInfo?, busy: Boolean): String = when {
+internal fun backupSubtitle(
+    latest: BackupInfo?,
+    busy: Boolean,
+    listAvailable: Boolean = true,
+): String = when {
     busy -> "Operazione di backup in corso…"
     latest != null -> "Ultimo: ${formatBackupDate(latest.createdAt)} · crea o ripristina"
+    !listAvailable -> "Elenco backup non disponibile · tocca per creare o riprovare"
     else -> "Nessun backup sul server · tocca per creare una copia cifrata"
 }

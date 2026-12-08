@@ -210,13 +210,13 @@ Ogni fase termina con:
 
 ---
 
-### Fase 7 — Collaudo Finale, Ottimizzazione Release (R8) e Verifica Reale su Tab S9 (`R52X50DKRBW`)
+### Fase 7 — Collaudo Finale, Ottimizzazione Release (R8) e Verifica Reale su Galaxy Tab S9
 **Obiettivo:** garantire qualità da rilascio Pampa Store verificata sul dispositivo reale e documentata con video/README.
 - Audit finale completo:
   - `engine/tools/engine-doctor.ps1` (o check equivalente su Linux) verde.
   - Suite completa via `gradle-slots`: `:core-routing:test`, `:bundler:test`, `:core-ai:testDebugUnitTest`, `:app:testDebugUnitTest`, `:app:lintDebug`, `:app:assembleDebug`, `:app:assembleRelease` (R8), `worker/npm test`.
   - Verifica dimensione APK, allineamento 16 KB (`engine/tools/allineamento-16kb.py` su tutte le `.so`, inclusa `libmaplibre.so` 13.7.1), `SECRET_HITS=0` sull'intero diff.
-- **Coordinamento Tab S9 (`R52X50DKRBW`) sul PC locale**:
+- **Coordinamento Galaxy Tab S9 sul PC locale**:
   - Prenotazione finestra Tab S9 sul thread `[Fluid engine v4]`.
   - Delega su PC locale (`environmentId: "0c1f503b-15df-4bc4-b7b1-2a6da10718fe"`) con **GPT-6.2 Sol `xhigh`**:
     - pre-check in sola lettura (mai toccare `OctarineActivity`), installazione APK release firmato,

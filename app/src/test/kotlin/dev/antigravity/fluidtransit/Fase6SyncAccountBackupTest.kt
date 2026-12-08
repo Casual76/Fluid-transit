@@ -1057,7 +1057,7 @@ class Fase6SyncAccountBackupTest {
                     assertEquals(TransitBackupManager.RestoreOutcome.SignedOut, mgrSwitch.restoreLatest())
                     assertEquals("/v1/backups", server.takeRequest().path)
                     assertEquals(reqCountBeforeHttpSwitch + 1, server.requestCount)
-                    assertTrue("`_available` non deve ricevere l'elenco di A dopo il passaggio a B", mgrSwitch.available.value.isEmpty())
+                    assertNull("`_available` non deve ricevere l'elenco di A dopo il passaggio a B", mgrSwitch.available.value)
                     assertEquals(listOf("aa11"), devDst.favorites.stops().map { it.idHashHex })
 
                     // Anche durante `backupNow()` un cambio A -> B mentre arriva GET /v1/backups blocca il PUT
@@ -1067,9 +1067,31 @@ class Fase6SyncAccountBackupTest {
                     assertEquals(TransitBackupManager.BackupOutcome.SignedOut, mgrSwitch.backupNow())
                     assertEquals("/v1/backups", server.takeRequest().path)
                     assertEquals(reqCountBeforeBakSwitch + 1, server.requestCount)
-                    assertTrue(mgrSwitch.available.value.isEmpty())
+                    assertNull(mgrSwitch.available.value)
+
+                    // refreshAvailable(): un errore del server espone null (mai lista vuota che finge assenza di backup)
+                    gwDst.state.value = AccountState.SignedIn(profileA)
+                    gwDst.backups = emptyList()
+                    server.enqueue(MockResponse().setResponseCode(500).setBody("""{"error":"down"}"""))
+                    assertNull(mgrDst.refreshAvailable())
+                    assertEquals("/v1/backups", server.takeRequest().path)
+                    assertNull("Su errore HTTP available deve restare null, non emptyList", mgrDst.available.value)
+                    assertTrue(
+                        dev.antigravity.fluidtransit.ui.settings.backupSubtitle(null, busy = false, listAvailable = false)
+                            .contains("non disponibile"),
+                    )
+
+                    server.enqueue(MockResponse().setResponseCode(200).setBody("""{"backups":[]}"""))
+                    assertEquals(emptyList<BackupInfo>(), mgrDst.refreshAvailable())
+                    assertEquals("/v1/backups", server.takeRequest().path)
+                    assertEquals(emptyList<BackupInfo>(), mgrDst.available.value)
+                    assertTrue(
+                        dev.antigravity.fluidtransit.ui.settings.backupSubtitle(null, busy = false, listAvailable = true)
+                            .contains("Nessun backup"),
+                    )
 
                     // Anche passando esplicitamente expectedAccountId di A mentre e' connesso B: SignedOut senza HTTP
+                    gwDst.state.value = AccountState.SignedIn(profileB)
                     gwDst.tokenHook = null
                     val reqCountAfterSwitch = server.requestCount
                     assertEquals(

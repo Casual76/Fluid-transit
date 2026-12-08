@@ -48,9 +48,13 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -127,6 +131,7 @@ class TransitSyncCoordinator internal constructor(
     private val pendingLock = Any()
     private val jobLock = Any()
     private val syncMutex = Mutex()
+    private val restoreMutex = Mutex()
     private val generation = AtomicLong(1L)
     private val localMutationSeq = AtomicLong(0L)
     private val opsWake = Channel<Unit>(Channel.CONFLATED)
@@ -144,9 +149,13 @@ class TransitSyncCoordinator internal constructor(
     private var wiping = false
 
     @Volatile
+    private var restoring = false
+
+    @Volatile
     private var started = false
 
     private val activeSyncJobs = mutableSetOf<Job>()
+    private var periodicWorkGeneration: Long? = null
     private var bgReconcileJob: Job? = null
     private var overviewCollector: Job? = null
     private var opsWorkerJob: Job? = null
@@ -186,7 +195,7 @@ class TransitSyncCoordinator internal constructor(
      */
     val fluidSync: FluidSync
         get() {
-            if (wiping) return inertSync
+            if (wiping || restoring) return inertSync
             val activeId = currentSignedInId() ?: return inertSync
             if (!isOwnerReady(activeId)) return inertSync
             return ensureEngineFor(activeId, generation.get()).engine
@@ -274,13 +283,13 @@ class TransitSyncCoordinator internal constructor(
                 // Se `FluidSyncWorker` ha completato un giro in sottofondo nello stesso
                 // processo, svuota eventuali mutazioni locali in coda e riallinea gli archivi.
                 val successAt = ov.lastSuccessMillis
-                if (!ov.syncing && successAt != null && successAt != lastReconciledAt &&
+                if (!restoring && !ov.syncing && successAt != null && successAt != lastReconciledAt &&
                     currentSignedInId() == holder.accountId && holder.accountId.isNotEmpty()
                 ) {
                     lastReconciledAt = successAt
                     val job = scope.launch(Dispatchers.IO) {
                         syncMutex.withLock {
-                            if (!isCurrentSession(holder) || managed !== holder || !isOwnerReady(holder.accountId)) {
+                            if (restoring || !isCurrentSession(holder) || managed !== holder || !isOwnerReady(holder.accountId)) {
                                 return@withLock
                             }
                             val summary = reconcileSpacesToLocalLocked(holder)
@@ -313,7 +322,6 @@ class TransitSyncCoordinator internal constructor(
                 when (state) {
                     is AccountState.SignedIn -> {
                         if (wiping) return@collect
-                        runCatching { schedulePeriodicWork() }
                         syncNow()
                     }
                     else -> {
@@ -363,25 +371,27 @@ class TransitSyncCoordinator internal constructor(
             _syncStatus.value = null
             return null
         }
-        return withContext(Dispatchers.IO) {
-            var result: SyncReport? = null
-            val syncJob = scope.launch(Dispatchers.IO) {
-                result = syncNowInternal(accountId)
-            }
-            synchronized(jobLock) { activeSyncJobs += syncJob }
-            try {
-                syncJob.join()
-            } finally {
-                synchronized(jobLock) { activeSyncJobs -= syncJob }
-            }
-            result
+        return runTrackedSync { syncNowInternal(accountId) }
+    }
+
+    private suspend fun <T> runTrackedSync(block: suspend () -> T): T? {
+        val job = scope.async(Dispatchers.IO, start = CoroutineStart.LAZY) { block() }
+        synchronized(jobLock) { activeSyncJobs += job }
+        return try {
+            job.await()
+        } catch (_: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            null
+        } finally {
+            job.cancel()
+            synchronized(jobLock) { activeSyncJobs -= job }
         }
     }
 
     private suspend fun syncNowInternal(accountId: String): SyncReport? {
         return try {
             syncMutex.withLock {
-                if (wiping || currentSignedInId() != accountId) {
+                if (wiping || restoring || currentSignedInId() != accountId) {
                     return@withLock null
                 }
                 val holder = prepareAccountSessionLocked(accountId) ?: return@withLock null
@@ -439,50 +449,64 @@ class TransitSyncCoordinator internal constructor(
     }
 
     /**
-     * Esegue il ripristino di un backup cifrato sotto `syncMutex` e con i giri concorrenti
-     * fermati, allineando localmente tutti gli spazi `SyncSpace` senza effettuare alcuna
-     * chiamata a `PampaAccount` dentro il lock (evita deadlock AB-BA con `sessionLock`), e
-     * avvia subito dopo `syncNow()` (tracciato in `activeSyncJobs` e cancellabile da `onWiped`).
+     * Aggiorna il registro prima di sostituirlo con il backup, cosi' anche i record
+     * presenti solo sul relay vengono disattivati. Il giro e' tracciato e `onWiped`
+     * puo' cancellarlo prima di attendere `syncMutex`.
      */
     suspend fun restoreUnderLock(
         expectedAccountId: String,
         applyBackup: suspend () -> Unit,
         afterRestore: suspend () -> Unit = {},
     ): Boolean = withContext(Dispatchers.IO) {
-        if (wiping || currentSignedInId() != expectedAccountId) return@withContext false
-        val nextGen = generation.incrementAndGet()
-        cancelInFlightJobs()
-        runCatching { cancelBackgroundWorkBlocking() }
-        val appliedLocally = syncMutex.withLock {
+        restoreMutex.withLock {
             if (wiping || currentSignedInId() != expectedAccountId) return@withLock false
-            clearPendingOps()
-            synchronized(engineLock) { closeEngineLocked() }
-            val owner = readOwner()
-            if (owner != null && owner.accountId != expectedAccountId) {
-                deleteDiskArtifacts()
+            restoring = true
+            val restoreGeneration = generation.incrementAndGet()
+            val applied = try {
+                cancelInFlightJobs()
+                runCatching { cancelBackgroundWorkBlocking() }
+                runTrackedSync { restoreBackupLocked(expectedAccountId, restoreGeneration, applyBackup) }
+            } finally {
+                restoring = false
+                schedulePeriodicWorkFor(expectedAccountId, generation.get())
             }
-            applyBackup()
-            val ownerReady = owner != null && owner.accountId == expectedAccountId && owner.seedComplete
-            if (!ownerReady) check(writeOwner(expectedAccountId, seedComplete = false))
-            val holder = ensureEngineFor(expectedAccountId, nextGen)
-            writeEntireLocalStateToSpacesLocked(holder.engine)
-            if (!ownerReady) check(writeOwner(expectedAccountId, seedComplete = true))
-            _overview.value = holder.engine.overview.value
-            _syncStatus.value = holder.engine.overview.value.toSyncStatus(
-                phrases = SyncPhrases.of(FluidLanguage.Italian),
-                label = TransitSyncSchema::spaceLabelItalian,
-            )
+            if (applied != true || wiping || currentSignedInId() != expectedAccountId) return@withLock false
+            syncNow()
+            if (wiping || currentSignedInId() != expectedAccountId) return@withLock false
+            afterRestore()
             true
         }
-        if (!appliedLocally) return@withContext false
-        // Il giro di rete gira fuori da `syncMutex` tramite `syncNow()`, che e' registrato in
-        // `activeSyncJobs` e viene cancellato immediatamente se `onWiped` arriva sotto `sessionLock`.
-        if (!wiping && currentSignedInId() == expectedAccountId) {
-            runCatching { syncNow() }
+    }
+
+    private suspend fun restoreBackupLocked(
+        accountId: String,
+        restoreGeneration: Long,
+        applyBackup: suspend () -> Unit,
+    ): Boolean = syncMutex.withLock {
+        if (generation.get() != restoreGeneration) return@withLock false
+        val holder = prepareAccountSessionLocked(accountId) ?: return@withLock false
+        val engine = holder.engine
+        TransitSyncSchema.AllSpaces.forEach { engine.space(it) }
+        val refresh = engine.syncAll()
+        if (!isCurrentSession(holder)) return@withLock false
+        refresh.failure?.let { throw SyncRelayException(it) }
+        if (refresh.spaces.any { it.unreadable.isNotEmpty() }) {
+            throw SyncRelayException(SyncFailure.Rejected("unreadable"))
         }
-        if (wiping || currentSignedInId() != expectedAccountId) return@withContext false
-        afterRestore()
+
+        clearPendingOps()
+        applyBackup()
+        writeEntireLocalStateToSpacesLocked(engine)
         true
+    }
+
+    private fun schedulePeriodicWorkFor(accountId: String, gen: Long) {
+        synchronized(jobLock) {
+            if (restoring || wiping || generation.get() != gen || periodicWorkGeneration == gen ||
+                currentSignedInId() != accountId || !isOwnerReady(accountId)
+            ) return
+            runCatching { schedulePeriodicWork() }.onSuccess { periodicWorkGeneration = gen }
+        }
     }
 
     /**
@@ -538,7 +562,7 @@ class TransitSyncCoordinator internal constructor(
     private suspend fun prepareAccountSessionLocked(accountId: String): ManagedEngine? {
         if (wiping || currentSignedInId() != accountId) return null
         val owner = readOwner()
-        if (owner != null && owner.accountId != accountId) {
+        val holder = if (owner != null && owner.accountId != accountId) {
             // Cambio account A -> B: azzera i dati locali di A prima di collegare B.
             val nextGen = generation.incrementAndGet()
             runCatching { cancelBackgroundWorkBlocking() }
@@ -550,14 +574,17 @@ class TransitSyncCoordinator internal constructor(
             deleteDiskArtifacts()
             if (!writeOwner(accountId, seedComplete = true)) return null
             onWipedCleanup()
-            return ensureEngineFor(accountId, nextGen)
+            ensureEngineFor(accountId, nextGen)
+        } else {
+            if (owner == null && !writeOwner(accountId, seedComplete = false)) return null
+            val current = ensureEngineFor(accountId, generation.get())
+            if (owner?.seedComplete != true) {
+                seedLocalIntoSpacesLocked(current.engine)
+                if (!isCurrentSession(current) || !writeOwner(accountId, seedComplete = true)) return null
+            }
+            current
         }
-        if (owner == null && !writeOwner(accountId, seedComplete = false)) return null
-        val holder = ensureEngineFor(accountId, generation.get())
-        if (owner?.seedComplete != true) {
-            seedLocalIntoSpacesLocked(holder.engine)
-            if (!isCurrentSession(holder) || !writeOwner(accountId, seedComplete = true)) return null
-        }
+        schedulePeriodicWorkFor(holder.accountId, holder.generation)
         return holder
     }
 

@@ -59,6 +59,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
@@ -171,6 +172,7 @@ class Fase6SyncAccountBackupTest {
         val savedPlaces = SavedPlaces(File(dir, "saved-places.json"))
         val routines = Routines(File(dir, "routines.json"))
         val versionFile = File(dir, TransitSyncCoordinator.SYNC_VERSIONS_FILE)
+        val periodicWorkScheduled = MutableStateFlow(false)
         var lastRemoteSummary: TransitSyncCoordinator.RemoteApplySummary? = null
         var wipedCallbackCount = 0
 
@@ -209,8 +211,8 @@ class Fase6SyncAccountBackupTest {
                 }
                 TransitSyncCoordinator.deleteSyncDiskFiles(dir)
             },
-            schedulePeriodicWork = {},
-            cancelBackgroundWorkBlocking = {},
+            schedulePeriodicWork = { periodicWorkScheduled.value = true },
+            cancelBackgroundWorkBlocking = { periodicWorkScheduled.value = false },
             onRemoteApplied = { lastRemoteSummary = it },
             onWipedCleanup = { wipedCallbackCount++ },
         )
@@ -350,9 +352,11 @@ class Fase6SyncAccountBackupTest {
 
             // Ora parte il coordinatore di B: deve svuotare i dati locali di A e NON caricarli su B
             run2.coordinator.start()
+            withTimeout(5_000L) { run2.coordinator.syncStatus.first { it != null } }
             val repB = run2.coordinator.syncNow()
             assertNotNull(repB)
             assertNull(repB!!.failure)
+            assertTrue(run2.periodicWorkScheduled.value)
 
             assertTrue("Le fermate di A non devono restare in B", run2.favorites.stops().isEmpty())
             assertTrue("I posti di A non devono restare in B", run2.savedPlaces.load().isEmpty())
@@ -928,12 +932,28 @@ class Fase6SyncAccountBackupTest {
     }
 
     @Test
-    fun `onWiped durante restoreUnderLock non va in deadlock AB-BA con sessionLock`() = runBlocking {
+    fun `il ripristino riattiva la sincronizzazione periodica annullata`() = runBlocking {
+        val gw = FakeAccountGateway(initialState = AccountState.SignedIn(profileA))
+        val dev = DeviceRig(tempDir("ft-restore-periodic"), "restore_periodic", gw, FakeSyncRelay(), CoroutineScope(SupervisorJob()))
+        try {
+            dev.coordinator.start()
+            withTimeout(5_000L) { dev.periodicWorkScheduled.first { it } }
+            assertTrue(dev.coordinator.restoreUnderLock(
+                expectedAccountId = profileA.id,
+                applyBackup = { assertFalse(dev.periodicWorkScheduled.value) },
+            ))
+            assertTrue(dev.periodicWorkScheduled.value)
+        } finally {
+            dev.close()
+        }
+    }
+
+    @Test
+    fun `onWiped durante la lettura degli spazi per il ripristino non va in deadlock con sessionLock`() = runBlocking {
         val dir = tempDir("ft-wipe-restore-deadlock")
         val sessionLock = Mutex()
         val tokenEntered = CompletableDeferred<Unit>()
         val wipeHoldingSessionLock = CompletableDeferred<Unit>()
-        val armTokenHook = java.util.concurrent.atomic.AtomicBoolean(false)
         val server = MockWebServer()
         server.start()
         try {
@@ -942,32 +962,23 @@ class Fase6SyncAccountBackupTest {
                 appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyEpoch1)),
             )
             gw.tokenHook = {
-                if (armTokenHook.get()) {
-                    tokenEntered.complete(Unit)
-                    // Attende che il wipe abbia preso `sessionLock`, forzando la reale inversione AB-BA
-                    wipeHoldingSessionLock.await()
-                    sessionLock.withLock {
-                        TokenResult.SignedOut
-                    }
-                } else {
-                    TokenResult.Offline
+                tokenEntered.complete(Unit)
+                // Attende che il wipe abbia preso `sessionLock`, forzando l'inversione AB-BA.
+                wipeHoldingSessionLock.await()
+                sessionLock.withLock {
+                    TokenResult.SignedOut
                 }
             }
             val relay = PampaAppSyncRelay(gw, baseUrl = server.url("/").toString(), sessionAccountId = profileA.id)
             val dev = DeviceRig(dir, "disp_restore_dl", gw, relay, CoroutineScope(SupervisorJob() + Dispatchers.IO))
             try {
-                dev.coordinator.start()
+                dev.favorites.toggleStop("ee99", "Fermata locale")
+                var backupApplied = false
                 var afterRestoreCalled = false
                 val restoreDeferred = async(Dispatchers.IO) {
                     dev.coordinator.restoreUnderLock(
                         expectedAccountId = profileA.id,
-                        applyBackup = {
-                            dev.favorites.replaceAll(
-                                listOf(Favorites.Stop("ee99", "Fermata da backup")),
-                                emptyList(),
-                            )
-                            armTokenHook.set(true)
-                        },
+                        applyBackup = { backupApplied = true },
                         afterRestore = { afterRestoreCalled = true },
                     )
                 }
@@ -978,14 +989,16 @@ class Fase6SyncAccountBackupTest {
                     sessionLock.withLock {
                         wipeHoldingSessionLock.complete(Unit)
                         gw.state.value = AccountState.SignedOut
-                        gw.wipeHandlers.single().invoke()
+                        dev.coordinator.handleRemoteWipe()
                     }
                 }
                 val restoreResult = withTimeout(5_000L) { restoreDeferred.await() }
 
                 assertFalse("Un ripristino interrotto da wipe non deve dichiararsi riuscito", restoreResult)
+                assertFalse(backupApplied)
                 assertFalse("afterRestore non deve girare dopo un wipe", afterRestoreCalled)
-                assertTrue("I dati ripristinati prima del wipe devono essere spazzati via", dev.favorites.stops().isEmpty())
+                assertTrue(dev.favorites.stops().isEmpty())
+                assertFalse(dev.periodicWorkScheduled.value)
                 assertNull(dev.coordinator.syncStatus.value)
                 assertEquals(1, dev.wipedCallbackCount)
             } finally {
@@ -1076,6 +1089,13 @@ class Fase6SyncAccountBackupTest {
                 assertEquals("/v1/backups", server.takeRequest().path)
                 assertEquals(5, server.requestCount)
 
+                // Tutte e quattro le raccolte sul relay contengono elementi assenti dal backup.
+                devSrc.favorites.toggleRoute("dd44", "7", 0x116622)
+                devSrc.savedPlaces.add("Casa", 43.76, 11.24)
+                devSrc.routines.add(newRoutine(78L, "Scuola"))
+                assertNull(devSrc.coordinator.syncNow()!!.failure)
+                TransitSyncSchema.AllSpaces.forEach { assertEquals(2, relay.rows(it).size) }
+
                 // 4. Ripristino su dispositivo pulito B: scarica blob, apre con K_bak e coordina sotto syncMutex
                 val gwDst = FakeAccountGateway(
                     initialState = AccountState.SignedIn(profileA),
@@ -1083,7 +1103,8 @@ class Fase6SyncAccountBackupTest {
                     appKeyResult = AppKeyResult.Ok(1, mapOf(1 to backupKey)),
                     backups = listOf(BackupInfo(n = 1L, createdAt = 1_750_000_000_000L, size = uploadedBlob.size.toLong(), epoch = 1)),
                 )
-                val devDst = DeviceRig(dstDir, "disp_dst", gwDst, FakeSyncRelay(relay), CoroutineScope(SupervisorJob() + Dispatchers.Unconfined))
+                val dstRelay = FakeSyncRelay(relay)
+                val devDst = DeviceRig(dstDir, "disp_dst", gwDst, dstRelay, CoroutineScope(SupervisorJob() + Dispatchers.Unconfined))
                 var dstMode = TravelMode.BILANCIATO
                 var afterRestoreCalled = false
                 val dstBackupSource = TransitBackupSource(
@@ -1114,8 +1135,24 @@ class Fase6SyncAccountBackupTest {
                     assertEquals(listOf("Lavoro"), devDst.savedPlaces.load().map { it.label })
                     assertEquals(listOf("Ufficio"), devDst.routines.list().map { it.label })
                     assertEquals(TravelMode.PRECISO, dstMode)
-                    // Verifica che restoreUnderLock abbia spinto lo stato ripristinato sul relay sync
-                    assertFalse("Il ripristino deve riallineare gli spazi sync sul relay", relay.rows(TransitSyncSchema.SpaceStops).isEmpty())
+                    assertNull(devSrc.coordinator.syncNow()!!.failure)
+                    assertEquals(listOf("aa11"), devSrc.favorites.stops().map { it.idHashHex })
+                    assertEquals(listOf("bb22"), devSrc.favorites.routes().map { it.idHashHex })
+                    assertEquals(listOf("Lavoro"), devSrc.savedPlaces.load().map { it.label })
+                    assertEquals(listOf("Ufficio"), devSrc.routines.list().map { it.label })
+
+                    // Il blob si puo' scaricare anche quando il relay degli spazi e' irraggiungibile.
+                    dstRelay.online = false
+                    devDst.favorites.toggleStop("ee55", "Fermata locale")
+                    afterRestoreCalled = false
+                    server.enqueue(MockResponse().setResponseCode(200).setBody(Buffer().write(uploadedBlob)))
+                    assertEquals(TransitBackupManager.RestoreOutcome.Offline, mgrDst.restoreLatest())
+                    assertEquals("/v1/backups/1", server.takeRequest().path)
+                    assertTrue(devDst.favorites.isStopFavorite("ee55"))
+                    assertFalse(afterRestoreCalled)
+                    assertTrue(devDst.periodicWorkScheduled.value)
+                    devDst.favorites.toggleStop("ee55", "Fermata locale")
+                    dstRelay.online = true
 
                     // Se lo Store non ha cache e il server risponde 500, restoreLatest() riporta Offline (mai NoneAvailable)
                     gwDst.backups = emptyList()

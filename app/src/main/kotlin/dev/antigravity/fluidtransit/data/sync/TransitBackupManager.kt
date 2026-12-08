@@ -10,6 +10,8 @@ import dev.antigravity.fluidengine.account.backup.PampaBackupFormat
 import dev.antigravity.fluidengine.account.backup.PampaBackupSource
 import dev.antigravity.fluidengine.account.crypto.PampaBase64
 import dev.antigravity.fluidengine.account.crypto.PampaCryptoException
+import dev.antigravity.fluidengine.sync.SyncFailure
+import dev.antigravity.fluidengine.sync.SyncRelayException
 import dev.antigravity.fluidtransit.data.account.TransitAccountGateway
 import dev.antigravity.fluidtransit.data.store.Durable
 import java.io.File
@@ -283,8 +285,8 @@ class TransitBackupManager(
             } catch (_: PampaCryptoException) {
                 return@withContext RestoreOutcome.Failed("backup_illeggibile")
             }
-            // Ripristino coordinato sotto `syncMutex`: nessuna sincronizzazione concorrente puo'
-            // sovrascrivere i dati ripristinati prima che vengano accodati verso il relay.
+            // Il coordinatore aggiorna le raccolte prima di applicare il backup e
+            // accoda le rimozioni anche per gli elementi arrivati dal relay.
             val applied = syncCoordinator.restoreUnderLock(
                 expectedAccountId = accountId,
                 applyBackup = { source.restore(opened) },
@@ -296,6 +298,9 @@ class TransitBackupManager(
                 return@withContext RestoreOutcome.SignedOut
             }
             RestoreOutcome.Restored(info)
+        } catch (e: SyncRelayException) {
+            if (e.failure == SyncFailure.Offline) RestoreOutcome.Offline
+            else RestoreOutcome.Failed("errore_sincronizzazione")
         } catch (_: IOException) {
             RestoreOutcome.Offline
         } catch (_: Exception) {

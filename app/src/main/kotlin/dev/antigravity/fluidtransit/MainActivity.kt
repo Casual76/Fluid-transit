@@ -32,7 +32,10 @@ class MainActivity : ComponentActivity() {
         // Solo alla prima creazione: dopo una rotazione l'intent e' sempre
         // quello di prima, e rileggerlo riporterebbe alla fermata del widget
         // ogni volta che si gira il telefono.
-        if (savedInstanceState == null) receive(intent)
+        if (savedInstanceState == null) {
+            dev.antigravity.fluidengine.notify.FluidNotify.get(this).handleIntent(intent)
+            receive(intent)
+        }
 
         setContent {
             // Niente si compone finche' le impostazioni non sono lette.
@@ -72,6 +75,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        dev.antigravity.fluidengine.notify.FluidNotify.get(this).handleIntent(intent)
         receive(intent)
     }
 

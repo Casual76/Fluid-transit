@@ -323,8 +323,18 @@ class NavigationHolder {
         _plan.value = p
     }
 
+    /**
+     * Segnale di arresto esplicito chiesto dall'app (`stop()`): letto da
+     * `NavigationService.onDestroy` per evitare che un giro di sfondo arrivato
+     * a `arrived`/`lost` nei millisecondi fra `stopService` e `onDestroy`
+     * conservi lo stato finale dopo che l'utente ha gia' toccato Termina.
+     */
+    @Volatile
+    internal var stopRequested = false
+
     fun start(context: Context, plan: NavPlan) {
         synchronized(this) { arrivalConfirmed = false }
+        stopRequested = false
         pendingPlan = plan
         _plan.value = plan
         context.startForegroundService(Intent(context, NavigationService::class.java))
@@ -332,7 +342,24 @@ class NavigationHolder {
 
     fun stop(context: Context) {
         synchronized(this) { arrivalConfirmed = false }
+        stopRequested = true
         context.stopService(Intent(context, NavigationService::class.java))
+        // Pulizia esplicita anche qui: dopo `arrived`/`lost` il servizio esce
+        // dal foreground (per chiudere la Live Update Android 16) e Android
+        // puo' averlo gia' fermato in background mentre lo stato finale e
+        // l'avviso `nav-alert` restavano in attesa del tocco su Termina.
+        runCatching {
+            dev.antigravity.fluidengine.notify.FluidNotify.get(context).liveUpdates
+                .remove(dev.antigravity.fluidtransit.data.notify.TransitNotify.LIVE_NAV_ID)
+        }
+        runCatching {
+            dev.antigravity.fluidengine.notify.FluidNotify.get(context)
+                .cancel(dev.antigravity.fluidtransit.data.notify.TransitNotify.NAV_ALERT_MSG_ID)
+        }
+        runCatching {
+            context.getSystemService(android.app.NotificationManager::class.java)
+                ?.cancel(NavigationService.ALERT_ID)
+        }
         _state.value = null
         _focus.value = null
         _plan.value = null

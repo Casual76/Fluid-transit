@@ -1,0 +1,480 @@
+package dev.antigravity.fluidtransit
+
+import android.app.Application
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.Context
+import android.os.Looper
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.test.core.app.ApplicationProvider
+import dev.antigravity.fluidengine.foundation.EngineSettings
+import dev.antigravity.fluidengine.foundation.FluidLanguage
+import dev.antigravity.fluidengine.foundation.ThemeMode
+import dev.antigravity.fluidengine.foundation.live.FluidLiveOutcome
+import dev.antigravity.fluidengine.notify.FluidNotify
+import dev.antigravity.fluidengine.notify.FluidNotifyChannel
+import dev.antigravity.fluidengine.notify.FluidNotifyConfig
+import dev.antigravity.fluidengine.notify.FluidNotifyLabels
+import dev.antigravity.fluidengine.notify.FluidNotifyReceiver
+import dev.antigravity.fluidengine.notify.testing.FluidNotifyTesting
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalHost
+import dev.antigravity.fluidengine.ui.fluid.FluidNotificationHealthPage
+import dev.antigravity.fluidengine.ui.fluid.FluidNotificationSettingsPage
+import dev.antigravity.fluidengine.ui.fluid.FluidScreen
+import dev.antigravity.fluidengine.ui.fluid.FluidUpcomingRemindersPage
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidGlassModalHostState
+import dev.antigravity.fluidengine.ui.fluid.activity.FluidActivityHost
+import dev.antigravity.fluidengine.ui.fluid.activity.FluidActivityHostState
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassModalHostState
+import dev.antigravity.fluidengine.ui.fluid.rememberGlassBackdrop
+import dev.antigravity.fluidengine.ui.page.FluidPageHost
+import dev.antigravity.fluidtransit.data.nav.NavAlerts
+import dev.antigravity.fluidtransit.data.nav.NavLeg
+import dev.antigravity.fluidtransit.data.nav.NavPlan
+import dev.antigravity.fluidtransit.data.nav.NavState
+import dev.antigravity.fluidtransit.data.nav.NavigationHolder
+import dev.antigravity.fluidtransit.data.nav.NavigationService
+import dev.antigravity.fluidtransit.data.notify.TransitNotify
+import dev.antigravity.fluidtransit.ui.RouteNotificationHealth
+import dev.antigravity.fluidtransit.ui.RouteNotifications
+import dev.antigravity.fluidtransit.ui.pageHostStack
+import dev.antigravity.fluidtransit.ui.theme.FluidTransitTheme
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+
+/**
+ * Prove Robolectric e Compose UI della Fase 3 (`engine-notify` + `FluidActivityHost`):
+ * - installazione canali dell'app e dell'engine in italiano (D-06);
+ * - Live Update foreground + publish + remove + avvisi di viaggio via `FluidNotify`;
+ * - pagine `FluidNotificationSettingsPage`, `FluidUpcomingRemindersPage`,
+ *   `FluidNotificationHealthPage` in tema chiaro/scuro, 200% e RTL;
+ * - pillola in-app `FluidActivityHost` per il viaggio in corso su schermate fuori dalla Mappa.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, qualifiers = "it-rIT-w411dp-h891dp-xxhdpi")
+class Fase3NotifyAndActivityTest {
+
+    @get:Rule
+    val compose = createComposeRule()
+
+    private lateinit var context: Context
+
+    @Before
+    fun setUp() {
+        FluidNotifyTesting.reset()
+        context = ApplicationProvider.getApplicationContext()
+        TransitNotify.ensureChannels(context)
+        FluidNotify.install(
+            context = context,
+            config = FluidNotifyConfig(
+                channels = TransitNotify.Channels,
+                smallIcon = android.R.drawable.ic_menu_directions,
+                labels = FluidNotifyLabels.of(FluidLanguage.Italian),
+                launchActivity = MainActivity::class.java,
+            ),
+        )
+    }
+
+    @After
+    fun tearDown() {
+        FluidNotifyTesting.reset()
+    }
+
+    @Test
+    fun `FluidNotify crea tutti i canali storici dell app e quelli dell engine`() {
+        val nm = context.getSystemService(NotificationManager::class.java)
+        val ids = nm.notificationChannels.map { it.id }.toSet()
+
+        assertTrue("Manca il canale routine", TransitNotify.ChannelRoutine.id in ids)
+        assertTrue("Manca il canale nav-alert", TransitNotify.ChannelNavAlert.id in ids)
+        assertTrue("Manca il canale navigation", TransitNotify.ChannelNavInfo.id in ids)
+        assertTrue("Manca il canale Live Updates dell'engine", FluidNotifyChannel.LiveId in ids)
+        assertTrue("Manca il canale promemoria dell'engine", FluidNotifyChannel.RemindersId in ids)
+        assertTrue("Manca il canale riepilogo dell'engine", FluidNotifyChannel.DigestId in ids)
+        assertEquals("Routine: quando uscire", nm.getNotificationChannel(TransitNotify.ChannelRoutine.id)?.name)
+        assertEquals("Avvisi del viaggio", nm.getNotificationChannel(TransitNotify.ChannelNavAlert.id)?.name)
+        assertTrue(
+            "Su installazione pulita nav-alert deve avere la vibrazione abilitata",
+            nm.getNotificationChannel(TransitNotify.ChannelNavAlert.id)?.shouldVibrate() == true,
+        )
+    }
+
+    @Test
+    fun `Live Update foreground, publish aggiorna titolo, secondo viaggio isola Termina e finish pulisce`() {
+        val notify = FluidNotify.get(context)
+        val nm = context.getSystemService(NotificationManager::class.java)
+        val shadowNm = Shadows.shadowOf(nm)
+        val plan = NavPlan(
+            kind = "journey",
+            destName = "Santa Maria Novella",
+            legs = listOf(
+                NavLeg.Ride(
+                    trip = 1, pattern = 1, route = 1,
+                    boardPosition = 0, alightPosition = 5,
+                    dayStartEpoch = 0L, dep0 = 0, profile = 0,
+                    lineName = "17", alightName = "Santa Maria Novella",
+                    stopNames = listOf("A", "B", "C", "D", "E", "Santa Maria Novella"),
+                ),
+            ),
+        )
+        val ride = NavState(
+            kind = "journey", destName = "Santa Maria Novella", phase = "ride",
+            headline = "Scendi a Santa Maria Novella", detail = "2 fermate",
+            stopsRemaining = 2, totalStops = 5, etaEpoch = 0L, legIndex = 0,
+        )
+
+        var stoppedA = false
+        val fgA = notify.liveUpdates.foreground(
+            TransitNotify.tripLiveUpdate(plan, ride, onStop = { stoppedA = true }),
+            notificationId = 100,
+        )
+        assertEquals(FluidNotifyChannel.LiveId, fgA.channelId)
+        val stopActionA = fgA.actions?.firstOrNull { it.title == "Termina" }
+        assertNotNull(stopActionA)
+
+        // Pubblica aggiornamento e verifica che il titolo sulla notifica Live cambi davvero.
+        val nextStop = NavState(
+            kind = "journey", destName = "Santa Maria Novella", phase = "ride",
+            headline = "Scendi alla prossima", detail = "1 fermata",
+            stopsRemaining = 1, totalStops = 5, etaEpoch = 0L, legIndex = 0,
+        )
+        notify.liveUpdates.publish(TransitNotify.tripLiveUpdate(plan, nextStop, onStop = { stoppedA = true }))
+        notify.post(
+            TransitNotify.navAlertMessage(
+                NavAlerts.Avviso("alight", "Scendi alla prossima", "Santa Maria Novella", forte = true),
+            ),
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        val liveNotif = shadowNm.allNotifications.firstOrNull { it.channelId == FluidNotifyChannel.LiveId }
+        assertNotNull("publish() deve pubblicare l'aggiornamento sul canale fluid.live", liveNotif)
+        assertEquals("Scendi alla prossima", liveNotif!!.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString())
+        assertTrue(
+            "Deve esserci l'avviso su nav-alert",
+            shadowNm.allNotifications.any { it.channelId == TransitNotify.ChannelNavAlert.id },
+        )
+
+        // Simuliamo l'avvio di un secondo viaggio B: prima remove() su main, poi nuovo foreground().
+        notify.liveUpdates.remove(TransitNotify.LIVE_NAV_ID)
+        var stoppedB = false
+        val fgB = notify.liveUpdates.foreground(
+            TransitNotify.tripLiveUpdate(plan, ride, onStop = { stoppedB = true }),
+            notificationId = 100,
+        )
+        val stopActionB = fgB.actions?.firstOrNull { it.title == "Termina" }
+        assertNotNull(stopActionB)
+
+        // Un click ritardato sul PendingIntent "Termina" di A non deve fermare B (epoch diverso).
+        val receiver = FluidNotifyReceiver()
+        val intentA = Shadows.shadowOf(stopActionA!!.actionIntent).savedIntent
+        receiver.onReceive(context, intentA)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertFalse("Un Termina ritardato del viaggio A non deve fermare A dopo remove", stoppedA)
+        assertFalse("Un Termina ritardato del viaggio A non deve fermare il viaggio B", stoppedB)
+
+        // Un click sul PendingIntent "Termina" di B invece ferma davvero B.
+        val intentB = Shadows.shadowOf(stopActionB!!.actionIntent).savedIntent
+        receiver.onReceive(context, intentB)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("Il Termina del viaggio B deve invocare il callback di B", stoppedB)
+
+        // Pubblichiamo un aggiornamento anche per B cosi' entra nello ShadowNotificationManager,
+        // poi verifichiamo che `finish(Silent)` lo rimuova davvero (non per costruzione).
+        notify.liveUpdates.publish(TransitNotify.tripLiveUpdate(plan, nextStop, onStop = { stoppedB = true }))
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(
+            "Prima di finish(Silent) la notifica Live di B deve essere presente",
+            shadowNm.allNotifications.any { it.channelId == FluidNotifyChannel.LiveId },
+        )
+
+        notify.liveUpdates.finish(TransitNotify.LIVE_NAV_ID, FluidLiveOutcome.Silent)
+        notify.cancel(TransitNotify.NAV_ALERT_MSG_ID)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(
+            "Dopo finish/cancel non devono restare notifiche di viaggio attive",
+            shadowNm.allNotifications.none {
+                it.channelId == TransitNotify.ChannelNavAlert.id || it.channelId == FluidNotifyChannel.LiveId
+            },
+        )
+    }
+
+    @Test
+    fun `shouldPreserveAfterEnd e NavigationHolder stop preservano avviso finale e lo puliscono solo su Termina`() {
+        assertTrue(NavigationService.shouldPreserveAfterEnd(terminatedByUser = false, lastPhase = "arrived"))
+        assertTrue(NavigationService.shouldPreserveAfterEnd(terminatedByUser = false, lastPhase = "lost"))
+        assertFalse(NavigationService.shouldPreserveAfterEnd(terminatedByUser = false, lastPhase = "ride"))
+        assertFalse(NavigationService.shouldPreserveAfterEnd(terminatedByUser = true, lastPhase = "arrived"))
+        assertFalse(NavigationService.shouldPreserveAfterEnd(terminatedByUser = true, lastPhase = "lost"))
+
+        // Anche dopo che il Service e' stato riciclato in background su arrived/lost,
+        // `NavigationHolder.stop(context)` deve azzerare lo stato e rimuovere `nav-alert`.
+        val notify = FluidNotify.get(context)
+        val nm = context.getSystemService(NotificationManager::class.java)
+        val shadowNm = Shadows.shadowOf(nm)
+        val holder = NavigationHolder()
+        val plan = NavPlan(
+            kind = "journey",
+            destName = "Santa Maria Novella",
+            legs = listOf(
+                NavLeg.Ride(
+                    trip = 1, pattern = 1, route = 1,
+                    boardPosition = 0, alightPosition = 5,
+                    dayStartEpoch = 0L, dep0 = 0, profile = 0,
+                    lineName = "17", alightName = "Santa Maria Novella",
+                    stopNames = listOf("A", "B", "C", "D", "E", "Santa Maria Novella"),
+                ),
+            ),
+        )
+        val ride = NavState(
+            kind = "journey", destName = "Santa Maria Novella", phase = "ride",
+            headline = "Scendi a Santa Maria Novella", detail = "2 fermate",
+            stopsRemaining = 2, totalStops = 5, etaEpoch = 0L, legIndex = 0,
+        )
+        val arrived = NavState(
+            kind = "journey", destName = "Santa Maria Novella", phase = "arrived",
+            headline = "Arrivato", detail = "Santa Maria Novella",
+            stopsRemaining = 0, totalStops = 0, etaEpoch = 0L,
+        )
+        holder.publish(arrived)
+        val liveUpdate = TransitNotify.tripLiveUpdate(plan = plan, state = ride, onStop = {})
+        val liveUpdateNext = TransitNotify.tripLiveUpdate(
+            plan = plan,
+            state = NavState(
+                kind = "journey", destName = "Santa Maria Novella", phase = "ride",
+                headline = "Scendi alla prossima", detail = "1 fermata",
+                stopsRemaining = 1, totalStops = 5, etaEpoch = 0L, legIndex = 0,
+            ),
+            onStop = {},
+        )
+        notify.liveUpdates.foreground(liveUpdate, notificationId = NavigationService.NOTIFICATION_ID)
+        notify.liveUpdates.publish(liveUpdateNext)
+        notify.post(
+            TransitNotify.navAlertMessage(
+                NavAlerts.Avviso("arrived", "Scendi qui", "Sei a Santa Maria Novella", forte = true),
+            ),
+        )
+        nm.notify(
+            NavigationService.ALERT_ID,
+            androidx.core.app.NotificationCompat.Builder(context, TransitNotify.ChannelNavAlert.id)
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle("Legacy")
+                .build(),
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(shadowNm.allNotifications.any { it.channelId == TransitNotify.ChannelNavAlert.id })
+        assertTrue(shadowNm.allNotifications.any { it.channelId == FluidNotifyChannel.LiveId })
+        assertTrue(shadowNm.getNotification(NavigationService.ALERT_ID) != null)
+
+        holder.stop(context)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("stop() deve marcare stopRequested per onDestroy", holder.stopRequested)
+        assertEquals(null, holder.state.value)
+        assertTrue(
+            "NavigationHolder.stop deve rimuovere la Live Update",
+            shadowNm.allNotifications.none { it.channelId == FluidNotifyChannel.LiveId },
+        )
+        assertEquals(null, shadowNm.getNotification(NavigationService.ALERT_ID))
+        assertTrue(
+            "NavigationHolder.stop deve rimuovere l'avviso finale da nav-alert",
+            shadowNm.allNotifications.none { it.channelId == TransitNotify.ChannelNavAlert.id },
+        )
+    }
+
+    @Test
+    fun `FluidNotificationSettingsPage mostra canali italiani a 200 percento e RTL e apre sottopagine`() {
+        var openedUpcoming = false
+        var openedHealth = false
+        val center = FluidNotify.get(context).center
+
+        compose.setContent {
+            val base = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(base.density, fontScale = 2f),
+                LocalLayoutDirection provides LayoutDirection.Rtl,
+            ) {
+                FluidTransitTheme(settings = EngineSettings(themeMode = ThemeMode.LIGHT), systemBars = false) {
+                    val backdrop = rememberGlassBackdrop()
+                    val modalHost = rememberFluidGlassModalHostState()
+                    CompositionLocalProvider(LocalFluidGlassModalHostState provides modalHost) {
+                        Box(Modifier.fillMaxSize()) {
+                            FluidNotificationSettingsPage(
+                                center = center,
+                                onBack = {},
+                                onOpenUpcoming = { openedUpcoming = true },
+                                onOpenHealth = { openedHealth = true },
+                            )
+                            FluidGlassModalHost(state = modalHost, backdrop = backdrop)
+                        }
+                    }
+                }
+            }
+        }
+
+        compose.onAllNodesWithText("Notifiche").onFirst().assertIsDisplayed()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Routine: quando uscire"))
+        compose.onNodeWithText("Routine: quando uscire").assertIsDisplayed()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Avvisi del viaggio"))
+        compose.onNodeWithText("Avvisi del viaggio").assertIsDisplayed()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Cosa succederà"))
+        compose.onNodeWithText("Cosa succederà").performClick()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Le notifiche non arrivano?"))
+        compose.onNodeWithText("Le notifiche non arrivano?").performClick()
+        assertTrue(openedUpcoming)
+        assertTrue(openedHealth)
+    }
+
+    @Test
+    fun `FluidUpcomingRemindersPage e FluidNotificationHealthPage si compongono in italiano in tema scuro`() {
+        val center = FluidNotify.get(context).center
+
+        compose.setContent {
+            FluidTransitTheme(settings = EngineSettings(themeMode = ThemeMode.DARK), systemBars = false) {
+                val backdrop = rememberGlassBackdrop()
+                val modalHost = rememberFluidGlassModalHostState()
+                CompositionLocalProvider(LocalFluidGlassModalHostState provides modalHost) {
+                    Box(Modifier.fillMaxSize()) {
+                        FluidNotificationHealthPage(center = center, onBack = {})
+                        FluidGlassModalHost(state = modalHost, backdrop = backdrop)
+                    }
+                }
+            }
+        }
+
+        compose.onAllNodesWithText("Le notifiche non arrivano?").onFirst().assertIsDisplayed()
+    }
+
+    @Test
+    fun `FluidUpcomingRemindersPage mostra la schermata italiana vuota senza crash`() {
+        val center = FluidNotify.get(context).center
+
+        compose.setContent {
+            FluidTransitTheme(settings = EngineSettings(themeMode = ThemeMode.DARK), systemBars = false) {
+                FluidUpcomingRemindersPage(center = center, onBack = {})
+            }
+        }
+
+        compose.onAllNodesWithText("Cosa succederà").onFirst().assertIsDisplayed()
+    }
+
+    @Test
+    fun `FluidActivityHost mostra la pillola del viaggio in corso e apre la card con Apri e Termina`() {
+        val activities = FluidActivityHostState()
+        var openedMap = false
+        var stoppedNav = false
+        val state = NavState(
+            kind = "journey", destName = "Santa Maria Novella", phase = "ride",
+            headline = "Scendi a SMN", detail = "2 fermate",
+            stopsRemaining = 2, totalStops = 5, etaEpoch = 0L, legIndex = 0,
+        )
+        activities.publish(
+            TransitNotify.tripActivity(
+                plan = null,
+                state = state,
+                onOpen = { openedMap = true },
+                onStop = { stoppedNav = true },
+            ),
+        )
+
+        compose.setContent {
+            FluidTransitTheme(settings = EngineSettings(themeMode = ThemeMode.LIGHT), systemBars = false) {
+                val backdrop = rememberGlassBackdrop()
+                val modalHost = rememberFluidGlassModalHostState()
+                CompositionLocalProvider(LocalFluidGlassModalHostState provides modalHost) {
+                    FluidActivityHost(state = activities) {
+                        Box(Modifier.fillMaxSize()) {
+                            FluidScreen(title = "Oggi", toolbar = {}) {
+                                item { Text("Contenuto della scheda Oggi") }
+                            }
+                            FluidGlassModalHost(state = modalHost, backdrop = backdrop)
+                        }
+                    }
+                }
+            }
+        }
+
+        compose.onNodeWithContentDescription("Scendi a SMN", substring = true).assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Termina").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        assertTrue("Termina nella card della pillola deve invocare onStop", stoppedNav)
+        compose.onNodeWithText("Apri").performClick()
+        compose.waitForIdle()
+        assertTrue("Apri nella card della pillola deve riportare sulla mappa", openedMap)
+    }
+
+    @Test
+    fun `FluidPageHost con pila multi-livello torna da Salute a Notifiche prima che alla radice`() {
+        val center = FluidNotify.get(context).center
+        var detailPath by mutableStateOf("$RouteNotifications|$RouteNotificationHealth")
+
+        compose.setContent {
+            FluidTransitTheme(settings = EngineSettings(themeMode = ThemeMode.LIGHT), systemBars = false) {
+                val stack = remember(detailPath) {
+                    val details = if (detailPath.isEmpty()) emptyList() else detailPath.split('|')
+                    pageHostStack(details)
+                }
+                fun pop() {
+                    val details = if (detailPath.isEmpty()) emptyList() else detailPath.split('|')
+                    detailPath = details.dropLast(1).joinToString("|")
+                }
+                FluidPageHost(
+                    stack = stack,
+                    onBack = ::pop,
+                    modifier = Modifier.fillMaxSize(),
+                ) { page ->
+                    when (page) {
+                        RouteNotificationHealth -> FluidNotificationHealthPage(center = center, onBack = ::pop)
+                        RouteNotifications -> FluidNotificationSettingsPage(center = center, onBack = ::pop)
+                        else -> Text("Radice schede")
+                    }
+                }
+            }
+        }
+
+        // Siamo su Salute -> un passo indietro riporta a Notifiche (non direttamente alla radice).
+        compose.onAllNodesWithText("Le notifiche non arrivano?").onFirst().assertIsDisplayed()
+        compose.onNodeWithContentDescription("Indietro").performClick()
+        compose.waitForIdle()
+        assertEquals(RouteNotifications, detailPath)
+        compose.onAllNodesWithText("Notifiche").onFirst().assertIsDisplayed()
+
+        // Secondo passo indietro riporta alla radice delle schede.
+        compose.onNodeWithContentDescription("Indietro").performClick()
+        compose.waitForIdle()
+        assertEquals("", detailPath)
+        compose.onNodeWithText("Radice schede").assertIsDisplayed()
+    }
+}

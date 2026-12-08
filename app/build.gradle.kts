@@ -149,6 +149,7 @@ dependencies {
     // aggiornare da sola. Il modulo dichiara da se' REQUEST_INSTALL_PACKAGES e
     // il receiver dell'installazione: qui non serve toccare il manifest.
     implementation(project(":engine-update"))
+    implementation(project(":engine-notify")) // Live Update Android 16, avvisi viaggio, canali e centro notifiche
     implementation(project(":engine-widget")) // i widget Glance della Fase 6
     implementation(project(":engine-ai")) // l'assistente: stati, provider, orchestratore, tool
     implementation(project(":engine-ai-bridge")) // tool federati: gli autobus per PampAI/Aria

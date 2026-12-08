@@ -1,20 +1,21 @@
 package dev.antigravity.fluidtransit.data.nav
 
 import android.app.AlarmManager
-import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
-import androidx.core.app.NotificationCompat
+import dev.antigravity.fluidengine.foundation.live.FluidLiveOutcome
+import dev.antigravity.fluidengine.notify.FluidNotify
 import dev.antigravity.fluidtransit.FluidTransitApp
-import dev.antigravity.fluidtransit.MainActivity
+import dev.antigravity.fluidtransit.data.notify.TransitNotify
 import dev.antigravity.fluidtransit.routing.Ftb
 import dev.antigravity.fluidtransit.routing.NavArrival
 import dev.antigravity.fluidtransit.routing.Times
@@ -39,13 +40,38 @@ import kotlinx.coroutines.launch
  *
  * Il progresso e' orari + ritardi live (il GPS raffina in Preciso, quando
  * si potra' provare sul device). Gli avvisi decisi: PENULTIMA fermata con
- * suono e vibrazione, richiamo alla discesa. A viaggio finito — scelta
- * esplicita dell'utente — NON si chiude: si entra in consumo minimo
- * (niente poll, niente GPS) e si resta finche' non tocchi Termina.
+ * suono e vibrazione, richiamo alla discesa. A viaggio finito (o perso) —
+ * scelta esplicita dell'utente — la sessione in app (`NavigationHolder`) e
+ * l'avviso finale in tendina (`nav-alert`) restano finche' non tocchi
+ * Termina; la Live Update promossa Android 16 invece si conclude e il
+ * servizio esce dal foreground entrando in consumo minimo (niente poll,
+ * niente GPS) per rispettare le linee guida sui Live Update e il tetto di
+ * Android 15+ sui foreground service `dataSync`.
  */
 class NavigationService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /**
+     * Coda sul thread principale usata per serializzare tutte le chiamate a
+     * `FluidNotify` (`foreground`, `publish`, `finish`, `remove`, `post`, `cancel`)
+     * contro [activeSessionId]: cosi' una pubblicazione accodata da un giro di
+     * sfondo non puo' mai girare dopo `terminate()`, `onDestroy()` o l'avvio di
+     * un secondo viaggio e ricreare una notifica orfana.
+     */
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var nextSessionId = 0L
+
+    @Volatile
+    private var activeSessionId = 0L
+
+    /**
+     * Vero se la chiusura arriva da [terminate] (Termina dalla notifica o timeout FGS).
+     * Il Termina dentro l'app passa invece da `NavigationHolder.stop` e imposta
+     * `navigation.stopRequested`, anch'esso controllato in [onDestroy].
+     */
+    @Volatile
+    private var terminatedByUser = false
 
     // Questi quattro li scrive il thread principale — `onStartCommand`, il
     // listener della posizione — e li legge il giro di calcolo, che gira sul
@@ -76,6 +102,8 @@ class NavigationService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Compatibilita' con eventuali intent storici ACTION_STOP (dalla Fase 3
+        // l'azione Termina passa dal ricevitore con epoch di FluidNotify).
         if (intent?.action == ACTION_STOP) {
             terminate()
             return START_NOT_STICKY
@@ -101,6 +129,7 @@ class NavigationService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        var newTripStarted = false
         if (incoming != null) {
             // Il giro del viaggio di prima si ferma PRIMA di cambiare piano.
             // Se era a meta' della sua attesa di rete, finiva il lavoro e
@@ -110,6 +139,17 @@ class NavigationService : Service() {
             loopJob = null
             cancelAlarm()
             rideEnds.clear()
+            // Nuova sessione di notifica: svuota la coda di pubblicazioni del
+            // viaggio precedente e chiude la sua voce Live Update PRIMA del
+            // nuovo `foreground()`, cosi' `FluidLiveUpdates` assegna un nuovo
+            // `epoch` e un vecchio "Termina" o `deleteIntent` di A non puo'
+            // fermare ne' sopprimere il viaggio B.
+            mainHandler.removeCallbacksAndMessages(null)
+            terminatedByUser = false
+            activeSessionId = ++nextSessionId
+            newTripStarted = true
+            runCatching { FluidNotify.get(this).liveUpdates.remove(TransitNotify.LIVE_NAV_ID) }
+            runCatching { FluidNotify.get(this).cancel(TransitNotify.NAV_ALERT_MSG_ID) }
             plan = incoming
             app.navigation.pendingPlan = null
             alerts = NavAlerts(ALIGHT_RADIUS_M)
@@ -125,13 +165,18 @@ class NavigationService : Service() {
             app.navigation.publish(preparing(incoming))
             app.navigation.publishFocus(null)
             app.navigation.publishPlan(incoming)
+        } else if (activeSessionId == 0L) {
+            activeSessionId = ++nextSessionId
         }
+        val sessionId = activeSessionId
 
         ensureChannels()
         val mode = TravelModeStore(this).mode
-        startInForeground(mode)
+        if (newTripStarted || lastState?.phase !in setOf("arrived", "lost")) {
+            startInForeground(mode, sessionId)
+        }
         startLocation(mode)
-        loop(app, mode)
+        loop(app, mode, sessionId)
         // Non sticky: il piano sta solo in memoria. Un riavvio del sistema
         // arrivava con intent nullo e senza piano, e l'unica cosa che poteva
         // fare era fermarsi senza aver mai chiamato startForeground — il
@@ -142,23 +187,34 @@ class NavigationService : Service() {
     /** Fine del viaggio decisa da fuori: Termina, o il sistema. */
     private fun terminate() {
         val app = application as FluidTransitApp
+        terminatedByUser = true
+        activeSessionId = 0L
+        mainHandler.removeCallbacksAndMessages(null)
         loopJob?.cancel()
         loopJob = null
         cancelAlarm()
         releaseLap()
+        runCatching { FluidNotify.get(this).liveUpdates.remove(TransitNotify.LIVE_NAV_ID) }
+        runCatching { FluidNotify.get(this).cancel(TransitNotify.NAV_ALERT_MSG_ID) }
+        runCatching { getSystemService(NotificationManager::class.java).cancel(ALERT_ID) }
         app.navigation.publish(null)
         app.navigation.publishFocus(null)
         app.navigation.publishPlan(null)
         stopSelf()
     }
 
+    /** Termina solo se il tasto appartiene ancora alla sessione di viaggio corrente. */
+    private fun terminateIfSession(sessionId: Long) {
+        if (activeSessionId == sessionId) terminate()
+    }
+
     /**
      * Android 15+ da' a un foreground service `dataSync` sei ore ogni
      * ventiquattro, poi chiama questo e, se il servizio non si ferma da se',
      * manda l'app in crash con ForegroundServiceDidNotStopInTimeException.
-     * Il servizio resta vivo a viaggio finito per scelta (si chiude con
-     * Termina), quindi chi scende e se ne dimentica lo trovava ancora li'
-     * sei ore dopo — in crash, in background, con Crashlytics e dialogo.
+     * Anche su viaggi molto lunghi (prima che scatti l'uscita dal foreground
+     * all'arrivo) il timeout chiude la sessione in modo ordinato invece di
+     * andare in crash in background.
      */
     override fun onTimeout(startId: Int, fgsType: Int) {
         terminate()
@@ -169,7 +225,7 @@ class NavigationService : Service() {
         terminate()
     }
 
-    private fun startInForeground(mode: TravelMode) {
+    private fun startInForeground(mode: TravelMode, sessionId: Long) {
         // Il tipo segue il PERMESSO EFFETTIVO, non il modo scelto.
         //
         // Da Android 14 dichiarare un foreground service di tipo `location`
@@ -187,15 +243,23 @@ class NavigationService : Service() {
         } else {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
         }
+        val liveNotif = FluidNotify.get(this).liveUpdates.foreground(
+            update = TransitNotify.tripLiveUpdate(
+                plan = plan,
+                state = lastState,
+                onStop = { terminateIfSession(sessionId) },
+            ),
+            notificationId = NOTIFICATION_ID,
+        )
         runCatching {
-            startForeground(NOTIFICATION_ID, buildNotification(null), type)
+            startForeground(NOTIFICATION_ID, liveNotif, type)
         }.onFailure {
             // Ultima rete: senza foreground il sistema ferma il servizio, ma
             // portarsi dietro l'app in un crash sarebbe peggio.
             runCatching {
                 startForeground(
                     NOTIFICATION_ID,
-                    buildNotification(null),
+                    liveNotif,
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
                 )
             }
@@ -308,7 +372,7 @@ class NavigationService : Service() {
             .toInt()
     }
 
-    private fun loop(app: FluidTransitApp, mode: TravelMode) {
+    private fun loop(app: FluidTransitApp, mode: TravelMode, sessionId: Long) {
         loopJob?.cancel()
         loopJob = scope.launch {
             while (true) {
@@ -387,8 +451,8 @@ class NavigationService : Service() {
                     lastState = perso
                     app.navigation.publish(perso)
                     app.navigation.publishFocus(null)
-                    notify(buildNotification(perso))
-                    maybeAlert(perso)
+                    finishLive(sessionId, TransitNotify.tripOutcome(perso))
+                    maybeAlert(sessionId, perso)
                     endOfTrip(p0)
                     break
                 }
@@ -403,12 +467,20 @@ class NavigationService : Service() {
                     ensureActive()
                     lastState = state
                     app.navigation.publish(state)
-                    notify(buildNotification(state))
-                    maybeAlert(state)
                     if (state.phase == "arrived") {
-                        // Consumo minimo: la sessione resta, il lavoro si ferma.
+                        // La Live Update promossa si conclude (regola Android 16:
+                        // mai lasciare promossa una notifica a viaggio finito) e
+                        // il servizio esce dal foreground. Se Android lo ferma
+                        // dopo un minuto in background, `onDestroy` preserva lo
+                        // stato in app (`NavigationHolder`) e l'avviso finale in
+                        // tendina (`nav-alert`) finche' l'utente non tocca Termina.
+                        finishLive(sessionId, TransitNotify.tripOutcome(state))
+                        maybeAlert(sessionId, state)
                         endOfTrip(p)
                         break
+                    } else {
+                        publishLive(sessionId, p, state)
+                        maybeAlert(sessionId, state)
                     }
                 }
                 releaseLap()
@@ -1289,110 +1361,87 @@ class NavigationService : Service() {
      * arrivava proprio. Quella regola, e tutte le altre, adesso vivono in
      * una classe che si puo' interrogare senza prendere un autobus.
      */
-    private fun maybeAlert(s: NavState) {
+    private fun maybeAlert(sessionId: Long, s: NavState) {
         val avviso = alerts.next(s, Instant.now().epochSecond) ?: return
-        val nm = getSystemService(NotificationManager::class.java)
-        nm.notify(
-            ALERT_ID,
-            NotificationCompat.Builder(
-                this,
-                if (avviso.forte) ALERT_CHANNEL else CHANNEL,
-            )
-                .setSmallIcon(android.R.drawable.ic_dialog_map)
-                .setContentTitle(avviso.titolo)
-                .setContentText(avviso.testo)
-                .setAutoCancel(true)
-                .build(),
-        )
+        val message = TransitNotify.navAlertMessage(avviso)
+        mainHandler.post {
+            if (activeSessionId != sessionId) return@post
+            runCatching { FluidNotify.get(this).post(message) }
+        }
     }
 
-    private fun buildNotification(s: NavState?): Notification {
-        // Riapre la navigazione, non "l'app": chi tocca la barra mentre e'
-        // sul bus vuole tornare al viaggio in corso, e se era su Preferiti
-        // prima di bloccare lo schermo ci tornava dentro.
-        val open = PendingIntent.getActivity(
-            this, 1,
-            Intent(this, MainActivity::class.java)
-                .setAction(Intent.ACTION_VIEW)
-                .setData(
-                    android.net.Uri.parse(
-                        dev.antigravity.fluidtransit.ui.nav.Deeplink.nav(),
-                    ),
-                ),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    /**
+     * Aggiorna la notifica continua del viaggio via `engine-notify`: su Android 16
+     * diventa una Live Update promossa con barra a tappe `ProgressStyle`, punti di
+     * salita/cambio e gettone orario; su Android 12–15 resta una notifica ongoing
+     * con avanzamento e tasto Termina. Il tocco riapre sempre `Deeplink.nav()`,
+     * non la scheda in cui ci si trovava prima di bloccare lo schermo.
+     *
+     * Il controllo di [activeSessionId] sul thread principale garantisce che una
+     * pubblicazione partita dal giro di sfondo non possa mai ricreare la notifica
+     * dopo `terminate()`, `onDestroy()` o l'avvio di un nuovo viaggio.
+     */
+    private fun publishLive(sessionId: Long, planNow: NavPlan?, state: NavState?) {
+        val update = TransitNotify.tripLiveUpdate(
+            plan = planNow,
+            state = state,
+            onStop = { terminateIfSession(sessionId) },
         )
-        val stop = PendingIntent.getService(
-            this, 2,
-            Intent(this, NavigationService::class.java).setAction(ACTION_STOP),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val builder = NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_menu_directions)
-            .setContentTitle(s?.headline ?: "Navigazione")
-            .setContentText(
-                s?.let {
-                    "${it.detail}" + if (it.etaEpoch > 0 && it.phase != "arrived") {
-                        " · arrivo ${hm(it.etaEpoch)}"
-                    } else {
-                        ""
-                    }
-                } ?: "Preparo il viaggio…",
-            )
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setContentIntent(open)
-            .addAction(0, "Termina", stop)
-        if (s != null && s.journeyStops > 0 && s.phase == "ride") {
-            builder.setProgress(s.journeyStops, s.journeyDone, false)
+        mainHandler.post {
+            if (activeSessionId != sessionId) return@post
+            runCatching { FluidNotify.get(this).liveUpdates.publish(update) }
         }
-        // La Live Update di Android 16, quando c'e': la barra a segmenti con
-        // il punto che avanza. Sotto, resta la ongoing qui sopra.
-        if (Build.VERSION.SDK_INT >= 36 && s != null && s.journeyStops > 0) {
+    }
+
+    /**
+     * Conclude la Live Update promossa all'arrivo o alla perdita del viaggio:
+     * chiama `liveUpdates.finish(...)` (notifica di esito non promossa) e poi
+     * `stopForeground(STOP_FOREGROUND_REMOVE)`, come richiesto dalle linee guida
+     * Android 16 e dal contratto di `FluidLiveUpdates.foreground`.
+     */
+    private fun finishLive(sessionId: Long, outcome: FluidLiveOutcome) {
+        mainHandler.post {
+            if (activeSessionId != sessionId) return@post
             runCatching {
-                val style = Notification.ProgressStyle()
-                    .setProgress((s.journeyDone * 100) / s.journeyStops)
-                val native = Notification.Builder.recoverBuilder(this, builder.build())
-                native.setStyle(style)
-                return native.build()
+                FluidNotify.get(this).liveUpdates.finish(TransitNotify.LIVE_NAV_ID, outcome)
             }
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         }
-        return builder.build()
     }
-
-    private fun notify(n: Notification) {
-        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, n)
-    }
-
-    /** L'orologio e' quello del vocabolario, non una copia locale. */
-    private fun hm(epoch: Long): String =
-        dev.antigravity.fluidtransit.routing.Times.hhmm(epoch)
 
     private fun ensureChannels() {
-        val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Navigazione", NotificationManager.IMPORTANCE_LOW),
-        )
-        nm.createNotificationChannel(
-            // Il nome e' quello che si legge nelle impostazioni di Android.
-            // Era "Scendi qui", ma sullo stesso canale passano anche il bus in
-            // arrivo, la corsa cancellata e gli orari cambiati: chi lo
-            // spegneva per non sentirsi dire di scendere perdeva anche quelli.
-            NotificationChannel(
-                ALERT_CHANNEL, "Avvisi del viaggio", NotificationManager.IMPORTANCE_HIGH,
-            ).apply { enableVibration(true) },
-        )
+        // I canali (`nav-alert` con vibrazione, `navigation` e `fluid.live`
+        // dell'engine) sono dichiarati in TransitNotify con gli stessi ID
+        // storici: "Avvisi del viaggio" (non "Scendi qui", perche' sullo stesso
+        // canale passano anche bus in arrivo, corsa cancellata e orari cambiati).
+        TransitNotify.ensureChannels(this)
     }
 
     override fun onDestroy() {
+        activeSessionId = 0L
+        mainHandler.removeCallbacksAndMessages(null)
         cancelAlarm()
         releaseLap()
         stopLocation()
-        (application as FluidTransitApp).navigation.publish(null)
-        (application as FluidTransitApp).navigation.publishFocus(null)
-        (application as FluidTransitApp).navigation.publishPlan(null)
-        // L'avviso di discesa e' una notifica a parte, e restava nel cassetto
-        // a viaggio finito: un "Scendi qui" fermo li' il giorno dopo.
-        runCatching { getSystemService(NotificationManager::class.java).cancel(ALERT_ID) }
+        val app = application as FluidTransitApp
+        val preserveFinalState = shouldPreserveAfterEnd(
+            terminatedByUser || app.navigation.stopRequested,
+            lastState?.phase,
+        )
+        // La Live Update promossa se ne va sempre alla distruzione del servizio.
+        runCatching { FluidNotify.get(this).liveUpdates.remove(TransitNotify.LIVE_NAV_ID) }
+        if (!preserveFinalState) {
+            app.navigation.publish(null)
+            app.navigation.publishFocus(null)
+            app.navigation.publishPlan(null)
+            // L'avviso di discesa e' una notifica a parte, e restava nel cassetto
+            // a viaggio interrotto: niente "Scendi qui" fermo li' il giorno dopo.
+            // Se invece il servizio e' stato riciclato da Android in background
+            // dopo `arrived`/`lost`, l'avviso finale e lo stato in app restano
+            // finche' l'utente non tocca Termina (`NavigationHolder.stop`).
+            runCatching { FluidNotify.get(this).cancel(TransitNotify.NAV_ALERT_MSG_ID) }
+            runCatching { getSystemService(NotificationManager::class.java).cancel(ALERT_ID) }
+        }
         loopJob = null
         scope.cancel()
         super.onDestroy()
@@ -1413,6 +1462,17 @@ class NavigationService : Service() {
 
         /** La sveglia che riporta il servizio al giro dopo. */
         const val ACTION_TICK = "dev.antigravity.fluidtransit.NAV_TICK"
+
+        /**
+         * Vero quando Android ferma il servizio in background dopo l'uscita dal
+         * foreground su `arrived`/`lost`: in quel caso l'avviso finale su
+         * `nav-alert` e lo stato in app (`NavigationHolder`) vanno preservati
+         * finche' l'utente non tocca davvero Termina (`NavigationHolder.stop`).
+         */
+        internal fun shouldPreserveAfterEnd(
+            terminatedByUser: Boolean,
+            lastPhase: String?,
+        ): Boolean = !terminatedByUser && (lastPhase == "arrived" || lastPhase == "lost")
 
         /**
          * Quanto la CPU resta tenuta sveglia per un giro: i sei secondi

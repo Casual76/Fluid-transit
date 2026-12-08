@@ -282,6 +282,13 @@ class FluidTransitApp : Application() {
     val travelMode by lazy { dev.antigravity.fluidtransit.data.nav.TravelModeStore(this) }
 
     /**
+     * Stato della pillola di attivita' in-app (`FluidActivityHost` di engine-ui):
+     * mostra il viaggio in corso nella barra di vetro delle altre schede (Oggi,
+     * Preferiti, Impostazioni, Avvisi, Stato dei dati) quando la Mappa non e' davanti.
+     */
+    val activities by lazy { dev.antigravity.fluidengine.ui.fluid.activity.FluidActivityHostState() }
+
+    /**
      * RAPTOR vuole un solo thread (lo scratch e' riusato, per scelta): tutte
      * le query passano da questo dispatcher, e il motore si ricrea solo
      * quando cambia il bundle.
@@ -305,6 +312,9 @@ class FluidTransitApp : Application() {
         // i componenti fuori da Compose (es. toponimi e chiave cache delle
         // cartoline MapLibre di :engine-map, notifiche e widget) usino `it`.
         pinItalianLocale()
+        // Installazione unica di engine-notify: crea i canali dell'app e quelli
+        // dell'engine (Live Update Android 16, promemoria, riepilogo) in italiano.
+        dev.antigravity.fluidtransit.data.notify.TransitNotify.install(this)
         // Le due trappole di MapLibre trovate in Fase 1, nell'ordine giusto:
         // getInstance a tre argomenti con chiave nulla, e il client OkHttp
         // registrato DOPO — invertendole si ottiene la stessa eccezione della

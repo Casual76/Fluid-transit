@@ -28,6 +28,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidColumnSection
 import dev.antigravity.fluidengine.ui.fluid.FluidColumnsDefaults
 import dev.antigravity.fluidengine.ui.fluid.FluidEngineLicenses
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
+import dev.antigravity.fluidengine.ui.fluid.FluidIcon
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
 import dev.antigravity.fluidengine.ui.fluid.FluidSelect
@@ -40,7 +41,9 @@ import dev.antigravity.fluidengine.ui.fluid.fluidLicensesSection
 import dev.antigravity.fluidengine.ui.fluid.fluidUpdateSection
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.MyLocation
+import dev.antigravity.fluidengine.ui.fluid.icons.Notifications
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidScreenMetrics
+import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.antigravity.fluidtransit.BuildConfig
@@ -66,7 +69,11 @@ import kotlinx.coroutines.launch
  * e questa riga si limita a chiederla.
  */
 @Composable
-fun SettingsTab(app: FluidTransitApp, onOpenDataStatus: () -> Unit = {}) {
+fun SettingsTab(
+    app: FluidTransitApp,
+    onOpenDataStatus: () -> Unit = {},
+    onOpenNotifications: () -> Unit = {},
+) {
     val scope = rememberCoroutineScope()
     val settings by app.settingsStore.settings
         .collectAsStateWithLifecycle(initialValue = EngineSettings())
@@ -81,6 +88,9 @@ fun SettingsTab(app: FluidTransitApp, onOpenDataStatus: () -> Unit = {}) {
         ambient = ambient,
         metrics = metrics,
         contentMaxWidth = FluidColumnsDefaults.WideContentMaxWidth,
+        // Dichiarazione barra in alto cosi' la pillola del viaggio in corso
+        // (`FluidActivityHost`) compare anche quando ci si sposta su Impostazioni.
+        toolbar = {},
     ) {
         // Tema, nero assoluto, accento e aptica. L'accento e' quello di sempre: l'ametista
         // dell'app oppure i colori del telefono (dove ci sono), senza i quattro preset
@@ -155,9 +165,16 @@ fun SettingsTab(app: FluidTransitApp, onOpenDataStatus: () -> Unit = {}) {
                 },
                 FluidColumnSection(key = "data") {
                     Column {
-                        FluidSectionHeader(title = "Dati")
+                        FluidSectionHeader(title = "Notifiche e dati")
                         Spacer(Modifier.height(8.dp))
                         FluidListGroup(glass = true) {
+                            FluidListRow(
+                                title = "Notifiche e avvisi",
+                                subtitle = "Routine, avvisi del viaggio, Live Update e controlli di sistema",
+                                leading = { FluidIcon(FluidIcons.Notifications, contentDescription = null) },
+                                onClick = onOpenNotifications,
+                            )
+                            FluidListDivider()
                             FluidListRow(
                                 title = "Stato dei dati",
                                 subtitle = "Quanto sono freschi gli orari, e come sta andando",

@@ -1,7 +1,6 @@
 package dev.antigravity.fluidtransit.data.routines
 
 import android.app.AlarmManager
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -9,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import dev.antigravity.fluidengine.notify.FluidNotify
 import dev.antigravity.fluidtransit.FluidTransitApp
 import dev.antigravity.fluidtransit.data.bundle.BundleManager
 import dev.antigravity.fluidtransit.routing.Ftb
@@ -34,16 +34,10 @@ object RoutineScheduler {
     private const val ACTION = "dev.antigravity.fluidtransit.ROUTINE_ALARM"
 
     fun ensureChannel(context: Context) {
-        val nm = context.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(
-            NotificationChannel(
-                CHANNEL_ID,
-                "Routine: quando uscire",
-                NotificationManager.IMPORTANCE_HIGH,
-            ).apply {
-                description = "Ti dice quando uscire per prendere il bus delle tue routine"
-            },
-        )
+        // Il canale `routine` e' dichiarato in TransitNotify e creato da engine-notify
+        // insieme agli altri canali dell'app (inclusa la vibrazione su `nav-alert`),
+        // cosi' compare nelle pagine del centro notifiche con lo stesso id storico.
+        dev.antigravity.fluidtransit.data.notify.TransitNotify.ensureChannels(context)
     }
 
     /**
@@ -365,17 +359,19 @@ object RoutineScheduler {
             // in tendina per un bus cancellato. Dalla PLAN niente: non
             // aveva notificato niente, e non c'e' nulla da ritrattare.
             if (consigliatoPrima != null && phase != RoutineTiming.PLAN) {
-                val title = RoutineText.busGoneTitle(r.label.ifEmpty { r.toName })
-                val text = RoutineText.busGone(consigliatoPrima)
-                val n = NotificationCompat.Builder(app, CHANNEL_ID)
-                    .setSmallIcon(android.R.drawable.ic_menu_directions)
-                    .setContentTitle(title)
-                    .setContentText(text)
-                    .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-                    .setContentIntent(openIntent(app, id, day))
-                    .setAutoCancel(true)
-                    .build()
-                runCatching { nm.notify(id.toInt(), n) }
+                if (FluidNotify.get(app).canPost(CHANNEL_ID)) {
+                    val title = RoutineText.busGoneTitle(r.label.ifEmpty { r.toName })
+                    val text = RoutineText.busGone(consigliatoPrima)
+                    val n = NotificationCompat.Builder(app, CHANNEL_ID)
+                        .setSmallIcon(android.R.drawable.ic_menu_directions)
+                        .setContentTitle(title)
+                        .setContentText(text)
+                        .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                        .setContentIntent(openIntent(app, id, day))
+                        .setAutoCancel(true)
+                        .build()
+                    runCatching { nm.notify(id.toInt(), n) }
+                }
             }
             scheduleNextCompute(app, r, doneDay = day)
             return
@@ -447,6 +443,11 @@ object RoutineScheduler {
         // l'ha tolto dalla tendina ha detto che non lo vuole, e ripubblicarlo
         // "solo per aggiornarlo" lo faceva risuonare (`onlyAlertOnce` non vale
         // per una notifica che non esiste piu').
+        //
+        // La pubblicazione resta su NotificationCompat con lo stesso `id.toInt()`
+        // sul canale `routine` gestito da `FluidNotify` perche' `FluidNotifyMessage`
+        // non espone ancora `onlyAlertOnce`: cosi' le rifiniture a -12 e -2 min
+        // aggiornano il testo sul posto senza risuonare, rispettando `canPost`.
         val ancoraInTendina = runCatching {
             nm.activeNotifications.any { it.id == id.toInt() }
         }.getOrDefault(true)
@@ -454,7 +455,10 @@ object RoutineScheduler {
         // telefono si e' riavviato, o il processo e' morto fra il salvataggio
         // e la notifica, l'avviso di questa occorrenza non e' mai stato
         // pubblicato e la rifinitura e' l'unica che puo' farlo.
-        if (phase != RoutineTiming.REFINE || ancoraInTendina || !wasNotified(app, id, day)) {
+        if (
+            FluidNotify.get(app).canPost(CHANNEL_ID) &&
+            (phase != RoutineTiming.REFINE || ancoraInTendina || !wasNotified(app, id, day))
+        ) {
             runCatching { nm.notify(id.toInt(), notification) }
                 .onSuccess { markNotified(app, id, day) }
         }

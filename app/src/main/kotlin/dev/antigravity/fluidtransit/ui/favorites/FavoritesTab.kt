@@ -137,6 +137,9 @@ fun FavoritesTab(
         ambient = ambient,
         metrics = metrics,
         contentMaxWidth = FluidColumnsDefaults.WideContentMaxWidth,
+        // Dichiarazione barra in alto cosi' la pillola del viaggio in corso
+        // (`FluidActivityHost`) compare anche quando ci si sposta sui Preferiti.
+        toolbar = {},
     ) {
         if (places.isEmpty() && stops.isEmpty() && routes.isEmpty()) {
             item(key = "favorites-empty") {

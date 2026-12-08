@@ -1,0 +1,1084 @@
+package dev.antigravity.fluidtransit
+
+import android.content.Intent
+import dev.antigravity.fluidengine.account.AccountProfile
+import dev.antigravity.fluidengine.account.AccountState
+import dev.antigravity.fluidengine.account.AppKeyResult
+import dev.antigravity.fluidengine.account.BackupInfo
+import dev.antigravity.fluidengine.account.KeyPurpose
+import dev.antigravity.fluidengine.account.Place
+import dev.antigravity.fluidengine.account.PlacesAccess
+import dev.antigravity.fluidengine.account.PlacesResult
+import dev.antigravity.fluidengine.account.TokenResult
+import dev.antigravity.fluidengine.account.backup.BackupPackage
+import dev.antigravity.fluidengine.account.backup.PampaBackupFormat
+import dev.antigravity.fluidengine.foundation.SyncState
+import dev.antigravity.fluidengine.sync.FluidSync
+import dev.antigravity.fluidengine.sync.InMemorySyncStore
+import dev.antigravity.fluidengine.sync.MemorySyncRelay
+import dev.antigravity.fluidengine.sync.SyncFailure
+import dev.antigravity.fluidengine.sync.SyncPullResult
+import dev.antigravity.fluidengine.sync.SyncPushBatch
+import dev.antigravity.fluidengine.sync.SyncPushChange
+import dev.antigravity.fluidengine.sync.SyncPushResult
+import dev.antigravity.fluidengine.sync.SyncRelay
+import dev.antigravity.fluidengine.sync.SyncRelayException
+import dev.antigravity.fluidengine.sync.SyncSealContext
+import dev.antigravity.fluidengine.sync.SyncSealException
+import dev.antigravity.fluidengine.sync.SyncSealedPayload
+import dev.antigravity.fluidengine.sync.SyncSpaceId
+import dev.antigravity.fluidengine.sync.testing.FakeSyncRelay
+import dev.antigravity.fluidtransit.data.account.TransitAccountGateway
+import dev.antigravity.fluidtransit.data.account.TransitSharedPlaces
+import dev.antigravity.fluidtransit.data.account.mergePlacesWithShared
+import dev.antigravity.fluidtransit.data.diagnostics.TransitDiagnosticSnapshot
+import dev.antigravity.fluidtransit.data.diagnostics.buildTransitDiagnosticReport
+import dev.antigravity.fluidtransit.data.favorites.Favorites
+import dev.antigravity.fluidtransit.data.nav.TravelMode
+import dev.antigravity.fluidtransit.data.places.SavedPlaces
+import dev.antigravity.fluidtransit.data.routines.Routines
+import dev.antigravity.fluidtransit.data.sync.PampaAppSyncRelay
+import dev.antigravity.fluidtransit.data.sync.PampaAppSyncSealer
+import dev.antigravity.fluidtransit.data.sync.TransitBackupManager
+import dev.antigravity.fluidtransit.data.sync.TransitBackupSource
+import dev.antigravity.fluidtransit.data.sync.TransitSyncCoordinator
+import dev.antigravity.fluidtransit.data.sync.TransitSyncSchema
+import java.io.File
+import java.nio.file.Files
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okio.Buffer
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+
+/**
+ * Prove JVM della Fase 6 (D-03, D-04 e regressioni dei rilievi):
+ * - convergenza E2E fra due dispositivi su tutte e 4 le raccolte (fermate, linee, posti, routine),
+ *   inclusi ri-stella dopo rimozione e assenza di testo in chiaro sul relay;
+ * - isolamento stretto fra account A -> B (anche a cavallo di un riavvio) e session-pinning;
+ * - mutazioni locali durante `syncNow()` e log durevole anti-perdita a processo riavviato;
+ * - convergenza di posti omonimi ("Casa") creati offline su due dispositivi, rimozione senza
+ *   resurrezione e ripristino Undo;
+ * - integrita' K4, anti-rollback M12 serializzato, fallimento su errore disco e rifiuto di
+ *   tombstone in chiaro (`unexpected_tombstone`);
+ * - uscita da remoto `onWiped`: assenza di deadlock AB-BA con `sessionLock` e pulizia disco
+ *   anche a processo freddo (`managed == null`);
+ * - `TransitBackupManager` + `TransitBackupSource` + `PampaBackupFormat` su `MockWebServer`
+ *   con ripristino coordinato sotto `syncMutex`;
+ * - fusione luoghi locali + luoghi condivisi `PampaAccount.places` e revoca immediata;
+ * - report diagnostico «Stato trasporti» senza dati personali.
+ */
+class Fase6SyncAccountBackupTest {
+
+    private val profileA = AccountProfile(
+        id = "acc_alessio_1",
+        displayName = "Alessio",
+        initials = "AL",
+        recovery = true,
+    )
+
+    private val profileB = AccountProfile(
+        id = "acc_elena_2",
+        displayName = "Elena",
+        initials = "EL",
+        recovery = true,
+    )
+
+    private val appKeyEpoch1 = ByteArray(32) { (it * 13 + 7).toByte() }
+    private val appKeyEpoch2 = ByteArray(32) { (it * 17 + 11).toByte() }
+    private val appKeyB = ByteArray(32) { (it * 23 + 3).toByte() }
+    private val backupKey = ByteArray(32) { (it * 29 + 5).toByte() }
+
+    private class FakeAccountGateway(
+        initialState: AccountState = AccountState.NoStore,
+        var tokenResult: TokenResult = TokenResult.Ok("tok_sync_test", Long.MAX_VALUE),
+        var appKeyResult: AppKeyResult = AppKeyResult.NoStore,
+        var access: PlacesAccess = PlacesAccess.NO_STORE,
+        var backups: List<BackupInfo> = emptyList(),
+        override val packageName: String = "dev.antigravity.fluidtransit",
+        var tokenHook: (suspend () -> TokenResult)? = null,
+    ) : TransitAccountGateway {
+        override val state = MutableStateFlow(initialState)
+        val placesFlow = MutableStateFlow<PlacesResult>(PlacesResult.NoStore)
+        val wipeHandlers = mutableListOf<suspend () -> Unit>()
+
+        override suspend fun refresh(): AccountState = state.value
+        override suspend fun token(audience: String, scopes: Set<String>): TokenResult =
+            tokenHook?.invoke() ?: tokenResult
+        override suspend fun appKey(purpose: KeyPurpose): AppKeyResult = appKeyResult
+        override suspend fun availableBackups(): List<BackupInfo> = backups
+        override fun places(): Flow<PlacesResult> = placesFlow
+        override suspend fun placesAccess(): PlacesAccess = access
+        override fun placesRequestIntent(write: Boolean): Intent? = null
+        override fun storeIntent(section: String): Intent? = null
+        override fun onWiped(handler: suspend () -> Unit) {
+            wipeHandlers += handler
+        }
+    }
+
+    private fun tempDir(prefix: String): File = Files.createTempDirectory(prefix).toFile()
+
+    private class DeviceRig(
+        val dir: File,
+        val node: String,
+        val gateway: FakeAccountGateway,
+        val relay: SyncRelay,
+        val scope: CoroutineScope,
+        val store: InMemorySyncStore = InMemorySyncStore(),
+    ) {
+        val favorites = Favorites(File(dir, "favorites.json"))
+        val savedPlaces = SavedPlaces(File(dir, "saved-places.json"))
+        val routines = Routines(File(dir, "routines.json"))
+        val versionFile = File(dir, TransitSyncCoordinator.SYNC_VERSIONS_FILE)
+        var lastRemoteSummary: TransitSyncCoordinator.RemoteApplySummary? = null
+        var wipedCallbackCount = 0
+
+        val coordinator = TransitSyncCoordinator(
+            gateway = gateway,
+            favorites = favorites,
+            savedPlaces = savedPlaces,
+            routines = routines,
+            scope = scope,
+            stateDir = dir,
+            engineFactory = { accountId, gen, isSessionValid ->
+                val sealer = PampaAppSyncSealer(
+                    gateway = gateway,
+                    versionStoreFile = versionFile,
+                    sessionAccountId = accountId,
+                    isSessionValid = isSessionValid,
+                )
+                val engine = FluidSync(
+                    store = store,
+                    relay = relay,
+                    sealer = sealer,
+                    node = node,
+                    dispatcher = Dispatchers.Unconfined,
+                )
+                TransitSyncCoordinator.ManagedEngine(
+                    accountId = accountId,
+                    generation = gen,
+                    engine = engine,
+                )
+            },
+            deleteDiskArtifacts = {
+                store.transaction {
+                    for (sp in spaces()) {
+                        for (r in records(sp)) removeRecord(sp, r.recordId)
+                    }
+                }
+                TransitSyncCoordinator.deleteSyncDiskFiles(dir)
+            },
+            schedulePeriodicWork = {},
+            cancelBackgroundWorkBlocking = {},
+            onRemoteApplied = { lastRemoteSummary = it },
+            onWipedCleanup = { wipedCallbackCount++ },
+        )
+
+        fun close(deleteDir: Boolean = true) {
+            scope.cancel()
+            if (deleteDir) dir.deleteRecursively()
+        }
+    }
+
+    private fun newRoutine(id: Long, label: String, enabled: Boolean = true) = Routines.Routine(
+        id = id,
+        label = label,
+        fromLat = 43.771,
+        fromLon = 11.248,
+        toLat = 43.805,
+        toLon = 11.247,
+        toName = "Careggi",
+        days = setOf(1, 2, 3, 4, 5),
+        anchor = "arrive",
+        anchorMinutes = 8 * 60 + 30,
+        enabled = enabled,
+    )
+
+    @Test
+    fun `due dispositivi convergono cifrati E2E su tutte e 4 le raccolte e supportano ri-stella`() = runBlocking {
+        val relay = MemorySyncRelay()
+        val gwA = FakeAccountGateway(
+            initialState = AccountState.SignedIn(profileA),
+            appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyEpoch1)),
+        )
+        val gwB = FakeAccountGateway(
+            initialState = AccountState.SignedIn(profileA),
+            appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyEpoch1)),
+        )
+        val netA = FakeSyncRelay(relay)
+        val netB = FakeSyncRelay(relay)
+        val devA = DeviceRig(tempDir("ft-sync-a"), "disp_a", gwA, netA, CoroutineScope(SupervisorJob() + Dispatchers.Unconfined))
+        val devB = DeviceRig(tempDir("ft-sync-b"), "disp_b", gwB, netB, CoroutineScope(SupervisorJob() + Dispatchers.Unconfined))
+
+        try {
+            devA.coordinator.start()
+            devB.coordinator.start()
+
+            devA.favorites.toggleStop("ab12cd", "Soderini")
+            devA.favorites.toggleRoute("ff0012", "12", 0xE67E22)
+            devA.savedPlaces.add("Casa Segreta", 43.775, 11.255)
+            devA.routines.add(newRoutine(101L, "Mattina Careggi"))
+
+            val repA = devA.coordinator.syncNow()
+            assertNotNull(repA)
+            assertNull(repA!!.failure)
+
+            val allWireText = netA.payloadBytes.joinToString("\n") { it.toString(Charsets.ISO_8859_1) }
+            assertFalse("Il nome della fermata non deve viaggiare in chiaro", allWireText.contains("Soderini"))
+            assertFalse("Il nome del posto salvato non deve viaggiare in chiaro", allWireText.contains("Casa Segreta"))
+            assertFalse("Il nome della routine non deve viaggiare in chiaro", allWireText.contains("Mattina Careggi"))
+
+            val repB = devB.coordinator.syncNow()
+            assertNotNull(repB)
+            assertNull(repB!!.failure)
+            assertEquals(listOf("ab12cd"), devB.favorites.stops().map { it.idHashHex })
+            assertEquals(listOf("Soderini"), devB.favorites.stops().map { it.name })
+            assertEquals(listOf("ff0012"), devB.favorites.routes().map { it.idHashHex })
+            assertEquals(listOf("Casa Segreta"), devB.savedPlaces.load().map { it.label })
+            assertEquals(listOf("Mattina Careggi"), devB.routines.list().map { it.label })
+            assertTrue(devB.lastRemoteSummary!!.anyChanged)
+
+            val pushesBefore = netB.pushes.size
+            devB.routines.update(101L) { r ->
+                Routines.Routine(
+                    r.id, r.label, r.fromLat, r.fromLon, r.toLat, r.toLon, r.toName,
+                    r.days, r.anchor, r.anchorMinutes, r.enabled,
+                    lastAdviceEpoch = 1_700_000_000L, lastAdviceText = "Esci alle 07:55", lastComputeEpoch = 1_700_000_000L,
+                )
+            }
+            devB.coordinator.syncNow()
+            assertEquals("Aggiornare lastAdvice locale non deve generare un push sul relay", pushesBefore, netB.pushes.size)
+
+            devB.favorites.toggleStop("ab12cd", "Soderini")
+            devB.routines.update(101L) { it.withEnabled(false) }
+            assertNull(devB.coordinator.syncNow()!!.failure)
+            assertNull(devA.coordinator.syncNow()!!.failure)
+            assertTrue(devA.favorites.stops().isEmpty())
+            assertFalse(devA.routines.list().single().enabled)
+
+            devA.favorites.toggleStop("ab12cd", "Soderini")
+            assertNull(devA.coordinator.syncNow()!!.failure)
+            assertNull(devB.coordinator.syncNow()!!.failure)
+            assertEquals(listOf("ab12cd"), devB.favorites.stops().map { it.idHashHex })
+        } finally {
+            devA.close()
+            devB.close()
+        }
+    }
+
+    @Test
+    fun `cambio account A verso B anche dopo riavvio azzera i dati di A e non li carica su B`() = runBlocking {
+        val dir = tempDir("ft-switch-ab")
+        val relayA = MemorySyncRelay()
+        val relayB = MemorySyncRelay()
+        val netA = FakeSyncRelay(relayA)
+        val netB = FakeSyncRelay(relayB)
+        val sharedStore = InMemorySyncStore()
+
+        val gwA = FakeAccountGateway(
+            initialState = AccountState.SignedIn(profileA),
+            appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyEpoch1)),
+        )
+        val run1 = DeviceRig(dir, "phone", gwA, netA, CoroutineScope(SupervisorJob() + Dispatchers.Unconfined), store = sharedStore)
+        try {
+            run1.coordinator.start()
+            run1.favorites.toggleStop("aaaa01", "Fermata di Alessio")
+            run1.savedPlaces.add("Casa Alessio", 43.77, 11.25)
+            run1.routines.add(newRoutine(10L, "Routine Alessio"))
+            assertNull(run1.coordinator.syncNow()!!.failure)
+            assertFalse(relayA.rows(TransitSyncSchema.SpaceStops).isEmpty())
+        } finally {
+            run1.close(deleteDir = false)
+        }
+
+        // Simula riavvio del processo sullo STESSO dispositivo ma con Account B collegato
+        val gwB = FakeAccountGateway(
+            initialState = AccountState.SignedIn(profileB),
+            appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyB)),
+        )
+        val run2 = DeviceRig(dir, "phone", gwB, netB, CoroutineScope(SupervisorJob() + Dispatchers.Unconfined), store = sharedStore)
+        try {
+            // Prima del syncNow(), fluidSync non deve esporre il database ancora intestato ad A:
+            // lo spazio restituito e' inerte (vuoto) e qualsiasi sincronizzazione viene rifiutata.
+            val inertEngine = run2.coordinator.fluidSync
+            val inertSpace = inertEngine.space(TransitSyncSchema.SpaceStops).also { it.load() }
+            assertTrue("Lo store di A non deve essere esposto via fluidSync", inertSpace.state.value.records.isEmpty())
+            val beforePrep = inertEngine.syncAll()
+            assertNotNull("Finche' il proprietario locale e' A, fluidSync deve rifiutare", beforePrep.failure)
+            assertTrue("Nessun push verso B prima della pulizia", netB.pushes.isEmpty())
+
+            // Ora parte il coordinatore di B: deve svuotare i dati locali di A e NON caricarli su B
+            run2.coordinator.start()
+            val repB = run2.coordinator.syncNow()
+            assertNotNull(repB)
+            assertNull(repB!!.failure)
+
+            assertTrue("Le fermate di A non devono restare in B", run2.favorites.stops().isEmpty())
+            assertTrue("I posti di A non devono restare in B", run2.savedPlaces.load().isEmpty())
+            assertTrue("Le routine di A non devono restare in B", run2.routines.list().isEmpty())
+            assertTrue("Il relay di B non deve ricevere alcun dato di A", relayB.rows(TransitSyncSchema.SpaceStops).isEmpty())
+            assertTrue(relayB.rows(TransitSyncSchema.SpacePlaces).isEmpty())
+            assertTrue(relayB.rows(TransitSyncSchema.SpaceRoutines).isEmpty())
+
+            // B aggiunge i propri dati e sincronizza normalmente
+            run2.favorites.toggleStop("bbbb02", "Fermata di Elena")
+            assertNull(run2.coordinator.syncNow()!!.failure)
+            assertEquals(1, relayB.rows(TransitSyncSchema.SpaceStops).size)
+        } finally {
+            run2.close(deleteDir = true)
+        }
+    }
+
+    @Test
+    fun `mutazione locale durante syncNow non viene sovrascritta e sopravvive a riavvio a freddo`() = runBlocking {
+        val dir = tempDir("ft-mid-sync")
+        val backing = MemorySyncRelay()
+        val pullStarted = CompletableDeferred<Unit>()
+        val releasePull = CompletableDeferred<Unit>()
+        var blockNextPull = false
+
+        val gatedRelay = object : SyncRelay {
+            override suspend fun pull(space: SyncSpaceId, since: Long, limit: Int): SyncPullResult {
+                if (blockNextPull && space == TransitSyncSchema.SpaceStops) {
+                    blockNextPull = false
+                    pullStarted.complete(Unit)
+                    releasePull.await()
+                }
+                return backing.pull(space, since, limit)
+            }
+
+            override suspend fun push(space: SyncSpaceId, batch: SyncPushBatch): SyncPushResult =
+                backing.push(space, batch)
+        }
+
+        val gw = FakeAccountGateway(
+            initialState = AccountState.SignedIn(profileA),
+            appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyEpoch1)),
+        )
+        val dev = DeviceRig(dir, "disp_mid", gw, gatedRelay, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+        try {
+            dev.coordinator.start()
+            dev.favorites.toggleStop("ab12", "Soderini")
+            assertNull(dev.coordinator.syncNow()!!.failure)
+
+            // Blocca il prossimo syncNow() durante il pull e rimuove "ab12" a meta' chiamata di rete
+            blockNextPull = true
+            val inFlight = async(Dispatchers.IO) { dev.coordinator.syncNow() }
+            withTimeout(5_000L) { pullStarted.await() }
+
+            // L'utente toglie la stella mentre syncNow() e' in volo
+            dev.favorites.toggleStop("ab12", "Soderini")
+            assertTrue(dev.favorites.stops().isEmpty())
+
+            releasePull.complete(Unit)
+            val rep = withTimeout(5_000L) { inFlight.await() }
+            assertNotNull(rep)
+            assertNull(rep!!.failure)
+
+            // La rimozione fatta durante il giro non deve essere stata sovrascritta dal reconcile!
+            assertTrue("La fermata rimossa durante syncNow non deve riapparire", dev.favorites.stops().isEmpty())
+
+            // Anche un secondo dispositivo vede la rimozione spinta dal giro di follow-up
+            val gw2 = FakeAccountGateway(
+                initialState = AccountState.SignedIn(profileA),
+                appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyEpoch1)),
+            )
+            val dev2 = DeviceRig(tempDir("ft-mid-b"), "disp_mid_b", gw2, FakeSyncRelay(backing), CoroutineScope(SupervisorJob() + Dispatchers.Unconfined))
+            try {
+                dev2.coordinator.start()
+                assertNull(dev2.coordinator.syncNow()!!.failure)
+                assertTrue(dev2.favorites.stops().isEmpty())
+            } finally {
+                dev2.close()
+            }
+        } finally {
+            dev.close(deleteDir = false)
+        }
+
+        // Ora verifica la coda durevole su disco a processo riavviato: aggiunge e poi rimuove offline
+        val dirCrash = tempDir("ft-pending-restart")
+        val relayCrash = MemorySyncRelay()
+        val storeCrash = InMemorySyncStore()
+        val gwCrash = FakeAccountGateway(
+            initialState = AccountState.SignedIn(profileA),
+            appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyEpoch1)),
+        )
+        val scope1 = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val firstRun = DeviceRig(dirCrash, "disp_crash", gwCrash, FakeSyncRelay(relayCrash), scope1, store = storeCrash)
+        try {
+            firstRun.coordinator.start()
+            firstRun.favorites.toggleStop("99aa", "Liberta")
+            assertNull(firstRun.coordinator.syncNow()!!.failure)
+        } finally {
+            firstRun.close(deleteDir = false)
+        }
+
+        // Simula mutazione mentre il worker non fa in tempo a riversare (scope cancellato subito dopo)
+        val deadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO).apply { cancel() }
+        val crashedRun = DeviceRig(dirCrash, "disp_crash", gwCrash, FakeSyncRelay(relayCrash), deadScope, store = storeCrash)
+        crashedRun.coordinator.start()
+        crashedRun.favorites.toggleStop("99aa", "Liberta")
+        assertTrue(File(dirCrash, TransitSyncCoordinator.SYNC_PENDING_OPS_FILE).isFile)
+
+        // Riavvio pulito del processo: carica la coda durevole da disco e non fa risorgere "99aa"
+        val restartRun = DeviceRig(dirCrash, "disp_crash", gwCrash, FakeSyncRelay(relayCrash), CoroutineScope(SupervisorJob() + Dispatchers.Unconfined), store = storeCrash)
+        try {
+            restartRun.coordinator.start()
+            assertNull(restartRun.coordinator.syncNow()!!.failure)
+            assertTrue("La mutazione salvata su log durevole non deve perdersi al riavvio", restartRun.favorites.stops().isEmpty())
+        } finally {
+            restartRun.close(deleteDir = true)
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `due dispositivi che creano Casa offline convergono senza duplicati ne resurrezione e supportano Undo`() = runBlocking {
+        val relay = MemorySyncRelay()
+        val gwA = FakeAccountGateway(
+            initialState = AccountState.SignedIn(profileA),
+            appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyEpoch1)),
+        )
+        val gwB = FakeAccountGateway(
+            initialState = AccountState.SignedIn(profileA),
+            appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyEpoch1)),
+        )
+        val netA = FakeSyncRelay(relay).apply { online = false }
+        val netB = FakeSyncRelay(relay).apply { online = false }
+        val devA = DeviceRig(tempDir("ft-casa-a"), "disp_a", gwA, netA, CoroutineScope(SupervisorJob() + Dispatchers.Unconfined))
+        val devB = DeviceRig(tempDir("ft-casa-b"), "disp_b", gwB, netB, CoroutineScope(SupervisorJob() + Dispatchers.Unconfined))
+
+        try {
+            devA.coordinator.start()
+            devB.coordinator.start()
+
+            // Entrambi i dispositivi creano "Casa" offline (con id timestamp diversi)
+            devA.savedPlaces.add("Casa", 43.770, 11.250)
+            devB.savedPlaces.add("  casa ", 43.771, 11.251)
+
+            // Tornano online e convergono su una sola riga canonica `place_<sha256>`
+            netA.online = true
+            netB.online = true
+            assertNull(devA.coordinator.syncNow()!!.failure)
+            assertNull(devB.coordinator.syncNow()!!.failure)
+            assertNull(devA.coordinator.syncNow()!!.failure)
+
+            assertEquals(1, relay.rows(TransitSyncSchema.SpacePlaces).size)
+            assertEquals(1, devA.savedPlaces.load().size)
+            assertEquals(1, devB.savedPlaces.load().size)
+
+            // Device A rimuove "Casa": non deve risorgere nessuna copia fantasma
+            val removed = devA.savedPlaces.load().single()
+            devA.savedPlaces.remove(removed.id)
+            assertNull(devA.coordinator.syncNow()!!.failure)
+            assertNull(devB.coordinator.syncNow()!!.failure)
+            assertNull(devA.coordinator.syncNow()!!.failure)
+            assertTrue("Casa rimossa non deve risorgere su A", devA.savedPlaces.load().isEmpty())
+            assertTrue("Casa rimossa non deve risorgere su B", devB.savedPlaces.load().isEmpty())
+
+            // Undo (`restore`) riattiva la stessa riga canonica su entrambi i dispositivi
+            devA.savedPlaces.restore(removed)
+            assertNull(devA.coordinator.syncNow()!!.failure)
+            assertNull(devB.coordinator.syncNow()!!.failure)
+            assertEquals(1, devA.savedPlaces.load().size)
+            assertEquals(1, devB.savedPlaces.load().size)
+        } finally {
+            devA.close()
+            devB.close()
+        }
+    }
+
+    @Test
+    fun `offline poi online sincronizza le modifiche in attesa e senza account non fa rete`() = runBlocking {
+        val relay = MemorySyncRelay()
+        val gwOffline = FakeAccountGateway(initialState = AccountState.NoStore)
+        val net = FakeSyncRelay(relay)
+        val dev = DeviceRig(tempDir("ft-sync-off"), "disp_off", gwOffline, net, CoroutineScope(SupervisorJob() + Dispatchers.Unconfined))
+
+        try {
+            dev.coordinator.start()
+            dev.favorites.toggleStop("112233", "Stazione SMN")
+            assertNull(dev.coordinator.syncNow())
+            assertNull(dev.coordinator.syncStatus.value)
+            assertTrue(net.pushes.isEmpty())
+            assertEquals(1, dev.favorites.stops().size)
+
+            net.online = false
+            gwOffline.appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyEpoch1))
+            gwOffline.state.value = AccountState.SignedIn(profileA)
+            val offReport = dev.coordinator.syncNow()
+            assertNotNull(offReport)
+            assertEquals(SyncFailure.Offline, offReport!!.failure)
+            assertEquals(SyncState.OFFLINE, dev.coordinator.syncStatus.value?.state)
+
+            net.online = true
+            val onReport = dev.coordinator.syncNow()
+            assertNotNull(onReport)
+            assertNull(onReport!!.failure)
+            assertEquals(SyncState.IDLE, dev.coordinator.syncStatus.value?.state)
+            assertFalse(relay.rows(TransitSyncSchema.SpaceStops).isEmpty())
+        } finally {
+            dev.close()
+        }
+    }
+
+    @Test
+    fun `sealer verifica K4 AAD M12 concorrente errore disco e session pinning`() = runBlocking {
+        val dir = tempDir("ft-sealer")
+        val versionFile = File(dir, "versions.json")
+        val gw = FakeAccountGateway(
+            initialState = AccountState.SignedIn(profileA),
+            appKeyResult = AppKeyResult.Ok(2, mapOf(1 to appKeyEpoch1, 2 to appKeyEpoch2)),
+        )
+        try {
+            val sealer = PampaAppSyncSealer(gw, versionFile, sessionAccountId = profileA.id)
+            val ctxV1 = SyncSealContext(TransitSyncSchema.SpaceStops, "ab12", version = 1L)
+            val ctxV2 = SyncSealContext(TransitSyncSchema.SpaceStops, "ab12", version = 2L)
+            val sealedV1 = sealer.seal(ctxV1, "prima".toByteArray())
+            val sealedV2 = sealer.seal(ctxV2, "seconda".toByteArray())
+
+            assertEquals("seconda", sealer.open(ctxV2, sealedV2).decodeToString())
+
+            // Spostamento su altro recordId (K4)
+            try {
+                sealer.open(SyncSealContext(TransitSyncSchema.SpaceStops, "cd34", 2L), sealedV2)
+                fail("Una riga spostata su altro recordId non deve aprirsi")
+            } catch (_: SyncSealException) {
+            }
+
+            // Rollback a v1 dopo v2 (M12) anche dopo riavvio
+            val reopened = PampaAppSyncSealer(gw, versionFile, sessionAccountId = profileA.id)
+            try {
+                reopened.open(ctxV1, sealedV1)
+                fail("Un rollback a versione 1 dopo versione 2 deve essere rifiutato (M12)")
+            } catch (_: SyncSealException) {
+            }
+
+            // Aperture concorrenti su piu' record preservano tutti i pavimenti M12 senza lost updates
+            val items = (1..8).map { i ->
+                val ctx = SyncSealContext(TransitSyncSchema.SpaceRoutes, "r$i", version = 3L)
+                ctx to sealer.seal(ctx, "linea_$i".toByteArray())
+            }
+            items.map { (ctx, payload) ->
+                async(Dispatchers.IO) { sealer.open(ctx, payload) }
+            }.awaitAll()
+            val afterConcurrent = PampaAppSyncSealer(gw, versionFile, sessionAccountId = profileA.id)
+            for (i in 1..8) {
+                val older = SyncSealContext(TransitSyncSchema.SpaceRoutes, "r$i", version = 2L)
+                val olderPayload = sealer.seal(older, "vecchia".toByteArray())
+                try {
+                    afterConcurrent.open(older, olderPayload)
+                    fail("Il pavimento concorrente per r$i deve sopravvivere al riavvio")
+                } catch (_: SyncSealException) {
+                }
+            }
+
+            // Se la scrittura su disco fallisce (es. percorso e' una directory), open() deve fallire
+            val badPath = File(dir, "dir_as_file").apply { mkdirs() }
+            val failingSealer = PampaAppSyncSealer(gw, badPath, sessionAccountId = profileA.id)
+            try {
+                failingSealer.open(ctxV2, sealedV2)
+                fail("Un fallimento di persistenza M12 deve far fallire open()")
+            } catch (_: SyncSealException) {
+            }
+
+            // Session pinning: se l'account cambia in volo, il sealer legato ad A rifiuta
+            gw.state.value = AccountState.SignedIn(profileB)
+            try {
+                sealer.seal(ctxV2, "x".toByteArray())
+                fail("Un sealer legato ad A non deve operare dopo il cambio su B")
+            } catch (_: SyncSealException) {
+            }
+
+            // Separatore `|` rifiutato (R2)
+            gw.state.value = AccountState.SignedIn(profileA)
+            try {
+                sealer.seal(SyncSealContext(SyncSpaceId("bad|space"), "ab12", 1L), "x".toByteArray())
+                fail("Una raccolta con | deve fallire")
+            } catch (_: SyncSealException) {
+            }
+
+            // NoE2e
+            gw.appKeyResult = AppKeyResult.NoE2e
+            try {
+                sealer.seal(ctxV2, "x".toByteArray())
+                fail("Con NoE2e il sigillo deve lanciare SyncSealException")
+            } catch (_: SyncSealException) {
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `PampaAppSyncRelay parla HTTP v1 gestisce cursorExpired 429 e rifiuta tombstone in chiaro`() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val gw = FakeAccountGateway(
+                initialState = AccountState.SignedIn(profileA),
+                tokenResult = TokenResult.Ok("bearer_xyz", Long.MAX_VALUE),
+                appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyEpoch1)),
+            )
+            val relay = PampaAppSyncRelay(gw, baseUrl = server.url("/").toString(), sessionAccountId = profileA.id)
+
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"cursorExpired":true}"""))
+            val expired = relay.pull(TransitSyncSchema.SpaceStops, since = 5L, limit = 50)
+            assertTrue(expired is SyncPullResult.CursorExpired)
+            val req1 = server.takeRequest()
+            assertEquals("/v1/sync/transit.stops?since=5&limit=50", req1.path)
+            assertEquals("Bearer bearer_xyz", req1.getHeader("Authorization"))
+
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"records":[],"checkpoint":12}"""))
+            val snap = relay.pullSnapshot(TransitSyncSchema.SpaceStops, since = 0L, limit = 50) as SyncPullResult.Rows
+            assertEquals(12L, snap.next)
+            assertFalse(snap.hasMore)
+            assertEquals("/v1/sync/transit.stops?since=0&limit=50&rescan=1", server.takeRequest().path)
+
+            server.enqueue(
+                MockResponse().setResponseCode(200)
+                    .setBody("""{"seq":15,"accepted":[{"recordId":"ab12","version":1}],"conflicts":[]}"""),
+            )
+            val pushRes = relay.push(
+                TransitSyncSchema.SpaceStops,
+                SyncPushBatch(
+                    idempotencyKey = "idem-123",
+                    changes = listOf(SyncPushChange("ab12", 0L, false, SyncSealedPayload("abc".toByteArray(), 1))),
+                ),
+            )
+            assertEquals(1, pushRes.accepted.size)
+            assertEquals(15L, pushRes.accepted[0].seq)
+            val pushReq = server.takeRequest()
+            assertEquals("POST", pushReq.method)
+            assertEquals("idem-123", pushReq.getHeader("Idempotency-Key"))
+
+            // M12 bypass guard: tombstone in chiaro dal server (`deleted: true`) deve essere rifiutata
+            server.enqueue(
+                MockResponse().setResponseCode(200)
+                    .setBody("""{"records":[{"recordId":"ab12","version":2,"seq":16,"keyVersion":1,"deleted":true,"ciphertext":null}],"checkpoint":16}"""),
+            )
+            try {
+                relay.pull(TransitSyncSchema.SpaceStops, since = 15L, limit = 50)
+                fail("Una tombstone in chiaro dal server deve essere rifiutata (unexpected_tombstone)")
+            } catch (e: SyncRelayException) {
+                val rej = e.failure as? SyncFailure.Rejected
+                assertNotNull(rej)
+                assertEquals("unexpected_tombstone", rej!!.code)
+            }
+            server.takeRequest()
+
+            // Anche una riga senza ciphertext (`deleted: false, ciphertext: null`) restituisce unexpected_tombstone
+            server.enqueue(
+                MockResponse().setResponseCode(200)
+                    .setBody("""{"records":[{"recordId":"ab12","version":2,"seq":17,"keyVersion":1,"deleted":false,"ciphertext":null}],"checkpoint":17}"""),
+            )
+            try {
+                relay.pull(TransitSyncSchema.SpaceStops, since = 16L, limit = 50)
+                fail("Una riga priva di ciphertext deve essere rifiutata con unexpected_tombstone")
+            } catch (e: SyncRelayException) {
+                assertEquals("unexpected_tombstone", (e.failure as SyncFailure.Rejected).code)
+            }
+            server.takeRequest()
+
+            // Anche un push con deleted=true locale viene rifiutato
+            try {
+                relay.push(
+                    TransitSyncSchema.SpaceStops,
+                    SyncPushBatch("idem-del", listOf(SyncPushChange("ab12", 1L, deleted = true, payload = null))),
+                )
+                fail("Un push con tombstone in chiaro non e' ammesso nelle raccolte Transit")
+            } catch (e: SyncRelayException) {
+                assertEquals("unexpected_tombstone", (e.failure as SyncFailure.Rejected).code)
+            }
+
+            // 429 -> RetryLater
+            server.enqueue(MockResponse().setResponseCode(429).setBody("""{"error":"rate_limited","retryAfter":30}"""))
+            try {
+                relay.pull(TransitSyncSchema.SpaceStops, 0L, 10)
+                fail("429 deve tradursi in RetryLater")
+            } catch (e: SyncRelayException) {
+                assertEquals(SyncFailure.RetryLater(30_000L), e.failure)
+            }
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `onWiped non va in deadlock AB-BA con sessionLock e pulisce il disco anche a processo freddo`() = runBlocking {
+        // Parte 1: test deterministico anti-deadlock AB-BA (simula PampaAccountClient.sessionLock)
+        val dir = tempDir("ft-wipe-deadlock")
+        val sessionLock = Mutex()
+        val tokenEntered = CompletableDeferred<Unit>()
+        val wipeHoldingSessionLock = CompletableDeferred<Unit>()
+        val armTokenHook = java.util.concurrent.atomic.AtomicBoolean(false)
+        val server = MockWebServer()
+        server.start()
+        try {
+            val gw = FakeAccountGateway(
+                initialState = AccountState.SignedIn(profileA),
+                appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyEpoch1)),
+            )
+            gw.tokenHook = {
+                if (armTokenHook.get()) {
+                    tokenEntered.complete(Unit)
+                    // Attende che il wipe abbia preso `sessionLock`, forzando la reale inversione AB-BA
+                    wipeHoldingSessionLock.await()
+                    sessionLock.withLock {
+                        TokenResult.SignedOut
+                    }
+                } else {
+                    TokenResult.Offline
+                }
+            }
+            val relay = PampaAppSyncRelay(gw, baseUrl = server.url("/").toString(), sessionAccountId = profileA.id)
+            val dev = DeviceRig(dir, "disp_dl", gw, relay, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+            try {
+                dev.coordinator.start()
+                dev.favorites.toggleStop("ab12", "Soderini")
+                dev.savedPlaces.add("Casa", 43.77, 11.25)
+                dev.routines.add(newRoutine(55L, "Scuola"))
+
+                // Arma l'interleaving AB-BA e lancia syncNow() che acquisisce `syncMutex` prima di `token()`
+                armTokenHook.set(true)
+                val syncJob = launch(Dispatchers.IO) { dev.coordinator.syncNow() }
+                withTimeout(5_000L) { tokenEntered.await() }
+
+                // Simula `PampaAccountClient.wipeIfConfirmed()` che tiene `sessionLock` e chiama `onWiped`
+                withTimeout(5_000L) {
+                    sessionLock.withLock {
+                        wipeHoldingSessionLock.complete(Unit)
+                        gw.state.value = AccountState.SignedOut
+                        gw.wipeHandlers.single().invoke()
+                    }
+                }
+                syncJob.join()
+
+                assertTrue(dev.favorites.stops().isEmpty())
+                assertTrue(dev.savedPlaces.load().isEmpty())
+                assertTrue(dev.routines.list().isEmpty())
+                assertNull(dev.coordinator.syncStatus.value)
+                assertEquals(1, dev.wipedCallbackCount)
+            } finally {
+                dev.close()
+            }
+        } finally {
+            server.shutdown()
+        }
+
+        // Parte 2: wipe a processo freddo (`managed == null`, mai chiamato `syncNow()`)
+        val coldDir = tempDir("ft-wipe-cold")
+        try {
+            val diskFiles = listOf(
+                TransitSyncCoordinator.SYNC_DB_NAME,
+                "${TransitSyncCoordinator.SYNC_DB_NAME}-wal",
+                "${TransitSyncCoordinator.SYNC_DB_NAME}-shm",
+                TransitSyncCoordinator.SYNC_VERSIONS_FILE,
+                TransitSyncCoordinator.SYNC_OWNER_FILE,
+                TransitSyncCoordinator.SYNC_PENDING_OPS_FILE,
+                TransitSyncCoordinator.BACKUP_FINGERPRINT_FILE,
+            ).map { name -> File(coldDir, name).apply { writeText("dati_residui") } }
+
+            val gwCold = FakeAccountGateway(initialState = AccountState.SignedOut)
+            val coldDev = DeviceRig(coldDir, "disp_cold", gwCold, MemorySyncRelay(), CoroutineScope(SupervisorJob() + Dispatchers.Unconfined))
+            try {
+                coldDev.favorites.toggleStop("cc33", "Residuo")
+                coldDev.coordinator.start()
+                // `managed` e' null perche' non e' mai partito `syncNow()`
+                gwCold.wipeHandlers.single().invoke()
+
+                assertTrue(coldDev.favorites.stops().isEmpty())
+                for (f in diskFiles) {
+                    assertFalse("Il file ${f.name} deve essere eliminato anche a processo freddo", f.exists())
+                }
+            } finally {
+                coldDev.close(deleteDir = false)
+            }
+        } finally {
+            coldDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `onWiped durante restoreUnderLock non va in deadlock AB-BA con sessionLock`() = runBlocking {
+        val dir = tempDir("ft-wipe-restore-deadlock")
+        val sessionLock = Mutex()
+        val tokenEntered = CompletableDeferred<Unit>()
+        val wipeHoldingSessionLock = CompletableDeferred<Unit>()
+        val armTokenHook = java.util.concurrent.atomic.AtomicBoolean(false)
+        val server = MockWebServer()
+        server.start()
+        try {
+            val gw = FakeAccountGateway(
+                initialState = AccountState.SignedIn(profileA),
+                appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyEpoch1)),
+            )
+            gw.tokenHook = {
+                if (armTokenHook.get()) {
+                    tokenEntered.complete(Unit)
+                    // Attende che il wipe abbia preso `sessionLock`, forzando la reale inversione AB-BA
+                    wipeHoldingSessionLock.await()
+                    sessionLock.withLock {
+                        TokenResult.SignedOut
+                    }
+                } else {
+                    TokenResult.Offline
+                }
+            }
+            val relay = PampaAppSyncRelay(gw, baseUrl = server.url("/").toString(), sessionAccountId = profileA.id)
+            val dev = DeviceRig(dir, "disp_restore_dl", gw, relay, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+            try {
+                dev.coordinator.start()
+                var afterRestoreCalled = false
+                val restoreDeferred = async(Dispatchers.IO) {
+                    dev.coordinator.restoreUnderLock(
+                        expectedAccountId = profileA.id,
+                        applyBackup = {
+                            dev.favorites.replaceAll(
+                                listOf(Favorites.Stop("ee99", "Fermata da backup")),
+                                emptyList(),
+                            )
+                            armTokenHook.set(true)
+                        },
+                        afterRestore = { afterRestoreCalled = true },
+                    )
+                }
+                withTimeout(5_000L) { tokenEntered.await() }
+
+                // `wipeIfConfirmed()` tiene `sessionLock` e lancia `onWiped`: nessun deadlock
+                withTimeout(5_000L) {
+                    sessionLock.withLock {
+                        wipeHoldingSessionLock.complete(Unit)
+                        gw.state.value = AccountState.SignedOut
+                        gw.wipeHandlers.single().invoke()
+                    }
+                }
+                val restoreResult = withTimeout(5_000L) { restoreDeferred.await() }
+
+                assertFalse("Un ripristino interrotto da wipe non deve dichiararsi riuscito", restoreResult)
+                assertFalse("afterRestore non deve girare dopo un wipe", afterRestoreCalled)
+                assertTrue("I dati ripristinati prima del wipe devono essere spazzati via", dev.favorites.stops().isEmpty())
+                assertNull(dev.coordinator.syncStatus.value)
+                assertEquals(1, dev.wipedCallbackCount)
+            } finally {
+                dev.close()
+            }
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `TransitBackupManager carica backup cifrato evita duplicati gestisce 500 e ripristina sotto syncMutex`() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        val srcDir = tempDir("ft-bakmgr-src")
+        val dstDir = tempDir("ft-bakmgr-dst")
+        val relay = MemorySyncRelay()
+
+        try {
+            val gwSrc = FakeAccountGateway(
+                initialState = AccountState.SignedIn(profileA),
+                tokenResult = TokenResult.Ok("tok_bak", Long.MAX_VALUE),
+                appKeyResult = AppKeyResult.Ok(1, mapOf(1 to backupKey)),
+            )
+            val devSrc = DeviceRig(srcDir, "disp_src", gwSrc, FakeSyncRelay(relay), CoroutineScope(SupervisorJob() + Dispatchers.Unconfined))
+            var srcMode = TravelMode.PRECISO
+            val srcBackupSource = TransitBackupSource(
+                favorites = devSrc.favorites,
+                savedPlaces = devSrc.savedPlaces,
+                routines = devSrc.routines,
+                readTravelMode = { srcMode },
+                writeTravelMode = { srcMode = it },
+            )
+            val mgrSrc = TransitBackupManager(
+                gateway = gwSrc,
+                source = srcBackupSource,
+                syncCoordinator = devSrc.coordinator,
+                appVersion = "1.4.2",
+                fingerprintFile = File(srcDir, TransitSyncCoordinator.BACKUP_FINGERPRINT_FILE),
+                baseUrl = server.url("/").toString(),
+                nowMillis = { 1_750_000_000_000L },
+            )
+
+            try {
+                devSrc.favorites.toggleStop("aa11", "Soderini")
+                devSrc.favorites.toggleRoute("bb22", "6", 0x336699)
+                devSrc.savedPlaces.add("Lavoro", 43.78, 11.26)
+                devSrc.routines.add(newRoutine(77L, "Ufficio"))
+
+                // 1. Primo backup: GET /v1/backups (vuoto) + PUT /v1/backups/1
+                server.enqueue(MockResponse().setResponseCode(200).setBody("""{"backups":[]}"""))
+                server.enqueue(MockResponse().setResponseCode(200).setBody("""{"ok":true}"""))
+                val up1 = mgrSrc.backupNow()
+                assertTrue("Atteso Uploaded, ottenuto $up1", up1 is TransitBackupManager.BackupOutcome.Uploaded)
+                assertEquals(1L, (up1 as TransitBackupManager.BackupOutcome.Uploaded).n)
+
+                val listReq = server.takeRequest()
+                assertEquals("/v1/backups", listReq.path)
+                val putReq = server.takeRequest()
+                assertEquals("PUT", putReq.method)
+                assertEquals("/v1/backups/1", putReq.path)
+                assertEquals("1", putReq.getHeader("pampa-backup-epoch"))
+                val uploadedBlob = putReq.body.readByteArray()
+                assertTrue(uploadedBlob.isNotEmpty())
+
+                // 2. Secondo backup invariato: Unchanged senza alcuna chiamata HTTP
+                val up2 = mgrSrc.backupNow()
+                assertEquals(TransitBackupManager.BackupOutcome.Unchanged, up2)
+                assertEquals(2, server.requestCount)
+
+                // 3. Se GET /v1/backups risponde 500 o 200 malformato dopo una modifica, NON deve sovrascrivere lo slot 1
+                devSrc.favorites.toggleStop("cc33", "Novoli")
+                server.enqueue(MockResponse().setResponseCode(500).setBody("""{"error":"boom"}"""))
+                val upErr = mgrSrc.backupNow()
+                assertEquals(TransitBackupManager.BackupOutcome.Offline, upErr)
+                assertEquals("/v1/backups", server.takeRequest().path)
+                assertEquals(3, server.requestCount)
+
+                server.enqueue(MockResponse().setResponseCode(200).setBody("""{"ok":true}"""))
+                val upMalformed = mgrSrc.backupNow()
+                assertEquals(TransitBackupManager.BackupOutcome.Failed("elenco_illeggibile"), upMalformed)
+                assertEquals("/v1/backups", server.takeRequest().path)
+                assertEquals(4, server.requestCount)
+
+                // 4. Ripristino su dispositivo pulito B: scarica blob, apre con K_bak e coordina sotto syncMutex
+                val gwDst = FakeAccountGateway(
+                    initialState = AccountState.SignedIn(profileA),
+                    tokenResult = TokenResult.Ok("tok_bak", Long.MAX_VALUE),
+                    appKeyResult = AppKeyResult.Ok(1, mapOf(1 to backupKey)),
+                    backups = listOf(BackupInfo(n = 1L, createdAt = 1_750_000_000_000L, size = uploadedBlob.size.toLong(), epoch = 1)),
+                )
+                val devDst = DeviceRig(dstDir, "disp_dst", gwDst, FakeSyncRelay(relay), CoroutineScope(SupervisorJob() + Dispatchers.Unconfined))
+                var dstMode = TravelMode.BILANCIATO
+                var afterRestoreCalled = false
+                val dstBackupSource = TransitBackupSource(
+                    favorites = devDst.favorites,
+                    savedPlaces = devDst.savedPlaces,
+                    routines = devDst.routines,
+                    readTravelMode = { dstMode },
+                    writeTravelMode = { dstMode = it },
+                )
+                val mgrDst = TransitBackupManager(
+                    gateway = gwDst,
+                    source = dstBackupSource,
+                    syncCoordinator = devDst.coordinator,
+                    appVersion = "1.4.2",
+                    fingerprintFile = File(dstDir, TransitSyncCoordinator.BACKUP_FINGERPRINT_FILE),
+                    baseUrl = server.url("/").toString(),
+                    afterRestore = { afterRestoreCalled = true },
+                )
+                try {
+                    server.enqueue(MockResponse().setResponseCode(200).setBody(Buffer().write(uploadedBlob)))
+                    val res = mgrDst.restoreLatest()
+                    assertTrue("Atteso Restored, ottenuto $res", res is TransitBackupManager.RestoreOutcome.Restored)
+                    assertEquals("/v1/backups/1", server.takeRequest().path)
+
+                    assertTrue(afterRestoreCalled)
+                    assertEquals(listOf("aa11"), devDst.favorites.stops().map { it.idHashHex })
+                    assertEquals(listOf("bb22"), devDst.favorites.routes().map { it.idHashHex })
+                    assertEquals(listOf("Lavoro"), devDst.savedPlaces.load().map { it.label })
+                    assertEquals(listOf("Ufficio"), devDst.routines.list().map { it.label })
+                    assertEquals(TravelMode.PRECISO, dstMode)
+                    // Verifica che restoreUnderLock abbia spinto lo stato ripristinato sul relay sync
+                    assertFalse("Il ripristino deve riallineare gli spazi sync sul relay", relay.rows(TransitSyncSchema.SpaceStops).isEmpty())
+                } finally {
+                    devDst.close(deleteDir = false)
+                }
+            } finally {
+                devSrc.close(deleteDir = false)
+            }
+        } finally {
+            server.shutdown()
+            srcDir.deleteRecursively()
+            dstDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `luoghi condivisi si svuotano subito su revoca permesso e il report diagnostico non espone PII`() = runBlocking {
+        val local = listOf(SavedPlaces.Entry(10L, "Casa", 43.770, 11.250))
+        val shared = listOf(
+            Place("p1", "casa", Place.HOME, 43.771, 11.251, "Via Roma 10"),
+            Place("p2", "", Place.SCHOOL, 43.790, 11.260, "Viale Morgagni"),
+            Place("p3", "Zero", Place.OTHER, 0.0, 0.0),
+        )
+        val merged = mergePlacesWithShared(local, shared)
+        assertEquals(2, merged.size)
+        assertEquals("Casa", merged[0].label)
+        assertFalse(merged[0].fromAccount)
+        assertEquals("Scuola", merged[1].label)
+        assertTrue(merged[1].fromAccount)
+        assertTrue(merged[1].id < 0L)
+
+        // Revoca permesso Pampa Places: `refreshAccess()` svuota immediatamente `places` e `allowedPlaces()`
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val gw = FakeAccountGateway(access = PlacesAccess.READ)
+            val ctrl = TransitSharedPlaces(gw, scope)
+            ctrl.start()
+            gw.placesFlow.value = PlacesResult.Ok(shared, canWrite = false)
+            assertEquals(3, ctrl.allowedPlaces().size)
+
+            gw.access = PlacesAccess.DENIED
+            ctrl.refreshAccess()
+            assertEquals(PlacesAccess.DENIED, ctrl.access.value)
+            assertTrue("Dopo revoca la cache luoghi deve svuotarsi subito", ctrl.places.value.isEmpty())
+            assertTrue("allowedPlaces deve tornare vuoto senza permesso", ctrl.allowedPlaces().isEmpty())
+        } finally {
+            scope.cancel()
+        }
+
+        // Report diagnostico «Stato trasporti»: solo dati tecnici italiani + filtro PII
+        val report = buildTransitDiagnosticReport(
+            TransitDiagnosticSnapshot(
+                bundleState = "pronti",
+                bundleBuildDate = "2026-12-08 04:00",
+                bundleStops = 32000,
+                bundleRoutes = 950,
+                bundleTrips = 120000,
+                placesIndexState = "pronto",
+                online = true,
+                rtProxyEnabled = true,
+                rtSource = "proxy",
+                vehiclesCount = 412,
+                delaysCount = 380,
+                feedAgeSeconds = 18L,
+                predictionsActive = true,
+                canceledTripsCount = 3,
+                favoriteStopsCount = 4,
+                favoriteRoutesCount = 2,
+                savedPlacesCount = 1,
+                sharedPlacesCount = 0,
+                activeRoutinesCount = 2,
+                navigationActive = false,
+                travelMode = "bilanciato",
+                accountConnected = true,
+                syncPendingCount = 0,
+                syncLastFailureCode = "alessio@example.com",
+            ),
+        )
+        assertTrue(report.contains("32000 fermate"))
+        assertTrue(report.contains("412 mezzi"))
+        assertFalse("Il filtro PII deve rimuovere eventuali email", report.contains("alessio@example.com"))
+    }
+}

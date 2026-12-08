@@ -1042,6 +1042,7 @@ fun buildNavPlan(
     reader: BundleReader,
     j: Raptor.Journey,
     destName: String,
+    destIsPersonal: Boolean = false,
 ): dev.antigravity.fluidtransit.data.nav.NavPlan {
     val legs = j.legs.map { leg ->
         when (leg) {
@@ -1092,6 +1093,7 @@ fun buildNavPlan(
         destName = destName,
         legs = legs,
         buildId = reader.buildId,
+        destIsPersonal = destIsPersonal,
     )
 }
 

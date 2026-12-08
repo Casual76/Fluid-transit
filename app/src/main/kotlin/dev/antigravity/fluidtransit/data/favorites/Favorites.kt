@@ -30,6 +30,18 @@ class Favorites(private val file: File) {
 
     class Stop(val idHashHex: String, val name: String)
     class Route(val idHashHex: String, val shortName: String, val colorRgb: Int)
+
+    /** Mutazione locale emessa solo dopo una scrittura riuscita su disco (ponte verso engine-sync). */
+    sealed interface Mutation {
+        class StopAdded(val stop: Stop) : Mutation
+        class StopRemoved(val idHashHex: String) : Mutation
+        class RouteAdded(val route: Route) : Mutation
+        class RouteRemoved(val idHashHex: String) : Mutation
+    }
+
+    @Volatile
+    var onMutation: ((Mutation) -> Unit)? = null
+
     val version = MutableStateFlow(0)
 
     /**
@@ -51,40 +63,71 @@ class Favorites(private val file: File) {
     fun isStopFavorite(idHashHex: String): Boolean = stops().any { it.idHashHex == idHashHex }
     fun isRouteFavorite(idHashHex: String): Boolean = routes().any { it.idHashHex == idHashHex }
 
+    @Synchronized
     fun toggleStop(idHashHex: String, name: String) {
         val (s, r) = load()
         val without = s.filter { it.idHashHex != idHashHex }
-        write(if (without.size == s.size) s + Stop(idHashHex, name) else without, r)
+        val adding = without.size == s.size
+        val stop = Stop(idHashHex, name)
+        if (write(if (adding) s + stop else without, r)) {
+            onMutation?.invoke(if (adding) Mutation.StopAdded(stop) else Mutation.StopRemoved(idHashHex))
+        }
     }
 
     /**
      * Aggiunge la fermata nella posizione originale (o in fondo) solo se non e'
      * gia' presente: idempotente per l'Undo in-app (F8.106).
      */
+    @Synchronized
     fun addStop(stop: Stop, index: Int = Int.MAX_VALUE) {
         val (s, r) = load()
         if (s.any { it.idHashHex == stop.idHashHex }) return
         val at = index.coerceIn(0, s.size)
         val updated = s.toMutableList().apply { add(at, stop) }
-        write(updated, r)
+        if (write(updated, r)) {
+            onMutation?.invoke(Mutation.StopAdded(stop))
+        }
     }
 
+    @Synchronized
     fun toggleRoute(idHashHex: String, shortName: String, colorRgb: Int) {
         val (s, r) = load()
         val without = r.filter { it.idHashHex != idHashHex }
-        write(s, if (without.size == r.size) r + Route(idHashHex, shortName, colorRgb) else without)
+        val adding = without.size == r.size
+        val route = Route(idHashHex, shortName, colorRgb)
+        if (write(s, if (adding) r + route else without)) {
+            onMutation?.invoke(if (adding) Mutation.RouteAdded(route) else Mutation.RouteRemoved(idHashHex))
+        }
     }
 
     /**
      * Aggiunge la linea nella posizione originale (o in fondo) solo se non e'
      * gia' presente: idempotente per l'Undo in-app (F8.106).
      */
+    @Synchronized
     fun addRoute(route: Route, index: Int = Int.MAX_VALUE) {
         val (s, r) = load()
         if (r.any { it.idHashHex == route.idHashHex }) return
         val at = index.coerceIn(0, r.size)
         val updated = r.toMutableList().apply { add(at, route) }
-        write(s, updated)
+        if (write(s, updated)) {
+            onMutation?.invoke(Mutation.RouteAdded(route))
+        }
+    }
+
+    /**
+     * Sostituisce l'intero elenco senza generare mutazioni verso la sincronizzazione
+     * (usato per applicare lo stato remoto di engine-sync, ripristinare un backup o
+     * pulire le copie locali su uscita da remoto `onWiped`).
+     */
+    @Synchronized
+    fun replaceAll(stops: List<Stop>, routes: List<Route>) {
+        write(stops, routes)
+    }
+
+    @Synchronized
+    fun clear() {
+        write(emptyList(), emptyList())
     }
 
     private fun load(): Pair<List<Stop>, List<Route>> =
@@ -108,7 +151,7 @@ class Favorites(private val file: File) {
         stops to routes
     }.getOrElse { emptyList<Stop>() to emptyList() }
 
-    private fun write(stops: List<Stop>, routes: List<Route>) {
+    private fun write(stops: List<Stop>, routes: List<Route>): Boolean {
         val scritto = runCatching {
             val o = JSONObject()
             o.put("stops", JSONArray().apply {
@@ -126,5 +169,6 @@ class Favorites(private val file: File) {
         // frattempo l'app avrebbe fatto finta di aver salvato.
         if (scritto) cache = stops to routes else cache = null
         version.value++
+        return scritto
     }
 }

@@ -63,7 +63,13 @@ if (engineDir.exists()) {
   "engine-vault",
   "engine-ai",
   "engine-ai-bridge",
-  "engine-ai-ui"
+  "engine-ai-ui",
+  "engine-account",
+  "engine-account-ui",
+  "engine-sync",
+  "engine-feedback",
+  "engine-ink",
+  "engine-diagnostics"
   ).forEach { name ->
     include(":$name")
     project(":$name").projectDir = engineDir.resolve(name)

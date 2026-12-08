@@ -46,6 +46,8 @@ class NavPlan(
      * e in quel caso non si controlla niente.
      */
     val buildId: Long = 0L,
+    /** Vero se la destinazione e' un posto personale (locale o Account Pampa), per oscurarla ad Aria. */
+    val destIsPersonal: Boolean = false,
 )
 
 sealed class NavLeg {
@@ -153,7 +155,13 @@ fun NavPlan.reboundTo(
             else -> return null
         }
     }
-    return NavPlan(kind = kind, destName = destName, legs = nuove, buildId = reader.buildId)
+    return NavPlan(
+        kind = kind,
+        destName = destName,
+        legs = nuove,
+        buildId = reader.buildId,
+        destIsPersonal = destIsPersonal,
+    )
 }
 
 /** Cosa mostrare ADESSO: lo stato vivo che mini e notifica leggono. */

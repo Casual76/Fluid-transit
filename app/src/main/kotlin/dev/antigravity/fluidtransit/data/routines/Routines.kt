@@ -57,6 +57,14 @@ class Routines(private val file: File) {
         )
     }
 
+    sealed interface Mutation {
+        class Upserted(val routine: Routine) : Mutation
+        class Removed(val id: Long) : Mutation
+    }
+
+    @Volatile
+    var onMutation: ((Mutation) -> Unit)? = null
+
     val version = MutableStateFlow(0)
 
     fun list(): List<Routine> = runCatching {
@@ -87,18 +95,65 @@ class Routines(private val file: File) {
     // scheduler scrive dal suo thread mentre Oggi scrive dal principale), e un
     // leggi-modifica-scrivi interrotto a meta' perderebbe l'una o l'altra.
     @Synchronized
-    fun add(r: Routine) = write(list().filter { it.id != r.id } + r)
+    fun add(r: Routine) {
+        if (write(list().filter { it.id != r.id } + r)) {
+            onMutation?.invoke(Mutation.Upserted(r))
+        }
+    }
 
     @Synchronized
-    fun remove(id: Long) = write(list().filter { it.id != id })
+    fun remove(id: Long) {
+        val current = list()
+        val next = current.filter { it.id != id }
+        if (next.size == current.size) return
+        if (write(next)) {
+            onMutation?.invoke(Mutation.Removed(id))
+        }
+    }
 
     @Synchronized
     fun update(id: Long, transform: (Routine) -> Routine) {
-        write(list().map { if (it.id == id) transform(it) else it })
+        val current = list()
+        var structuralChange: Routine? = null
+        val updated = current.map { existing ->
+            if (existing.id == id) {
+                val next = transform(existing)
+                if (hasStructuralChange(existing, next)) structuralChange = next
+                next
+            } else {
+                existing
+            }
+        }
+        if (write(updated)) {
+            structuralChange?.let { onMutation?.invoke(Mutation.Upserted(it)) }
+        }
     }
 
-    private fun write(routines: List<Routine>) {
-        runCatching {
+    /** Sostituisce le routine locali senza generare mutazioni verso engine-sync. */
+    @Synchronized
+    fun replaceAll(routines: List<Routine>) {
+        write(routines)
+    }
+
+    @Synchronized
+    fun clear() {
+        write(emptyList())
+    }
+
+    private fun hasStructuralChange(a: Routine, b: Routine): Boolean =
+        a.label != b.label ||
+            a.fromLat != b.fromLat ||
+            a.fromLon != b.fromLon ||
+            a.toLat != b.toLat ||
+            a.toLon != b.toLon ||
+            a.toName != b.toName ||
+            a.days != b.days ||
+            a.anchor != b.anchor ||
+            a.anchorMinutes != b.anchorMinutes ||
+            a.enabled != b.enabled
+
+    private fun write(routines: List<Routine>): Boolean {
+        val scritto = runCatching {
             val a = JSONArray()
             for (r in routines) {
                 a.put(
@@ -120,9 +175,10 @@ class Routines(private val file: File) {
                 )
             }
             Durable.write(file, a.toString())
-        }
+        }.getOrDefault(false)
         version.value++
         changes.update { it + 1 }
+        return scritto
     }
 
     companion object {

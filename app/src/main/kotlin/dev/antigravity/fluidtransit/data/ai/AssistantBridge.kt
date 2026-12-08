@@ -373,7 +373,17 @@ class AssistantBridge(private val app: FluidTransitApp) : TransitBridge {
     }
 
     override fun savedPlaces(): List<NamedPoint> =
-        app.savedPlaces.load().map { NamedPoint(it.label, "Il tuo posto", it.lat, it.lon) }
+        dev.antigravity.fluidtransit.data.account.mergePlacesWithShared(
+            app.savedPlaces.load(),
+            app.sharedPlaces.allowedPlaces(),
+        ).map { place ->
+            NamedPoint(
+                name = place.label,
+                context = if (place.fromAccount) "Da Account Pampa" else "Il tuo posto",
+                lat = place.lat,
+                lon = place.lon,
+            )
+        }
 
     override fun favouriteStops(): List<NamedPoint> {
         val r = reader ?: return emptyList()

@@ -79,6 +79,7 @@ import dev.antigravity.fluidengine.ui.fluid.GlassBackdropState
 import dev.antigravity.fluidengine.ui.fluid.glassBackdropSource
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidSweepController
 import dev.antigravity.fluidtransit.FluidTransitApp
+import dev.antigravity.fluidtransit.data.account.mergePlacesWithShared
 import dev.antigravity.fluidtransit.ui.assistant.WhatAriaSeesDialog
 import dev.antigravity.fluidtransit.ui.assistant.ariaSuggestionsFor
 import dev.antigravity.fluidtransit.ui.assistant.buildTransitAriaPage
@@ -1206,20 +1207,32 @@ fun MapScreen(
     // --- itinerari: origine, orario, calcolo -------------------------------
     val placesState by app.placesManager.state.collectAsStateWithLifecycle()
     val placesStoreVersion by app.savedPlaces.version.collectAsStateWithLifecycle()
+    val sharedAccountPlaces by app.sharedPlaces.places.collectAsStateWithLifecycle()
     var assistantSavedTick by remember { mutableStateOf(0) }
     val savedVersion = placesStoreVersion + assistantSavedTick
-    val savedSuggestions = remember(savedVersion) {
-        app.savedPlaces.load().map {
-            Suggestion("saved", it.id.toString(), it.label, "Il tuo posto", 0, it.lat, it.lon)
+    val mergedSavedPlaces = remember(savedVersion, sharedAccountPlaces) {
+        mergePlacesWithShared(app.savedPlaces.load(), sharedAccountPlaces)
+    }
+    val savedSuggestions = remember(mergedSavedPlaces) {
+        mergedSavedPlaces.map {
+            Suggestion(
+                kind = "saved",
+                key = it.id.toString(),
+                title = it.label,
+                subtitle = if (it.fromAccount) "Da Account Pampa" else "Il tuo posto",
+                colorRgb = 0,
+                lat = it.lat,
+                lon = it.lon,
+            )
         }
     }
 
     // I posti salvati sulla mappa, con l'icona che dice cosa sono. Fino alla
     // Fase 8 si salvavano e sparivano: restavano nella lista dei Preferiti,
     // ma sulla mappa non c'era proprio niente.
-    LaunchedEffect(savedVersion, accentArgb) {
+    LaunchedEffect(mergedSavedPlaces, accentArgb) {
         controller.setSavedPlaces(
-            app.savedPlaces.load().map { SavedRender(it.id, it.label, it.lat, it.lon) },
+            mergedSavedPlaces.map { SavedRender(it.id, it.label, it.lat, it.lon) },
             accentArgb and 0xFFFFFF,
         )
     }
@@ -1376,7 +1389,16 @@ fun MapScreen(
             }
 
             is MapIntent.Place -> {
-                showPlace(PlaceRef(i.name, "", i.lat, i.lon, i.savedId))
+                showPlace(
+                    PlaceRef(
+                        name = i.name,
+                        context = "",
+                        lat = i.lat,
+                        lon = i.lon,
+                        savedId = i.savedId,
+                        isPersonal = i.isPersonal || i.savedId != null,
+                    ),
+                )
             }
 
             is MapIntent.Journey -> {
@@ -1418,10 +1440,14 @@ fun MapScreen(
         when (action) {
             is dev.antigravity.fluidtransit.ai.tools.AssistantAction.ShowPlace -> {
                 ariaState.onPageInteraction()
+                val personal = action.point.context == "Da Account Pampa" || action.point.context == "Il tuo posto"
                 showPlace(
                     PlaceRef(
-                        action.point.name, action.point.context,
-                        action.point.lat, action.point.lon,
+                        name = action.point.name,
+                        context = action.point.context,
+                        lat = action.point.lat,
+                        lon = action.point.lon,
+                        isPersonal = personal,
                     ),
                 )
                 dev.antigravity.fluidtransit.ai.tools.ActionOutcome.DONE
@@ -1447,10 +1473,20 @@ fun MapScreen(
             is dev.antigravity.fluidtransit.ai.tools.AssistantAction.ShowJourneys -> {
                 ariaState.onPageInteraction()
                 originRef = action.from?.let {
-                    PlaceRef(it.name, it.context, it.lat, it.lon)
+                    PlaceRef(
+                        name = it.name,
+                        context = it.context,
+                        lat = it.lat,
+                        lon = it.lon,
+                        isPersonal = it.context == "Da Account Pampa" || it.context == "Il tuo posto",
+                    )
                 }
                 destRef = PlaceRef(
-                    action.to.name, action.to.context, action.to.lat, action.to.lon,
+                    name = action.to.name,
+                    context = action.to.context,
+                    lat = action.to.lat,
+                    lon = action.to.lon,
+                    isPersonal = action.to.context == "Da Account Pampa" || action.to.context == "Il tuo posto",
                 )
                 journeyTimeMode = when {
                     action.arriveByEpoch != null -> "arrive"
@@ -1483,7 +1519,8 @@ fun MapScreen(
                             dev.antigravity.fluidtransit.ai.tools.ActionOutcome.NO_ITINERARY
                         } else {
                             ariaState.onPageInteraction()
-                            avviaNavigazione(buildNavPlan(reader, j, action.to.name))
+                            val personal = action.to.context == "Da Account Pampa" || action.to.context == "Il tuo posto"
+                            avviaNavigazione(buildNavPlan(reader, j, action.to.name, destIsPersonal = personal))
                             dev.antigravity.fluidtransit.ai.tools.ActionOutcome.DONE
                         }
                     }
@@ -2101,7 +2138,11 @@ fun MapScreen(
                         ?: "",
                     lat = s.lat,
                     lon = s.lon,
-                    savedId = if (s.kind == "saved") s.key.toLongOrNull() else null,
+                    // Solo i posti locali (id > 0) sono rimovibili dall'app; quelli dell'Account Pampa
+                    // hanno id negativo ma restano marcati `isPersonal = true` cosi' restano oscurati
+                    // in «Cosa vede Aria» anche se il permesso Luoghi viene revocato a scheda aperta.
+                    savedId = if (s.kind == "saved") s.key.toLongOrNull()?.takeIf { it > 0L } else null,
+                    isPersonal = s.kind == "saved",
                 ),
             )
         }
@@ -2248,6 +2289,7 @@ fun MapScreen(
         tripInfo,
         journeys,
         journeyFrom,
+        originRef?.isPersonal,
         nearbyBoard,
         savedPlaceLabelsForAria,
     ) {
@@ -2262,6 +2304,8 @@ fun MapScreen(
             tripInfo = tripInfo,
             journeys = journeys,
             journeyFrom = journeyFrom,
+            journeyFromIsPersonal = originRef?.isPersonal == true,
+            navDestIsPersonal = navPlan?.destIsPersonal == true,
             nearbyBoard = nearbyBoard,
             savedPlaceLabels = savedPlaceLabelsForAria,
         )
@@ -2442,7 +2486,14 @@ fun MapScreen(
                         )
                         recentsVersion++
                     }
-                    val ref = PlaceRef(s.title, s.subtitle, s.lat, s.lon)
+                    val ref = PlaceRef(
+                        name = s.title,
+                        context = s.subtitle,
+                        lat = s.lat,
+                        lon = s.lon,
+                        savedId = if (s.kind == "saved") s.key.toLongOrNull()?.takeIf { it > 0L } else null,
+                        isPersonal = s.kind == "saved",
+                    )
                     if (field == "from") originRef = ref else destRef = ref
                     plannerField = null
                     searchOpen = false

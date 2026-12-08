@@ -93,6 +93,9 @@ class TransitToolHostProvider : AiToolHostProvider<ToolContext>() {
     FluidTransitApp.pinItalianLocale()
     ensureSearchIndex()
     ensureLocation()
+    // Verifica sempre il permesso Luoghi prima di esporre `posti_salvati` o percorsi da/verso
+    // luoghi dell'Account Pampa: una revoca in Pampa Store ha effetto immediato anche a processo vivo.
+    runCatching { app.sharedPlaces.refreshAccess() }
     return ToolContext(
       transit = app.assistantBridge,
       locale = Locale.ITALY,

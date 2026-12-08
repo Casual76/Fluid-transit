@@ -16,8 +16,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.antigravity.fluidengine.account.AccountSections
 import dev.antigravity.fluidengine.map.FluidGeoFormat
 import dev.antigravity.fluidengine.map.FluidGeoPoint
 import dev.antigravity.fluidengine.map.FluidMapPostcard
@@ -44,7 +46,9 @@ import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.antigravity.fluidengine.ui.theme.FluidSectionTitle
 import dev.antigravity.fluidtransit.FluidTransitApp
+import dev.antigravity.fluidtransit.data.account.mergePlacesWithShared
 import dev.antigravity.fluidtransit.data.bundle.BundleManager
+import dev.antigravity.fluidtransit.data.places.SavedPlaces
 import dev.antigravity.fluidtransit.routing.DepartureText
 import dev.antigravity.fluidtransit.ui.common.DepartureRowUi
 import dev.antigravity.fluidtransit.ui.map.MapIntent
@@ -63,9 +67,14 @@ fun FavoritesTab(
     app: FluidTransitApp,
     onOpenOnMap: (MapIntent) -> Unit,
 ) {
+    val context = LocalContext.current
     val favVersion by app.favorites.version.collectAsStateWithLifecycle()
     val placesVersion by app.savedPlaces.version.collectAsStateWithLifecycle()
-    val places = remember(placesVersion) { app.savedPlaces.load() }
+    val sharedPlaces by app.sharedPlaces.places.collectAsStateWithLifecycle()
+    val syncStatus by app.syncCoordinator.syncStatus.collectAsStateWithLifecycle()
+    val places = remember(placesVersion, sharedPlaces) {
+        mergePlacesWithShared(app.savedPlaces.load(), sharedPlaces)
+    }
     val stops = remember(favVersion) { app.favorites.stops() }
     val routes = remember(favVersion) { app.favorites.routes() }
     val notifications = LocalFluidNotificationHostState.current
@@ -118,6 +127,7 @@ fun FavoritesTab(
                 runCatching { app.realtime.refreshDelays() }
                 runCatching { app.realtime.refreshPredictions() }
                 app.bundleManager.refreshOnForeground()
+                app.syncNow()
                 // Mezzo secondo di cortesia: un aggiornamento che sparisce
                 // prima di essere visto non e' una risposta.
                 kotlinx.coroutines.delay(500)
@@ -139,7 +149,12 @@ fun FavoritesTab(
         contentMaxWidth = FluidColumnsDefaults.WideContentMaxWidth,
         // Dichiarazione barra in alto cosi' la pillola del viaggio in corso
         // (`FluidActivityHost`) compare anche quando ci si sposta sui Preferiti.
-        toolbar = {},
+        // Quando l'account e' collegato ospita anche l'indicatore di sincronizzazione.
+        toolbar = {
+            syncStatus?.let { status ->
+                sync(status = status, onRetry = { app.syncNow() })
+            }
+        },
     ) {
         if (places.isEmpty() && stops.isEmpty() && routes.isEmpty()) {
             item(key = "favorites-empty") {
@@ -176,9 +191,21 @@ fun FavoritesTab(
                                     val coords = remember(point, formatLocale) {
                                         point?.let { FluidGeoFormat.display(it, formatLocale) }
                                     }
+                                    val rowSubtitle = if (p.fromAccount) {
+                                        listOfNotNull(p.address ?: coords, "Da Account Pampa").joinToString(" · ")
+                                    } else {
+                                        coords ?: "Portami qui dalla mappa"
+                                    }
+                                    val openPlaceIntent = MapIntent.Place(
+                                        name = p.label,
+                                        lat = p.lat,
+                                        lon = p.lon,
+                                        savedId = if (p.fromAccount) null else p.id,
+                                        isPersonal = true,
+                                    )
                                     FluidListRow(
                                         title = p.label,
-                                        subtitle = coords ?: "Portami qui dalla mappa",
+                                        subtitle = rowSubtitle,
                                         leading = {
                                             Icon(
                                                 imageVector = FluidIcons.LocationOn,
@@ -186,31 +213,42 @@ fun FavoritesTab(
                                                 tint = MaterialTheme.colorScheme.primary,
                                             )
                                         },
-                                        onClick = {
-                                            onOpenOnMap(MapIntent.Place(p.label, p.lat, p.lon, p.id))
-                                        },
+                                        onClick = { onOpenOnMap(openPlaceIntent) },
                                         contextActions = {
-                                            listOf(
-                                                FluidContextAction(
-                                                    label = "Rimuovi",
-                                                    destructive = true,
-                                                    onClick = {
-                                                        app.savedPlaces.remove(p.id)
-                                                        scope.launch {
-                                                            notifications?.show(
-                                                                FluidNotification.undo(
-                                                                    title = "Posto rimosso",
-                                                                    message = p.label,
-                                                                    seconds = 5,
-                                                                    undoLabel = "Annulla",
-                                                                    group = "favorites-undo",
-                                                                    onUndo = { app.savedPlaces.restore(p) },
-                                                                ),
-                                                            )
-                                                        }
-                                                    },
-                                                ),
-                                            )
+                                            if (p.fromAccount) {
+                                                listOf(
+                                                    FluidContextAction(
+                                                        label = "Gestisci in Pampa Store",
+                                                        onClick = {
+                                                            app.accountGateway.storeIntent(AccountSections.PLACES)
+                                                                ?.let { runCatching { context.startActivity(it) } }
+                                                        },
+                                                    ),
+                                                )
+                                            } else {
+                                                val localEntry = SavedPlaces.Entry(p.id, p.label, p.lat, p.lon)
+                                                listOf(
+                                                    FluidContextAction(
+                                                        label = "Rimuovi",
+                                                        destructive = true,
+                                                        onClick = {
+                                                            app.savedPlaces.remove(p.id)
+                                                            scope.launch {
+                                                                notifications?.show(
+                                                                    FluidNotification.undo(
+                                                                        title = "Posto rimosso",
+                                                                        message = p.label,
+                                                                        seconds = 5,
+                                                                        undoLabel = "Annulla",
+                                                                        group = "favorites-undo",
+                                                                        onUndo = { app.savedPlaces.restore(localEntry) },
+                                                                    ),
+                                                                )
+                                                            }
+                                                        },
+                                                    ),
+                                                )
+                                            }
                                         },
                                     )
                                     // Cartolina statica (:engine-map): fotografia ferma su cache disco e
@@ -224,9 +262,7 @@ fun FavoritesTab(
                                                 .fillMaxWidth()
                                                 .padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
                                                 .height(108.dp),
-                                            onClick = {
-                                                onOpenOnMap(MapIntent.Place(p.label, p.lat, p.lon, p.id))
-                                            },
+                                            onClick = { onOpenOnMap(openPlaceIntent) },
                                         )
                                     }
                                 }

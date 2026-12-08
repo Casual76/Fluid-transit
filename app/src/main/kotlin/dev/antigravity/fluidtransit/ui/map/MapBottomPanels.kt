@@ -591,7 +591,12 @@ internal fun MapBottomPanels(
                                     alertsNote = avvisiDiViaggio.staleNote,
                                     onOpenAlerts = onOpenAlerts,
                                     onStart = {
-                                        val plan = buildNavPlan(reader, j.raw, state.to.name)
+                                        val plan = buildNavPlan(
+                                            reader,
+                                            j.raw,
+                                            state.to.name,
+                                            destIsPersonal = state.to.isPersonal || state.to.savedId != null,
+                                        )
                                         onStartNav(plan)
                                         onSetPanel(null)
                                     },

@@ -1,0 +1,1028 @@
+package dev.antigravity.fluidtransit.data.sync
+
+import android.content.Context
+import androidx.work.WorkManager
+import dev.antigravity.fluidengine.account.AccountState
+import dev.antigravity.fluidengine.diagnostics.FluidLog
+import dev.antigravity.fluidengine.diagnostics.FluidLogFailure
+import dev.antigravity.fluidengine.foundation.FluidLanguage
+import dev.antigravity.fluidengine.foundation.SyncStatus
+import dev.antigravity.fluidengine.storage.EngineInstallId
+import dev.antigravity.fluidengine.sync.FluidSync
+import dev.antigravity.fluidengine.sync.FluidSyncWork
+import dev.antigravity.fluidengine.sync.InMemorySyncStore
+import dev.antigravity.fluidengine.sync.SqliteSyncStore
+import dev.antigravity.fluidengine.sync.SyncFailure
+import dev.antigravity.fluidengine.sync.SyncOverview
+import dev.antigravity.fluidengine.sync.SyncPhrases
+import dev.antigravity.fluidengine.sync.SyncPullResult
+import dev.antigravity.fluidengine.sync.SyncPushBatch
+import dev.antigravity.fluidengine.sync.SyncPushResult
+import dev.antigravity.fluidengine.sync.SyncRelayException
+import dev.antigravity.fluidengine.sync.SyncReport
+import dev.antigravity.fluidengine.sync.SyncSealContext
+import dev.antigravity.fluidengine.sync.SyncSealException
+import dev.antigravity.fluidengine.sync.SyncSealedPayload
+import dev.antigravity.fluidengine.sync.SyncSealer
+import dev.antigravity.fluidengine.sync.SyncSnapshotRelay
+import dev.antigravity.fluidengine.sync.SyncSpaceId
+import dev.antigravity.fluidengine.sync.toSyncStatus
+import dev.antigravity.fluidtransit.data.account.TransitAccountGateway
+import dev.antigravity.fluidtransit.data.favorites.Favorites
+import dev.antigravity.fluidtransit.data.places.SavedPlaces
+import dev.antigravity.fluidtransit.data.routines.Routines
+import dev.antigravity.fluidtransit.data.store.Durable
+import dev.antigravity.fluidtransit.data.sync.TransitSyncSchema.SpacePlaces
+import dev.antigravity.fluidtransit.data.sync.TransitSyncSchema.SpaceRoutes
+import dev.antigravity.fluidtransit.data.sync.TransitSyncSchema.SpaceRoutines
+import dev.antigravity.fluidtransit.data.sync.TransitSyncSchema.SpaceStops
+import dev.antigravity.fluidtransit.data.sync.TransitSyncSchema.writeInactive
+import dev.antigravity.fluidtransit.data.sync.TransitSyncSchema.writePlace
+import dev.antigravity.fluidtransit.data.sync.TransitSyncSchema.writeRoute
+import dev.antigravity.fluidtransit.data.sync.TransitSyncSchema.writeRoutine
+import dev.antigravity.fluidtransit.data.sync.TransitSyncSchema.writeStop
+import java.io.Closeable
+import java.io.File
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Coordina la sincronizzazione cifrata E2E (D-03) fra gli archivi locali di
+ * Fluid Transit ([Favorites], [SavedPlaces], [Routines]) e [FluidSync].
+ *
+ * Garanzie strutturali:
+ * - **Isolamento tra account:** il proprietario degli archivi locali e' salvato su disco in
+ *   `noBackupFilesDir/fluid_sync_owner.json`. Solo dati locali privi di proprietario vengono
+ *   importati al primo accesso; un passaggio da account A ad account B azzera prima archivi
+ *   locali, registro SQLite, coda mutazioni e pavimenti M12 senza mai travasare i dati di A su B.
+ *   Motore, relay e sealer sono legati alla coppia `(accountId, generation)`.
+ * - **Mutazioni locali durevoli e prive di race con la riconciliazione:** ogni mutazione su
+ *   preferiti, posti o routine viene accodata in modo sincrono e durevole su
+ *   `fluid_sync_pending.jsonl` e svuotata in `SyncSpace` PRIMA di ogni proiezione remoto -> locale,
+ *   cosi' una modifica fatta durante un giro o un istante prima della morte del processo non viene
+ *   mai annullata ne' persa al riavvio.
+ * - **Uscita da remoto (`onWiped`) senza deadlock e valida anche a processo freddo:** invalida la
+ *   generazione e cancella subito i giri in volo prima di prendere `syncMutex` (spezzando ogni
+ *   dipendenza circolare col lock di sessione di `PampaAccountClient`), cancella in modo sincrono
+ *   i lavori WorkManager ed elimina i file su disco anche quando il motore non era ancora stato aperto.
+ */
+class TransitSyncCoordinator internal constructor(
+    private val gateway: TransitAccountGateway,
+    private val favorites: Favorites,
+    private val savedPlaces: SavedPlaces,
+    private val routines: Routines,
+    private val scope: CoroutineScope,
+    private val stateDir: File,
+    private val engineFactory: (accountId: String, generation: Long, isSessionValid: () -> Boolean) -> ManagedEngine,
+    private val deleteDiskArtifacts: () -> Unit,
+    private val schedulePeriodicWork: () -> Unit,
+    private val cancelBackgroundWorkBlocking: () -> Unit,
+    private val onRemoteApplied: (RemoteApplySummary) -> Unit = {},
+    private val onWipedCleanup: () -> Unit = {},
+) {
+    /** Pacchetto motore legato a una specifica sessione `(accountId, generation)`. */
+    class ManagedEngine(
+        val accountId: String,
+        val generation: Long,
+        val engine: FluidSync,
+        val onClose: () -> Unit = {},
+    )
+
+    data class RemoteApplySummary(
+        val stopsChanged: Boolean = false,
+        val routesChanged: Boolean = false,
+        val placesChanged: Boolean = false,
+        val routinesChanged: Boolean = false,
+    ) {
+        val anyChanged: Boolean get() = stopsChanged || routesChanged || placesChanged || routinesChanged
+    }
+
+    private data class PendingMutation(
+        val seq: Long,
+        val payload: JSONObject,
+    )
+
+    private val ownerFile = File(stateDir, SYNC_OWNER_FILE)
+    private val pendingOpsFile = File(stateDir, SYNC_PENDING_OPS_FILE)
+
+    private val engineLock = Any()
+    private val pendingLock = Any()
+    private val jobLock = Any()
+    private val syncMutex = Mutex()
+    private val generation = AtomicLong(1L)
+    private val localMutationSeq = AtomicLong(0L)
+    private val opsWake = Channel<Unit>(Channel.CONFLATED)
+
+    private val pendingQueue = ArrayDeque<PendingMutation>()
+    private var pendingLoaded = false
+
+    @Volatile
+    private var managed: ManagedEngine? = null
+
+    @Volatile
+    private var cachedOwner: String? = null
+
+    @Volatile
+    private var ownerLoaded = false
+
+    @Volatile
+    private var wiping = false
+
+    @Volatile
+    private var started = false
+
+    private val activeSyncJobs = mutableSetOf<Job>()
+    private var bgReconcileJob: Job? = null
+    private var overviewCollector: Job? = null
+    private var opsWorkerJob: Job? = null
+
+    private val _overview = MutableStateFlow(SyncOverview())
+    val overview: StateFlow<SyncOverview> = _overview.asStateFlow()
+
+    private val _syncStatus = MutableStateFlow<SyncStatus?>(null)
+    val syncStatus: StateFlow<SyncStatus?> = _syncStatus.asStateFlow()
+
+    private val inertSync: FluidSync by lazy {
+        FluidSync(
+            store = InMemorySyncStore(),
+            relay = object : SyncSnapshotRelay {
+                override suspend fun pull(space: SyncSpaceId, since: Long, limit: Int): SyncPullResult =
+                    throw SyncRelayException(SyncFailure.Rejected("signed_out", "nessun account collegato"))
+                override suspend fun pullSnapshot(space: SyncSpaceId, since: Long, limit: Int): SyncPullResult =
+                    throw SyncRelayException(SyncFailure.Rejected("signed_out", "nessun account collegato"))
+                override suspend fun push(space: SyncSpaceId, batch: SyncPushBatch): SyncPushResult =
+                    throw SyncRelayException(SyncFailure.Rejected("signed_out", "nessun account collegato"))
+            },
+            sealer = object : SyncSealer {
+                override suspend fun seal(context: SyncSealContext, plaintext: ByteArray): SyncSealedPayload =
+                    throw SyncSealException("nessun account collegato")
+                override suspend fun open(context: SyncSealContext, payload: SyncSealedPayload): ByteArray =
+                    throw SyncSealException("nessun account collegato")
+            },
+            node = "inert",
+            dispatcher = Dispatchers.IO,
+        )
+    }
+
+    /**
+     * Il motore attivo, usato da `FluidSyncHost` per `FluidSyncWorker` in sottofondo.
+     * Espone il database reale SOLO se c'e' un account collegato che coincide con il
+     * proprietario locale verificato (mai durante un cambio account A -> B o un wipe).
+     */
+    val fluidSync: FluidSync
+        get() {
+            if (wiping) return inertSync
+            val activeId = currentSignedInId() ?: return inertSync
+            if (readOwner() != activeId) return inertSync
+            return ensureEngineFor(activeId, generation.get()).engine
+        }
+
+    private fun currentSignedInId(): String? =
+        (gateway.state.value as? AccountState.SignedIn)?.profile?.id
+
+    private fun readOwner(): String? {
+        if (!ownerLoaded) {
+            cachedOwner = runCatching {
+                if (!ownerFile.isFile) null
+                else JSONObject(ownerFile.readText()).optString("accountId").takeIf { it.isNotBlank() }
+            }.getOrNull()
+            ownerLoaded = true
+        }
+        return cachedOwner
+    }
+
+    private fun writeOwner(accountId: String) {
+        cachedOwner = accountId
+        ownerLoaded = true
+        runCatching {
+            stateDir.mkdirs()
+            Durable.write(ownerFile, JSONObject().put("accountId", accountId).toString())
+        }
+    }
+
+    private fun clearOwner() {
+        cachedOwner = null
+        ownerLoaded = true
+        runCatching { ownerFile.delete() }
+    }
+
+    private fun ensureEngineFor(accountId: String, gen: Long): ManagedEngine = synchronized(engineLock) {
+        val current = managed
+        if (current != null && current.accountId == accountId && current.generation == gen) {
+            return current
+        }
+        closeEngineLocked()
+        val created = engineFactory(accountId, gen) {
+            !wiping && generation.get() == gen && currentSignedInId() == accountId &&
+                cachedOwner == accountId && accountId.isNotEmpty()
+        }
+        managed = created
+        attachEngineObservers(created)
+        created
+    }
+
+    private fun closeEngineLocked() {
+        overviewCollector?.cancel()
+        overviewCollector = null
+        managed?.onClose?.invoke()
+        managed = null
+    }
+
+    private fun attachEngineObservers(holder: ManagedEngine) {
+        overviewCollector?.cancel()
+        overviewCollector = scope.launch {
+            var lastReconciledAt: Long? = null
+            holder.engine.overview.collect { ov ->
+                if (wiping || generation.get() != holder.generation) return@collect
+                _overview.value = ov
+                _syncStatus.value = if (currentSignedInId() == holder.accountId && holder.accountId.isNotEmpty()) {
+                    ov.toSyncStatus(
+                        phrases = SyncPhrases.of(FluidLanguage.Italian),
+                        label = TransitSyncSchema::spaceLabelItalian,
+                    )
+                } else {
+                    null
+                }
+                // Se `FluidSyncWorker` ha completato un giro in sottofondo nello stesso
+                // processo, svuota eventuali mutazioni locali in coda e riallinea gli archivi.
+                val successAt = ov.lastSuccessMillis
+                if (!ov.syncing && successAt != null && successAt != lastReconciledAt &&
+                    currentSignedInId() == holder.accountId && holder.accountId.isNotEmpty()
+                ) {
+                    lastReconciledAt = successAt
+                    val job = scope.launch(Dispatchers.IO) {
+                        syncMutex.withLock {
+                            if (wiping || generation.get() != holder.generation ||
+                                currentSignedInId() != holder.accountId || managed !== holder
+                            ) {
+                                return@withLock
+                            }
+                            drainPendingOpsLocked(holder.engine)
+                            val summary = reconcileSpacesToLocalLocked(holder.engine)
+                            if (summary.anyChanged) onRemoteApplied(summary)
+                        }
+                    }
+                    synchronized(jobLock) { bgReconcileJob = job }
+                }
+            }
+        }
+    }
+
+    fun start() {
+        if (started) return
+        started = true
+        loadPendingOpsIfNeeded()
+
+        favorites.onMutation = { m -> recordPendingOp(encodeFavMutation(m)) }
+        savedPlaces.onMutation = { m -> recordPendingOp(encodePlaceMutation(m)) }
+        routines.onMutation = { m -> recordPendingOp(encodeRoutineMutation(m)) }
+        gateway.onWiped {
+            handleRemoteWipe()
+        }
+
+        launchOpsWorker()
+
+        // Osserva l'account: gestisce primo accesso, riavvio stesso account e cambio account A -> B.
+        scope.launch(Dispatchers.IO) {
+            gateway.state.collect { state ->
+                when (state) {
+                    is AccountState.SignedIn -> {
+                        if (wiping) return@collect
+                        runCatching { schedulePeriodicWork() }
+                        syncNow()
+                    }
+                    else -> {
+                        _syncStatus.value = null
+                    }
+                }
+            }
+        }
+    }
+
+    private fun launchOpsWorker() {
+        opsWorkerJob?.cancel()
+        opsWorkerJob = scope.launch(Dispatchers.IO) {
+            for (@Suppress("UNUSED_VARIABLE") tick in opsWake) {
+                if (wiping) continue
+                val accountId = currentSignedInId() ?: continue
+                if (readOwner() != accountId) continue
+                syncMutex.withLock {
+                    if (wiping || currentSignedInId() != accountId || readOwner() != accountId) return@withLock
+                    val holder = ensureEngineFor(accountId, generation.get())
+                    drainPendingOpsLocked(holder.engine)
+                }
+            }
+        }
+    }
+
+    /** Attende che tutte le mutazioni locali durevoli siano state riversate in `SyncSpace`. */
+    suspend fun flushLocalMutations() = withContext(Dispatchers.IO) {
+        val accountId = currentSignedInId() ?: return@withContext
+        syncMutex.withLock {
+            if (wiping || currentSignedInId() != accountId) return@withLock
+            val holder = prepareAccountSessionLocked(accountId) ?: return@withLock
+            drainPendingOpsLocked(holder.engine)
+        }
+    }
+
+    /**
+     * Esegue un giro completo protetto da generazione di sessione e mutazioni durevoli:
+     * prepara/verifica il proprietario dell'account, applica le mutazioni locali pendenti,
+     * esegue `syncAll()`, riapplica eventuali mutazioni arrivate DURANTE il giro prima di
+     * riconciliare gli archivi locali (impedendo sovrascritture) e rilancia un giro breve se
+     * sono arrivate modifiche a meta' sincronizzazione.
+     */
+    suspend fun syncNow(): SyncReport? {
+        if (wiping) return null
+        val accountId = currentSignedInId() ?: run {
+            _syncStatus.value = null
+            return null
+        }
+        return withContext(Dispatchers.IO) {
+            var result: SyncReport? = null
+            val syncJob = scope.launch(Dispatchers.IO) {
+                result = syncNowInternal(accountId)
+            }
+            synchronized(jobLock) { activeSyncJobs += syncJob }
+            try {
+                syncJob.join()
+            } finally {
+                synchronized(jobLock) { activeSyncJobs -= syncJob }
+            }
+            result
+        }
+    }
+
+    private suspend fun syncNowInternal(accountId: String): SyncReport? {
+        return try {
+            syncMutex.withLock {
+                if (wiping || currentSignedInId() != accountId) {
+                    return@withLock null
+                }
+                val holder = prepareAccountSessionLocked(accountId) ?: return@withLock null
+                val engine = holder.engine
+                drainPendingOpsLocked(engine)
+
+                val seqBeforeSync = localMutationSeq.get()
+                var report = try {
+                    engine.syncAll()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    FluidLog.warn("sync", "giro fallito: ${FluidLogFailure.describe(e)}")
+                    return@withLock null
+                }
+
+                if (wiping || generation.get() != holder.generation || currentSignedInId() != accountId) {
+                    return@withLock null
+                }
+
+                // Drena eventuali mutazioni locali arrivate DURANTE la chiamata di rete PRIMA
+                // di proiettare gli spazi sui file locali: nessuna modifica appena fatta si perde.
+                drainPendingOpsLocked(engine)
+                var summary = reconcileSpacesToLocalLocked(engine)
+                if (summary.anyChanged) {
+                    onRemoteApplied(summary)
+                }
+
+                // Se l'utente ha modificato qualcosa mentre il giro era in volo, spinge subito anche quella modifica.
+                if (localMutationSeq.get() > seqBeforeSync && report.failure == null &&
+                    !wiping && generation.get() == holder.generation && currentSignedInId() == accountId
+                ) {
+                    val followUp = runCatching { engine.syncAll() }.getOrNull()
+                    if (followUp != null) {
+                        report = followUp
+                        drainPendingOpsLocked(engine)
+                        val summary2 = reconcileSpacesToLocalLocked(engine)
+                        if (summary2.anyChanged) onRemoteApplied(summary2)
+                    }
+                }
+
+                _overview.value = engine.overview.value
+                _syncStatus.value = engine.overview.value.toSyncStatus(
+                    phrases = SyncPhrases.of(FluidLanguage.Italian),
+                    label = TransitSyncSchema::spaceLabelItalian,
+                )
+                if (report.failure == null) {
+                    FluidLog.event("sync", "sincronizzazione completata")
+                } else {
+                    FluidLog.warn("sync", "sincronizzazione con esito non completo")
+                }
+                report
+            }
+        } catch (_: CancellationException) {
+            null
+        }
+    }
+
+    /**
+     * Esegue il ripristino di un backup cifrato sotto `syncMutex` e con i giri concorrenti
+     * fermati, allineando localmente tutti gli spazi `SyncSpace` senza effettuare alcuna
+     * chiamata a `PampaAccount` dentro il lock (evita deadlock AB-BA con `sessionLock`), e
+     * avvia subito dopo `syncNow()` (tracciato in `activeSyncJobs` e cancellabile da `onWiped`).
+     */
+    suspend fun restoreUnderLock(
+        expectedAccountId: String,
+        applyBackup: suspend () -> Unit,
+        afterRestore: suspend () -> Unit = {},
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (wiping || currentSignedInId() != expectedAccountId) return@withContext false
+        val nextGen = generation.incrementAndGet()
+        cancelInFlightJobs()
+        runCatching { cancelBackgroundWorkBlocking() }
+        val appliedLocally = syncMutex.withLock {
+            if (wiping || currentSignedInId() != expectedAccountId) return@withLock false
+            clearPendingOps()
+            synchronized(engineLock) { closeEngineLocked() }
+            val owner = readOwner()
+            if (owner != null && owner != expectedAccountId) {
+                deleteDiskArtifacts()
+            }
+            applyBackup()
+            writeOwner(expectedAccountId)
+            val holder = ensureEngineFor(expectedAccountId, nextGen)
+            writeEntireLocalStateToSpacesLocked(holder.engine)
+            _overview.value = holder.engine.overview.value
+            _syncStatus.value = holder.engine.overview.value.toSyncStatus(
+                phrases = SyncPhrases.of(FluidLanguage.Italian),
+                label = TransitSyncSchema::spaceLabelItalian,
+            )
+            true
+        }
+        if (!appliedLocally) return@withContext false
+        // Il giro di rete gira fuori da `syncMutex` tramite `syncNow()`, che e' registrato in
+        // `activeSyncJobs` e viene cancellato immediatamente se `onWiped` arriva sotto `sessionLock`.
+        if (!wiping && currentSignedInId() == expectedAccountId) {
+            runCatching { syncNow() }
+        }
+        if (wiping || currentSignedInId() != expectedAccountId) return@withContext false
+        afterRestore()
+        true
+    }
+
+    /**
+     * Pulizia completa su uscita da remoto (`PampaAccount.onWiped`):
+     * 1. Invalida la generazione e cancella subito ogni giro in volo PRIMA di prendere `syncMutex`
+     *    (evita il deadlock AB-BA con `PampaAccountClient.sessionLock`).
+     * 2. Ferma i lavori WorkManager in modo sincrono.
+     * 3. Cancella preferiti, posti, routine, coda mutazioni, file proprietario e TUTTI i file
+     *    su disco (`fluid_sync.db`, `-wal`, `-shm`, `fluid_sync_versions.json`, impronta backup)
+     *    anche a processo freddo quando `managed == null`.
+     */
+    suspend fun handleRemoteWipe() = withContext(Dispatchers.IO) {
+        wiping = true
+        generation.incrementAndGet()
+        cancelInFlightJobs()
+        runCatching { cancelBackgroundWorkBlocking() }
+        try {
+            syncMutex.withLock {
+                favorites.clear()
+                savedPlaces.clear()
+                routines.clear()
+                clearPendingOps()
+                clearOwner()
+                synchronized(engineLock) { closeEngineLocked() }
+                deleteDiskArtifacts()
+                _overview.value = SyncOverview()
+                _syncStatus.value = null
+                FluidLog.event("sync", "pulizia completa su uscita da remoto")
+            }
+        } finally {
+            wiping = false
+        }
+        launchOpsWorker()
+        onWipedCleanup()
+    }
+
+    private fun cancelInFlightJobs() {
+        synchronized(jobLock) {
+            activeSyncJobs.forEach { it.cancel() }
+            activeSyncJobs.clear()
+            bgReconcileJob?.cancel()
+            bgReconcileJob = null
+        }
+    }
+
+    /**
+     * Garantisce isolamento stretto fra account prima di aprire o usare gli spazi:
+     * - proprietario assente (`null`): primo accesso su dati puramente locali -> li adotta e semina;
+     * - stesso proprietario (`owner == accountId`): riapre il registro esistente senza riseminare;
+     * - proprietario diverso (`owner != accountId`, cambio A -> B): svuota archivi locali e disco
+     *   prima di aprire il motore per B, evitando qualsiasi travaso fra account.
+     */
+    private suspend fun prepareAccountSessionLocked(accountId: String): ManagedEngine? {
+        if (wiping || currentSignedInId() != accountId) return null
+        val owner = readOwner()
+        return when {
+            owner == null -> {
+                writeOwner(accountId)
+                val holder = ensureEngineFor(accountId, generation.get())
+                seedLocalIntoSpacesLocked(holder.engine)
+                holder
+            }
+            owner == accountId -> {
+                ensureEngineFor(accountId, generation.get())
+            }
+            else -> {
+                // Cambio account A -> B: azzera i dati locali di A prima di collegare B.
+                val nextGen = generation.incrementAndGet()
+                runCatching { cancelBackgroundWorkBlocking() }
+                synchronized(engineLock) { closeEngineLocked() }
+                favorites.clear()
+                savedPlaces.clear()
+                routines.clear()
+                clearPendingOps()
+                deleteDiskArtifacts()
+                writeOwner(accountId)
+                onWipedCleanup()
+                ensureEngineFor(accountId, nextGen)
+            }
+        }
+    }
+
+    // --------------------------------------------------------- Coda durevole mutazioni locali
+
+    private fun shouldRecordLocalMutation(): Boolean =
+        !wiping && (currentSignedInId() != null || readOwner() != null)
+
+    private fun loadPendingOpsIfNeeded() {
+        synchronized(pendingLock) {
+            if (pendingLoaded) return
+            pendingLoaded = true
+            if (!pendingOpsFile.isFile) return
+            runCatching {
+                pendingOpsFile.readLines(Charsets.UTF_8).forEach { line ->
+                    val trimmed = line.trim()
+                    if (trimmed.isEmpty()) return@forEach
+                    val obj = JSONObject(trimmed)
+                    val seq = obj.optLong("seq", localMutationSeq.incrementAndGet())
+                    if (seq > localMutationSeq.get()) localMutationSeq.set(seq)
+                    pendingQueue.addLast(PendingMutation(seq, obj))
+                }
+            }
+        }
+    }
+
+    private fun recordPendingOp(payload: JSONObject) {
+        if (!shouldRecordLocalMutation()) return
+        synchronized(pendingLock) {
+            loadPendingOpsIfNeeded()
+            val seq = localMutationSeq.incrementAndGet()
+            payload.put("seq", seq)
+            pendingQueue.addLast(PendingMutation(seq, payload))
+            persistPendingOpsLocked()
+        }
+        opsWake.trySend(Unit)
+    }
+
+    private fun clearPendingOps() {
+        synchronized(pendingLock) {
+            pendingQueue.clear()
+            pendingLoaded = true
+            runCatching { pendingOpsFile.delete() }
+        }
+    }
+
+    private fun persistPendingOpsLocked() {
+        runCatching {
+            if (pendingQueue.isEmpty()) {
+                pendingOpsFile.delete()
+            } else {
+                stateDir.mkdirs()
+                val text = buildString {
+                    for (entry in pendingQueue) {
+                        append(entry.payload.toString())
+                        append('\n')
+                    }
+                }
+                Durable.write(pendingOpsFile, text)
+            }
+        }
+    }
+
+    private suspend fun drainPendingOpsLocked(engine: FluidSync) {
+        loadPendingOpsIfNeeded()
+        while (true) {
+            val batch = synchronized(pendingLock) { pendingQueue.toList() }
+            if (batch.isEmpty()) return
+            for (item in batch) {
+                applyPendingOpToSpace(engine, item.payload)
+            }
+            val lastSeq = batch.last().seq
+            synchronized(pendingLock) {
+                while (pendingQueue.isNotEmpty() && pendingQueue.first().seq <= lastSeq) {
+                    pendingQueue.removeFirst()
+                }
+                persistPendingOpsLocked()
+            }
+        }
+    }
+
+    private fun encodeFavMutation(m: Favorites.Mutation): JSONObject = when (m) {
+        is Favorites.Mutation.StopAdded -> JSONObject()
+            .put("op", "stop_add")
+            .put("h", m.stop.idHashHex)
+            .put("n", m.stop.name)
+        is Favorites.Mutation.StopRemoved -> JSONObject()
+            .put("op", "stop_remove")
+            .put("h", m.idHashHex)
+        is Favorites.Mutation.RouteAdded -> JSONObject()
+            .put("op", "route_add")
+            .put("h", m.route.idHashHex)
+            .put("n", m.route.shortName)
+            .put("c", m.route.colorRgb)
+        is Favorites.Mutation.RouteRemoved -> JSONObject()
+            .put("op", "route_remove")
+            .put("h", m.idHashHex)
+    }
+
+    private fun encodePlaceMutation(m: SavedPlaces.Mutation): JSONObject = when (m) {
+        is SavedPlaces.Mutation.Added -> JSONObject()
+            .put("op", "place_upsert")
+            .put("id", m.entry.id)
+            .put("label", m.entry.label)
+            .put("lat", m.entry.lat)
+            .put("lon", m.entry.lon)
+        is SavedPlaces.Mutation.Restored -> JSONObject()
+            .put("op", "place_upsert")
+            .put("id", m.entry.id)
+            .put("label", m.entry.label)
+            .put("lat", m.entry.lat)
+            .put("lon", m.entry.lon)
+        is SavedPlaces.Mutation.Removed -> JSONObject()
+            .put("op", "place_remove")
+            .put("id", m.entry.id)
+            .put("label", m.entry.label)
+    }
+
+    private fun encodeRoutineMutation(m: Routines.Mutation): JSONObject = when (m) {
+        is Routines.Mutation.Upserted -> JSONObject()
+            .put("op", "routine_upsert")
+            .put("id", m.routine.id)
+            .put("label", m.routine.label)
+            .put("fromLat", m.routine.fromLat)
+            .put("fromLon", m.routine.fromLon)
+            .put("toLat", m.routine.toLat)
+            .put("toLon", m.routine.toLon)
+            .put("toName", m.routine.toName)
+            .put("days", JSONArray().apply { m.routine.days.sorted().forEach { put(it) } })
+            .put("anchor", m.routine.anchor)
+            .put("anchorMinutes", m.routine.anchorMinutes)
+            .put("enabled", m.routine.enabled)
+        is Routines.Mutation.Removed -> JSONObject()
+            .put("op", "routine_remove")
+            .put("id", m.id)
+    }
+
+    private suspend fun applyPendingOpToSpace(engine: FluidSync, obj: JSONObject) {
+        when (obj.optString("op")) {
+            "stop_add" -> {
+                val id = TransitSyncSchema.stopRecordId(obj.optString("h")) ?: return
+                val stop = Favorites.Stop(obj.optString("h"), obj.optString("n"))
+                engine.space(SpaceStops).edit(id) { writeStop(stop) }
+            }
+            "stop_remove" -> {
+                val id = TransitSyncSchema.stopRecordId(obj.optString("h")) ?: return
+                engine.space(SpaceStops).edit(id) { writeInactive() }
+            }
+            "route_add" -> {
+                val id = TransitSyncSchema.routeRecordId(obj.optString("h")) ?: return
+                val route = Favorites.Route(obj.optString("h"), obj.optString("n"), obj.optInt("c"))
+                engine.space(SpaceRoutes).edit(id) { writeRoute(route) }
+            }
+            "route_remove" -> {
+                val id = TransitSyncSchema.routeRecordId(obj.optString("h")) ?: return
+                engine.space(SpaceRoutes).edit(id) { writeInactive() }
+            }
+            "place_upsert" -> {
+                val entry = SavedPlaces.Entry(
+                    id = obj.optLong("id"),
+                    label = obj.optString("label"),
+                    lat = obj.optDouble("lat"),
+                    lon = obj.optDouble("lon"),
+                )
+                val recordId = TransitSyncSchema.placeRecordIdForLabel(entry.label)
+                engine.space(SpacePlaces).edit(recordId) { writePlace(entry) }
+            }
+            "place_remove" -> {
+                val label = obj.optString("label")
+                val space = engine.space(SpacePlaces).also { it.load() }
+                val canonicalId = TransitSyncSchema.placeRecordIdForLabel(label)
+                space.edit(canonicalId) { writeInactive() }
+                // Disattiva anche eventuali record legacy con la stessa etichetta normalizzata.
+                val targetNorm = TransitSyncSchema.normalizePlaceLabel(label)
+                for ((recId, doc) in space.state.value.records) {
+                    if (recId != canonicalId && doc.bool("active") == true) {
+                        val recLabel = doc.text("label")?.let(TransitSyncSchema::normalizePlaceLabel)
+                        if (recLabel == targetNorm) {
+                            space.edit(recId) { writeInactive() }
+                        }
+                    }
+                }
+            }
+            "routine_upsert" -> {
+                val daysArr = obj.optJSONArray("days")
+                val days = if (daysArr != null) {
+                    (0 until daysArr.length()).mapNotNull { i -> daysArr.optInt(i, -1).takeIf { it in 1..7 } }.toSet()
+                } else {
+                    emptySet()
+                }
+                val r = Routines.Routine(
+                    id = obj.optLong("id"),
+                    label = obj.optString("label"),
+                    fromLat = obj.optDouble("fromLat"),
+                    fromLon = obj.optDouble("fromLon"),
+                    toLat = obj.optDouble("toLat"),
+                    toLon = obj.optDouble("toLon"),
+                    toName = obj.optString("toName"),
+                    days = days,
+                    anchor = obj.optString("anchor", "arrive"),
+                    anchorMinutes = obj.optInt("anchorMinutes"),
+                    enabled = obj.optBoolean("enabled", true),
+                )
+                engine.space(SpaceRoutines).edit(TransitSyncSchema.routineRecordId(r.id)) { writeRoutine(r) }
+            }
+            "routine_remove" -> {
+                val id = obj.optLong("id")
+                engine.space(SpaceRoutines).edit(TransitSyncSchema.routineRecordId(id)) { writeInactive() }
+            }
+        }
+    }
+
+    // --------------------------------------------------------- Semina & Riconciliazione
+
+    /**
+     * Semina solo gli elementi locali non ancora presenti nel registro `SyncSpace`
+     * (chiamata esclusivamente quando l'archivio locale non apparteneva ancora ad alcun account).
+     */
+    private suspend fun seedLocalIntoSpacesLocked(engine: FluidSync) {
+        val stopsSpace = engine.space(SpaceStops).also { it.load() }
+        for (stop in favorites.stops()) {
+            val id = TransitSyncSchema.stopRecordId(stop.idHashHex) ?: continue
+            if (stopsSpace.document(id) == null) {
+                stopsSpace.edit(id) { writeStop(stop) }
+            }
+        }
+        val routesSpace = engine.space(SpaceRoutes).also { it.load() }
+        for (route in favorites.routes()) {
+            val id = TransitSyncSchema.routeRecordId(route.idHashHex) ?: continue
+            if (routesSpace.document(id) == null) {
+                routesSpace.edit(id) { writeRoute(route) }
+            }
+        }
+        val placesSpace = engine.space(SpacePlaces).also { it.load() }
+        for (place in savedPlaces.load()) {
+            val id = TransitSyncSchema.placeRecordIdForLabel(place.label)
+            if (placesSpace.document(id) == null) {
+                placesSpace.edit(id) { writePlace(place) }
+            }
+        }
+        val routinesSpace = engine.space(SpaceRoutines).also { it.load() }
+        for (routine in routines.list()) {
+            val id = TransitSyncSchema.routineRecordId(routine.id)
+            if (routinesSpace.document(id) == null) {
+                routinesSpace.edit(id) { writeRoutine(routine) }
+            }
+        }
+    }
+
+    /** Usato dopo un ripristino di backup: allinea gli spazi allo stato appena ripristinato. */
+    private suspend fun writeEntireLocalStateToSpacesLocked(engine: FluidSync) {
+        val stopsSpace = engine.space(SpaceStops).also { it.load() }
+        val localStopIds = favorites.stops().mapNotNull { s ->
+            TransitSyncSchema.stopRecordId(s.idHashHex)?.also { id ->
+                stopsSpace.edit(id) { writeStop(s) }
+            }
+        }.toSet()
+        for ((id, doc) in stopsSpace.state.value.records) {
+            if (id !in localStopIds && doc.bool("active") == true) {
+                stopsSpace.edit(id) { writeInactive() }
+            }
+        }
+
+        val routesSpace = engine.space(SpaceRoutes).also { it.load() }
+        val localRouteIds = favorites.routes().mapNotNull { r ->
+            TransitSyncSchema.routeRecordId(r.idHashHex)?.also { id ->
+                routesSpace.edit(id) { writeRoute(r) }
+            }
+        }.toSet()
+        for ((id, doc) in routesSpace.state.value.records) {
+            if (id !in localRouteIds && doc.bool("active") == true) {
+                routesSpace.edit(id) { writeInactive() }
+            }
+        }
+
+        val placesSpace = engine.space(SpacePlaces).also { it.load() }
+        val localPlaceIds = savedPlaces.load().map { p ->
+            TransitSyncSchema.placeRecordIdForLabel(p.label).also { id ->
+                placesSpace.edit(id) { writePlace(p) }
+            }
+        }.toSet()
+        for ((id, doc) in placesSpace.state.value.records) {
+            if (id !in localPlaceIds && doc.bool("active") == true) {
+                placesSpace.edit(id) { writeInactive() }
+            }
+        }
+
+        val routinesSpace = engine.space(SpaceRoutines).also { it.load() }
+        val localRoutineIds = routines.list().map { r ->
+            TransitSyncSchema.routineRecordId(r.id).also { id ->
+                routinesSpace.edit(id) { writeRoutine(r) }
+            }
+        }.toSet()
+        for ((id, doc) in routinesSpace.state.value.records) {
+            if (id !in localRoutineIds && doc.bool("active") == true) {
+                routinesSpace.edit(id) { writeInactive() }
+            }
+        }
+    }
+
+    private suspend fun reconcileSpacesToLocalLocked(engine: FluidSync): RemoteApplySummary {
+        val stopsSpace = engine.space(SpaceStops).also { it.load() }
+        val routesSpace = engine.space(SpaceRoutes).also { it.load() }
+        val placesSpace = engine.space(SpacePlaces).also { it.load() }
+        val routinesSpace = engine.space(SpaceRoutines).also { it.load() }
+
+        val currentStops = favorites.stops()
+        val currentRoutes = favorites.routes()
+        val syncedStops = stopsSpace.state.value.records.entries
+            .mapNotNull { (id, doc) -> TransitSyncSchema.readStop(id, doc) }
+            .sortedBy { it.idHashHex }
+        val syncedRoutes = routesSpace.state.value.records.entries
+            .mapNotNull { (id, doc) -> TransitSyncSchema.readRoute(id, doc) }
+            .sortedBy { it.idHashHex }
+
+        val stopsChanged = !stopsEqual(currentStops, syncedStops)
+        val routesChanged = !routesEqual(currentRoutes, syncedRoutes)
+        if (stopsChanged || routesChanged) {
+            val orderedStops = preserveOrder(currentStops, syncedStops) { it.idHashHex }
+            val orderedRoutes = preserveOrder(currentRoutes, syncedRoutes) { it.idHashHex }
+            favorites.replaceAll(orderedStops, orderedRoutes)
+        }
+
+        val currentPlaces = savedPlaces.load()
+        // Disattiva eventuali duplicati legacy nel registro se esistono due record attivi con la stessa etichetta.
+        val activePlaces = placesSpace.state.value.records.entries
+            .mapNotNull { (recId, doc) -> TransitSyncSchema.readPlace(doc)?.let { Triple(recId, doc.latestStamp, it) } }
+            .sortedByDescending { it.second }
+        val seenPlaceLabels = HashSet<String>()
+        val syncedPlaces = buildList {
+            for ((recId, _, entry) in activePlaces) {
+                val norm = TransitSyncSchema.normalizePlaceLabel(entry.label)
+                if (seenPlaceLabels.add(norm)) {
+                    add(entry)
+                } else {
+                    placesSpace.edit(recId) { writeInactive() }
+                }
+            }
+        }.sortedBy { it.id }
+        val placesChanged = !placesEqual(currentPlaces, syncedPlaces)
+        if (placesChanged) {
+            savedPlaces.replaceAll(syncedPlaces)
+        }
+
+        val currentRoutines = routines.list()
+        val localById = currentRoutines.associateBy { it.id }
+        val syncedRoutines = routinesSpace.state.value.records.values
+            .mapNotNull { doc -> TransitSyncSchema.readRoutine(doc, localById) }
+            .sortedBy { it.id }
+        val routinesChanged = !routinesEqual(currentRoutines, syncedRoutines)
+        if (routinesChanged) {
+            routines.replaceAll(syncedRoutines)
+        }
+
+        return RemoteApplySummary(
+            stopsChanged = stopsChanged,
+            routesChanged = routesChanged,
+            placesChanged = placesChanged,
+            routinesChanged = routinesChanged,
+        )
+    }
+
+    private fun <T> preserveOrder(existing: List<T>, incoming: List<T>, key: (T) -> String): List<T> {
+        val byKey = incoming.associateBy(key)
+        val kept = existing.mapNotNull { byKey[key(it)] }
+        val seen = kept.mapTo(HashSet(), key)
+        return kept + incoming.filter { key(it) !in seen }
+    }
+
+    private fun stopsEqual(a: List<Favorites.Stop>, b: List<Favorites.Stop>): Boolean =
+        a.associate { it.idHashHex to it.name } == b.associate { it.idHashHex to it.name }
+
+    private fun routesEqual(a: List<Favorites.Route>, b: List<Favorites.Route>): Boolean =
+        a.associate { it.idHashHex to (it.shortName to it.colorRgb) } ==
+            b.associate { it.idHashHex to (it.shortName to it.colorRgb) }
+
+    private fun placesEqual(a: List<SavedPlaces.Entry>, b: List<SavedPlaces.Entry>): Boolean =
+        a.associate { it.id to listOf(it.label, it.lat, it.lon) } ==
+            b.associate { it.id to listOf(it.label, it.lat, it.lon) }
+
+    private fun routinesEqual(a: List<Routines.Routine>, b: List<Routines.Routine>): Boolean {
+        fun sig(r: Routines.Routine) = listOf(
+            r.label, r.fromLat, r.fromLon, r.toLat, r.toLon, r.toName,
+            r.days, r.anchor, r.anchorMinutes, r.enabled,
+        )
+        return a.associate { it.id to sig(it) } == b.associate { it.id to sig(it) }
+    }
+
+    companion object {
+        internal const val SYNC_DB_NAME = "fluid_sync.db"
+        internal const val SYNC_VERSIONS_FILE = "fluid_sync_versions.json"
+        internal const val SYNC_OWNER_FILE = "fluid_sync_owner.json"
+        internal const val SYNC_PENDING_OPS_FILE = "fluid_sync_pending.jsonl"
+        internal const val BACKUP_FINGERPRINT_FILE = "fluid_backup_fingerprint.txt"
+
+        fun deleteSyncDiskFiles(dir: File) {
+            val names = listOf(
+                SYNC_DB_NAME,
+                "$SYNC_DB_NAME-wal",
+                "$SYNC_DB_NAME-shm",
+                SYNC_VERSIONS_FILE,
+                SYNC_PENDING_OPS_FILE,
+                SYNC_OWNER_FILE,
+                BACKUP_FINGERPRINT_FILE,
+            )
+            for (name in names) {
+                runCatching { File(dir, name).delete() }
+            }
+        }
+
+        fun create(
+            context: Context,
+            gateway: TransitAccountGateway,
+            favorites: Favorites,
+            savedPlaces: SavedPlaces,
+            routines: Routines,
+            scope: CoroutineScope,
+            onRemoteApplied: (RemoteApplySummary) -> Unit = {},
+            onWipedCleanup: () -> Unit = {},
+        ): TransitSyncCoordinator {
+            val app = context.applicationContext
+            val dir = app.noBackupFilesDir
+            val versionsFile = File(dir, SYNC_VERSIONS_FILE)
+            return TransitSyncCoordinator(
+                gateway = gateway,
+                favorites = favorites,
+                savedPlaces = savedPlaces,
+                routines = routines,
+                scope = scope,
+                stateDir = dir,
+                engineFactory = { accountId, gen, isSessionValid ->
+                    val sealer = PampaAppSyncSealer(
+                        gateway = gateway,
+                        versionStoreFile = versionsFile,
+                        sessionAccountId = accountId,
+                        isSessionValid = isSessionValid,
+                    )
+                    val relay = PampaAppSyncRelay(
+                        gateway = gateway,
+                        sessionAccountId = accountId,
+                        isSessionValid = isSessionValid,
+                    )
+                    val store = SqliteSyncStore(app, SYNC_DB_NAME)
+                    val engine = FluidSync(
+                        store = store,
+                        relay = relay,
+                        sealer = sealer,
+                        node = EngineInstallId.get(app),
+                        dispatcher = Dispatchers.IO,
+                        scheduler = FluidSyncWork.scheduler(app),
+                    )
+                    ManagedEngine(
+                        accountId = accountId,
+                        generation = gen,
+                        engine = engine,
+                        onClose = {
+                            runCatching { (store as Closeable).close() }
+                        },
+                    )
+                },
+                deleteDiskArtifacts = { deleteSyncDiskFiles(dir) },
+                schedulePeriodicWork = { FluidSyncWork.schedulePeriodic(app) },
+                cancelBackgroundWorkBlocking = {
+                    runCatching {
+                        val wm = WorkManager.getInstance(app)
+                        wm.cancelUniqueWork(FluidSyncWork.UniqueName).result.get(2, TimeUnit.SECONDS)
+                        wm.cancelUniqueWork(FluidSyncWork.PeriodicName).result.get(2, TimeUnit.SECONDS)
+                    }
+                },
+                onRemoteApplied = onRemoteApplied,
+                onWipedCleanup = onWipedCleanup,
+            )
+        }
+    }
+}

@@ -46,13 +46,19 @@ import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.MyLocation
 import dev.antigravity.fluidengine.ui.fluid.icons.Star
 
-/** Un luogo scelto: dalla ricerca, da un posto salvato o dal tieni-premuto. */
+/** Un luogo scelto: dalla ricerca, da un posto salvato (locale o Account Pampa) o dal tieni-premuto. */
 class PlaceRef(
     val name: String,
     val context: String,
     val lat: Double,
     val lon: Double,
     val savedId: Long? = null,
+    /**
+     * Vero per ogni posto personale dell'utente (locale o condiviso dall'Account Pampa):
+     * resta memorizzato nello stato del pannello cosi' «Cosa vede Aria» continua a oscurare
+     * nome e indirizzo anche se il permesso Luoghi viene revocato mentre la scheda e' aperta.
+     */
+    val isPersonal: Boolean = savedId != null,
 )
 
 /**

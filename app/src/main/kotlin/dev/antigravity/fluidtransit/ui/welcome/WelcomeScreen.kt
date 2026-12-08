@@ -54,6 +54,7 @@ internal fun WelcomeScreenContent(
     onWaitForWifi: () -> Unit,
     onRetry: () -> Unit,
 ) {
+    dev.antigravity.fluidengine.diagnostics.FluidDiagnosticsPage("benvenuto")
     Box(modifier = Modifier.fillMaxSize()) {
         FluidAmbientCanvas(
             ambient = FluidAmbient(tone = FluidHeroTone.Primary),

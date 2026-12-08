@@ -154,6 +154,12 @@ dependencies {
     implementation(project(":engine-ai")) // l'assistente: stati, provider, orchestratore, tool
     implementation(project(":engine-ai-bridge")) // tool federati: gli autobus per PampAI/Aria
     implementation(project(":engine-ai-ui")) // il pannello dell'assistente e le sue impostazioni
+    implementation(project(":engine-account")) // Account Pampa, tema/luoghi comuni, icone, chiavi E2E e backup (D-03)
+    implementation(project(":engine-account-ui")) // riga Account Pampa nelle impostazioni (D-03)
+    implementation(project(":engine-sync")) // sincronizzazione offline-first cifrata E2E (D-03)
+    implementation(project(":engine-feedback")) // Segnala un problema con ZIP e GitHub issue (D-04)
+    implementation(project(":engine-ink")) // segnatura screenshot col dito per engine-feedback (D-04)
+    implementation(project(":engine-diagnostics")) // crash/ANR/JankStats opt-in e FluidLog (D-04)
 
     // Il formato .ftb e il lettore mmap.
     implementation(project(":core-routing"))
@@ -165,6 +171,8 @@ dependencies {
     implementation("androidx.core:core-ktx:1.18.0")
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
+    // Stessa versione WorkManager di engine/versions.gradle per cancellare i lavori di engine-sync su onWiped.
+    implementation("androidx.work:work-runtime-ktx:2.11.2")
 
     // La mappa specializzata (TransitMapHost): stesso artefatto OpenGL ES 13.7.1
     // di :engine-map (engine/versions.gradle), cosi' nell'APK c'e' una sola versione

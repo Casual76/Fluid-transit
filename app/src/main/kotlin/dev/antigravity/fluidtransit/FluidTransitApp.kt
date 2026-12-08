@@ -34,7 +34,7 @@ object Flags {
     val GhostBus = EngineFlag(key = "rt.ghostbus.enabled", default = false)
 }
 
-class FluidTransitApp : Application() {
+class FluidTransitApp : Application(), dev.antigravity.fluidengine.sync.FluidSyncHost {
 
     /** Vive quanto il processo: niente di quello che parte qui ha qualcosa da cui essere cancellato. */
     /**
@@ -241,6 +241,101 @@ class FluidTransitApp : Application() {
     val travelMode by lazy { dev.antigravity.fluidtransit.data.nav.TravelModeStore(this) }
 
     /**
+     * Account Pampa, luoghi condivisi, sincronizzazione cifrata E2E e backup (D-03).
+     * Tutto resta offline-first: senza Pampa Store o senza accesso non parte rete
+     * e l'app funziona interamente in locale.
+     */
+    val accountGateway: dev.antigravity.fluidtransit.data.account.TransitAccountGateway by lazy {
+        dev.antigravity.fluidtransit.data.account.PampaAccountGateway(this)
+    }
+
+    val sharedPlaces by lazy {
+        dev.antigravity.fluidtransit.data.account.TransitSharedPlaces(accountGateway, applicationScope)
+    }
+
+    val syncCoordinator: dev.antigravity.fluidtransit.data.sync.TransitSyncCoordinator by lazy {
+        dev.antigravity.fluidtransit.data.sync.TransitSyncCoordinator.create(
+            context = this,
+            gateway = accountGateway,
+            favorites = favorites,
+            savedPlaces = savedPlaces,
+            routines = routines,
+            scope = applicationScope,
+            onRemoteApplied = { summary ->
+                if (summary.routinesChanged) {
+                    runCatching {
+                        dev.antigravity.fluidtransit.data.routines.RoutineScheduler.rescheduleAll(this)
+                    }
+                }
+                if (summary.stopsChanged || summary.routinesChanged) {
+                    applicationScope.launch {
+                        runCatching {
+                            dev.antigravity.fluidtransit.ui.widget.StopWidget().updateAll(this@FluidTransitApp)
+                            dev.antigravity.fluidtransit.ui.widget.RoutineWidget().updateAll(this@FluidTransitApp)
+                        }
+                    }
+                }
+            },
+            onWipedCleanup = {
+                sharedPlaces.clearOnWipe()
+                backupManager.clearOnWipe()
+                runCatching {
+                    dev.antigravity.fluidtransit.data.routines.RoutineScheduler.cancelAll(this)
+                }
+                applicationScope.launch {
+                    runCatching {
+                        dev.antigravity.fluidtransit.ui.widget.StopWidget().updateAll(this@FluidTransitApp)
+                        dev.antigravity.fluidtransit.ui.widget.RoutineWidget().updateAll(this@FluidTransitApp)
+                    }
+                }
+            },
+        )
+    }
+
+    override val fluidSync: dev.antigravity.fluidengine.sync.FluidSync
+        get() = syncCoordinator.fluidSync
+
+    val backupSource: dev.antigravity.fluidtransit.data.sync.TransitBackupSource by lazy {
+        dev.antigravity.fluidtransit.data.sync.TransitBackupSource(
+            favorites = favorites,
+            savedPlaces = savedPlaces,
+            routines = routines,
+            readTravelMode = { travelMode.mode },
+            writeTravelMode = { travelMode.mode = it },
+        )
+    }
+
+    val backupManager: dev.antigravity.fluidtransit.data.sync.TransitBackupManager by lazy {
+        dev.antigravity.fluidtransit.data.sync.TransitBackupManager(
+            gateway = accountGateway,
+            source = backupSource,
+            syncCoordinator = syncCoordinator,
+            appVersion = BuildConfig.VERSION_NAME,
+            fingerprintFile = java.io.File(
+                noBackupFilesDir,
+                dev.antigravity.fluidtransit.data.sync.TransitSyncCoordinator.BACKUP_FINGERPRINT_FILE,
+            ),
+            afterRestore = {
+                runCatching {
+                    dev.antigravity.fluidtransit.data.routines.RoutineScheduler.rescheduleAll(this)
+                }
+                runCatching {
+                    dev.antigravity.fluidtransit.ui.widget.StopWidget().updateAll(this)
+                    dev.antigravity.fluidtransit.ui.widget.RoutineWidget().updateAll(this)
+                }
+            },
+        )
+    }
+
+    /** Diagnostica locale opt-in (`engine-diagnostics`, D-04): nessun endpoint di rete. */
+    var diagnostics: dev.antigravity.fluidengine.diagnostics.FluidDiagnostics? = null
+        private set
+
+    fun syncNow() {
+        applicationScope.launch { syncCoordinator.syncNow() }
+    }
+
+    /**
      * Stato della pillola di attivita' in-app (`FluidActivityHost` di engine-ui):
      * mostra il viaggio in corso nella barra di vetro delle altre schede (Oggi,
      * Preferiti, Impostazioni, Avvisi, Stato dei dati) quando la Mappa non e' davanti.
@@ -271,6 +366,22 @@ class FluidTransitApp : Application() {
         // i componenti fuori da Compose (es. toponimi e chiave cache delle
         // cartoline MapLibre di :engine-map, notifiche e widget) usino `it`.
         pinItalianLocale()
+        // Installazione unica di engine-diagnostics (D-04): crash/ANR/JankStats in coda locale
+        // con consenso esplicito e sezione «Stato trasporti» priva di dati personali per engine-feedback.
+        diagnostics = dev.antigravity.fluidengine.diagnostics.FluidDiagnostics.install(
+            this,
+            dev.antigravity.fluidengine.diagnostics.FluidDiagnosticsConfig(
+                appName = "Fluid Transit",
+                endpoint = null,
+            ),
+        )
+        dev.antigravity.fluidengine.diagnostics.FluidDiagnostics.addSection(
+            key = "transit",
+            title = "Transit status",
+            titleItalian = "Stato trasporti",
+        ) {
+            dev.antigravity.fluidtransit.data.diagnostics.buildTransitDiagnosticReport(diagnosticSnapshot())
+        }
         // Installazione unica di engine-notify: crea i canali dell'app e quelli
         // dell'engine (Live Update Android 16, promemoria, riepilogo) in italiano.
         dev.antigravity.fluidtransit.data.notify.TransitNotify.install(this)
@@ -293,6 +404,8 @@ class FluidTransitApp : Application() {
         // nuova lo dice la capsula sulla mappa, come deciso.
         updates.check()
         ariaController.refreshStatus()
+        sharedPlaces.start()
+        syncCoordinator.start()
         // La rete e le condizioni del telefono, guardate una volta sola per
         // tutta l'app tramite EngineConditions (tenuta offline 2,5 s,
         // validazione reale, VPN e portali captive, risparmio dati ed
@@ -303,7 +416,10 @@ class FluidTransitApp : Application() {
             collectOnlineTransitions(
                 states = dev.antigravity.fluidengine.foundation.FluidDeviceConditions.state,
                 onOnlineChange = { online.value = it },
-                onNetworkReturned = { updates.checkIfDue(reteTornata = true) },
+                onNetworkReturned = {
+                    updates.checkIfDue(reteTornata = true)
+                    syncNow()
+                },
             )
         }
 
@@ -341,6 +457,12 @@ class FluidTransitApp : Application() {
                         refreshRemoteConfig()
                         updates.checkIfDue()
                         ariaController.refreshStatus()
+                        applicationScope.launch {
+                            runCatching { accountGateway.refresh() }
+                            sharedPlaces.refreshAccess()
+                            syncCoordinator.syncNow()
+                            runCatching { backupManager.refreshAvailable() }
+                        }
                     }
                 }
 
@@ -716,6 +838,80 @@ class FluidTransitApp : Application() {
     /** Il lettore con cui si e' risolto e' ancora quello in uso? */
     internal fun ancoraCorrente(reader: dev.antigravity.fluidtransit.routing.BundleReader): Boolean =
         (bundleManager.state.value as? BundleManager.BundleState.Ready)?.reader === reader
+
+    /** Fotografia tecnica priva di PII per la sezione «Stato trasporti» di engine-feedback. */
+    internal suspend fun diagnosticSnapshot(): dev.antigravity.fluidtransit.data.diagnostics.TransitDiagnosticSnapshot {
+        val bState = bundleManager.state.value
+        val ready = bState as? BundleManager.BundleState.Ready
+        val bundleLabel = when (bState) {
+            is BundleManager.BundleState.Ready -> "pronti"
+            is BundleManager.BundleState.Downloading -> "download in corso"
+            is BundleManager.BundleState.Failed -> "errore"
+            is BundleManager.BundleState.AskMetered -> "attesa conferma rete a consumo"
+            BundleManager.BundleState.WaitingForWifi -> "attesa Wi-Fi"
+            BundleManager.BundleState.Missing -> "non ancora scaricati"
+        }
+        val placesLabel = when (placesManager.state.value) {
+            is dev.antigravity.fluidtransit.data.places.PlacesManager.State.Ready -> "pronto"
+            dev.antigravity.fluidtransit.data.places.PlacesManager.State.Downloading -> "download in corso"
+            dev.antigravity.fluidtransit.data.places.PlacesManager.State.WaitingForWifi -> "attesa Wi-Fi"
+            is dev.antigravity.fluidtransit.data.places.PlacesManager.State.Failed -> "errore"
+            dev.antigravity.fluidtransit.data.places.PlacesManager.State.Missing -> "non presente"
+        }
+        val rtStatus = realtime.status.value
+        val feedAge = rtStatus.ageAt(java.time.Instant.now())
+        val rtSourceLabel = when (rtStatus.source) {
+            dev.antigravity.fluidtransit.data.rt.RealtimeClient.Source.PROXY -> "proxy"
+            dev.antigravity.fluidtransit.data.rt.RealtimeClient.Source.DIRECT -> "diretto"
+            dev.antigravity.fluidtransit.data.rt.RealtimeClient.Source.SCHEDULE_ONLY -> "solo orari"
+        }
+        val travelModeLabel = when (travelMode.mode) {
+            dev.antigravity.fluidtransit.data.nav.TravelMode.PRECISO -> "preciso"
+            dev.antigravity.fluidtransit.data.nav.TravelMode.BILANCIATO -> "bilanciato"
+            dev.antigravity.fluidtransit.data.nav.TravelMode.RISPARMIO -> "risparmio"
+        }
+        val ov = syncCoordinator.overview.value
+        val syncFailureCode = when (val f = ov.failure) {
+            null -> null
+            dev.antigravity.fluidengine.sync.SyncFailure.Offline -> "offline"
+            is dev.antigravity.fluidengine.sync.SyncFailure.RetryLater -> "attesa_riprova"
+            is dev.antigravity.fluidengine.sync.SyncFailure.Rejected -> when (f.code) {
+                "signed_out" -> "non_collegato"
+                "not_allowed" -> "non_consentito"
+                "disconnected" -> "scollegato"
+                "session_changed" -> "sessione_cambiata"
+                "unexpected_tombstone" -> "tombstone_rifiutata"
+                "unavailable" -> "non_disponibile"
+                else -> "rifiutato"
+            }
+        }
+        return dev.antigravity.fluidtransit.data.diagnostics.TransitDiagnosticSnapshot(
+            bundleState = bundleLabel,
+            bundleBuildDate = dev.antigravity.fluidtransit.data.diagnostics.formatBundleBuildDate(ready?.buildId),
+            bundleStops = ready?.reader?.stopCount,
+            bundleRoutes = ready?.reader?.routeCount,
+            bundleTrips = ready?.reader?.tripCount,
+            placesIndexState = placesLabel,
+            online = online.value,
+            rtProxyEnabled = remoteConfig.current().isEnabled(Flags.RtProxy),
+            rtSource = rtSourceLabel,
+            vehiclesCount = rtStatus.vehicleCount,
+            delaysCount = rtStatus.delayCount,
+            feedAgeSeconds = feedAge,
+            predictionsActive = livePredictions.value != null,
+            canceledTripsCount = canceledTrips.value.size,
+            favoriteStopsCount = favorites.stops().size,
+            favoriteRoutesCount = favorites.routes().size,
+            savedPlacesCount = savedPlaces.load().size,
+            sharedPlacesCount = sharedPlaces.allowedPlaces().size,
+            activeRoutinesCount = routines.list().count { it.enabled },
+            navigationActive = navigation.state.value != null,
+            travelMode = travelModeLabel,
+            accountConnected = accountGateway.state.value is dev.antigravity.fluidengine.account.AccountState.SignedIn,
+            syncPendingCount = ov.pending,
+            syncLastFailureCode = syncFailureCode,
+        )
+    }
 
     companion object {
         /** Quanto si aspetta, all'avvio, prima di toccare i widget. */

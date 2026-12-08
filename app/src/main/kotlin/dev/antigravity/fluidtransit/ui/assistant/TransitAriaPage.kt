@@ -60,6 +60,8 @@ internal fun buildTransitAriaPage(
     tripInfo: TripInfo? = null,
     journeys: List<UiJourney>? = null,
     journeyFrom: String = "",
+    journeyFromIsPersonal: Boolean = false,
+    navDestIsPersonal: Boolean = false,
     nearbyBoard: DepartureBoard? = null,
     savedPlaceLabels: Set<String> = emptySet(),
 ): AiAssistPage? {
@@ -69,10 +71,20 @@ internal fun buildTransitAriaPage(
         .toSet()
 
     if (panel == null && navState != null) {
-        val safeDest = sanitizePersonalPlace(navState.destName, normalizedSaved).ifBlank { "destinazione" }
+        val destPersonal = navDestIsPersonal || navPlan?.destIsPersonal == true
+        val effectiveSaved = if (destPersonal) {
+            normalizedSaved + setOfNotNull(navState.destName.trim().lowercase(Locale.ITALY).takeIf { it.isNotEmpty() })
+        } else {
+            normalizedSaved
+        }
+        val safeDest = sanitizePersonalPlace(
+            navState.destName,
+            effectiveSaved,
+            isSavedPlace = destPersonal,
+        ).ifBlank { "destinazione" }
         val lines = buildList {
-            if (navState.headline.isNotBlank()) add(sanitizePersonalPlace(navState.headline, normalizedSaved))
-            if (navState.detail.isNotBlank()) add(sanitizePersonalPlace(navState.detail, normalizedSaved))
+            if (navState.headline.isNotBlank()) add(sanitizePersonalPlace(navState.headline, effectiveSaved))
+            if (navState.detail.isNotBlank()) add(sanitizePersonalPlace(navState.detail, effectiveSaved))
             if (navState.etaEpoch > 0L) add("Arrivo previsto alle ${Times.hhmm(navState.etaEpoch)}")
             if (navState.totalStops > 0) {
                 add("Fermate rimanenti in questa tappa: ${navState.stopsRemaining} su ${navState.totalStops}")
@@ -174,11 +186,15 @@ internal fun buildTransitAriaPage(
 
         is Panel.JourneyDetail -> {
             val selected = journeys?.getOrNull(panel.index)
-            val safeFrom = sanitizePersonalPlace(journeyFrom, normalizedSaved)
+            val safeFrom = sanitizePersonalPlace(
+                journeyFrom,
+                normalizedSaved,
+                isSavedPlace = journeyFromIsPersonal,
+            )
             val safeTo = sanitizePersonalPlace(
                 panel.to.name,
                 normalizedSaved,
-                isSavedPlace = panel.to.savedId != null,
+                isSavedPlace = panel.to.savedId != null || panel.to.isPersonal,
             ).ifBlank { "destinazione" }
             val lines = buildList {
                 if (safeFrom.isNotBlank()) add("Partenza: $safeFrom")
@@ -203,11 +219,15 @@ internal fun buildTransitAriaPage(
         }
 
         is Panel.Journeys -> {
-            val safeFrom = sanitizePersonalPlace(journeyFrom, normalizedSaved)
+            val safeFrom = sanitizePersonalPlace(
+                journeyFrom,
+                normalizedSaved,
+                isSavedPlace = journeyFromIsPersonal,
+            )
             val safeTo = sanitizePersonalPlace(
                 panel.to.name,
                 normalizedSaved,
-                isSavedPlace = panel.to.savedId != null,
+                isSavedPlace = panel.to.savedId != null || panel.to.isPersonal,
             ).ifBlank { "destinazione" }
             val lines = buildList {
                 if (safeFrom.isNotBlank()) add("Partenza: $safeFrom")
@@ -225,7 +245,9 @@ internal fun buildTransitAriaPage(
         }
 
         is Panel.Place -> {
-            val isSaved = panel.ref.savedId != null
+            val isSaved = panel.ref.savedId != null ||
+                panel.ref.isPersonal ||
+                panel.ref.name.trim().lowercase(Locale.ITALY) in normalizedSaved
             val safeTitle = sanitizePersonalPlace(
                 panel.ref.name,
                 normalizedSaved,

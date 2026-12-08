@@ -56,7 +56,7 @@ class MainActivity : ComponentActivity() {
             // impostazioni le conosciamo gia', e ripartire da null lasciava un
             // fotogramma vuoto a ogni giro.
             val settings by app.settingsStore.settings
-                .collectAsStateWithLifecycle(initialValue = ultimeImpostazioni)
+                .collectAsStateWithLifecycle(initialValue = ultimeImpostazioni ?: app.settingsStore.lastKnown())
             val s = settings ?: return@setContent
             SideEffect { ultimeImpostazioni = s }
             FluidTransitTheme(settings = s) {

@@ -18,7 +18,13 @@ sealed interface MapIntent {
 
     class Stop(val idHashHex: String, val name: String) : MapIntent
     class Route(val idHashHex: String) : MapIntent
-    class Place(val name: String, val lat: Double, val lon: Double, val savedId: Long?) : MapIntent
+    class Place(
+        val name: String,
+        val lat: Double,
+        val lon: Double,
+        val savedId: Long?,
+        val isPersonal: Boolean = savedId != null,
+    ) : MapIntent
 
     /**
      * Un viaggio gia' deciso: la routine che ti ha appena avvisato, aperta

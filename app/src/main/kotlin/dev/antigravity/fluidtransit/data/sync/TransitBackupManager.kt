@@ -1,0 +1,284 @@
+package dev.antigravity.fluidtransit.data.sync
+
+import dev.antigravity.fluidengine.account.AccountState
+import dev.antigravity.fluidengine.account.AppKeyResult
+import dev.antigravity.fluidengine.account.BackupInfo
+import dev.antigravity.fluidengine.account.KeyPurpose
+import dev.antigravity.fluidengine.account.TokenResult
+import dev.antigravity.fluidengine.account.backup.BackupPackage
+import dev.antigravity.fluidengine.account.backup.PampaBackupFormat
+import dev.antigravity.fluidengine.account.backup.PampaBackupSource
+import dev.antigravity.fluidengine.account.crypto.PampaBase64
+import dev.antigravity.fluidengine.account.crypto.PampaCryptoException
+import dev.antigravity.fluidtransit.data.account.TransitAccountGateway
+import dev.antigravity.fluidtransit.data.store.Durable
+import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+
+/**
+ * Gestore di produzione del backup cifrato dell'Account Pampa (D-03, `b/chiavi.md` § 7):
+ * - crea e carica su `/v1/backups/{n}` il pacchetto [PampaBackupFormat] chiuso con
+ *   `K_bak(package, epoca)` (`KeyPurpose.BACKUP`, ambito `sync.backup`), evitando di
+ *   ricaricare se l'impronta `accountId|epoca|fingerprint` non e' cambiata;
+ * - legge i backup disponibili (`availableBackups`) e permette il ripristino esplicito su
+ *   conferma dell'utente coordinandolo dentro [TransitSyncCoordinator.restoreUnderLock],
+ *   cosi' nessun giro di sincronizzazione concorrente puo' sovrascrivere i dati ripristinati.
+ */
+class TransitBackupManager(
+    private val gateway: TransitAccountGateway,
+    private val source: PampaBackupSource,
+    private val syncCoordinator: TransitSyncCoordinator,
+    private val appVersion: String,
+    private val fingerprintFile: File,
+    private val baseUrl: String = PampaAppSyncRelay.DEFAULT_BASE_URL,
+    private val http: OkHttpClient = PampaAppSyncRelay.defaultHttpClient(),
+    private val nowMillis: () -> Long = System::currentTimeMillis,
+    private val afterRestore: suspend () -> Unit = {},
+) {
+    sealed interface BackupOutcome {
+        data class Uploaded(val n: Long, val bytes: Int) : BackupOutcome
+        data object Unchanged : BackupOutcome
+        data object SignedOut : BackupOutcome
+        data object NoE2e : BackupOutcome
+        data object Locked : BackupOutcome
+        data object Offline : BackupOutcome
+        data class Failed(val reason: String) : BackupOutcome
+    }
+
+    sealed interface RestoreOutcome {
+        data class Restored(val backup: BackupInfo) : RestoreOutcome
+        data object NoneAvailable : RestoreOutcome
+        data object SignedOut : RestoreOutcome
+        data object NoE2e : RestoreOutcome
+        data object Locked : RestoreOutcome
+        data object Offline : RestoreOutcome
+        data class Failed(val reason: String) : RestoreOutcome
+    }
+
+    private val _available = MutableStateFlow<List<BackupInfo>>(emptyList())
+    val available: StateFlow<List<BackupInfo>> = _available.asStateFlow()
+
+    private val _busy = MutableStateFlow(false)
+    val busy: StateFlow<Boolean> = _busy.asStateFlow()
+
+    suspend fun refreshAvailable(): List<BackupInfo> = withContext(Dispatchers.IO) {
+        if (gateway.state.value !is AccountState.SignedIn) {
+            _available.value = emptyList()
+            return@withContext emptyList()
+        }
+        val fromStore = runCatching { gateway.availableBackups() }.getOrDefault(emptyList())
+        val list = if (fromStore.isNotEmpty()) {
+            fromStore.sortedByDescending { it.n }
+        } else {
+            fetchListFromServer().sortedByDescending { it.n }
+        }
+        _available.value = list
+        list
+    }
+
+    suspend fun backupNow(): BackupOutcome = withContext(Dispatchers.IO) {
+        val accountId = (gateway.state.value as? AccountState.SignedIn)?.profile?.id
+            ?: return@withContext BackupOutcome.SignedOut
+        _busy.value = true
+        try {
+            val keys = when (val k = gateway.appKey(KeyPurpose.BACKUP)) {
+                is AppKeyResult.Ok -> k
+                AppKeyResult.NoE2e -> return@withContext BackupOutcome.NoE2e
+                AppKeyResult.Locked, AppKeyResult.NeedsDoor -> return@withContext BackupOutcome.Locked
+                AppKeyResult.SignedOut, AppKeyResult.NoStore -> return@withContext BackupOutcome.SignedOut
+                AppKeyResult.NotAllowed -> return@withContext BackupOutcome.Failed("non_consentito")
+            }
+            val pkg = BackupPackage(
+                app = gateway.packageName,
+                appVersion = appVersion,
+                schema = source.schema,
+                createdAt = nowMillis(),
+                files = source.collect(),
+            )
+            val fp = "$accountId|${keys.current}|" + PampaBase64.encode(PampaBackupFormat.fingerprint(pkg))
+            if (fingerprintFile.isFile && runCatching { fingerprintFile.readText() }.getOrNull() == fp) {
+                return@withContext BackupOutcome.Unchanged
+            }
+            val token = when (val t = gateway.token("sync", setOf("sync.backup"))) {
+                is TokenResult.Ok -> t.token
+                TokenResult.Offline -> return@withContext BackupOutcome.Offline
+                TokenResult.SignedOut -> return@withContext BackupOutcome.SignedOut
+                else -> return@withContext BackupOutcome.Failed("token_non_disponibile")
+            }
+            if ((gateway.state.value as? AccountState.SignedIn)?.profile?.id != accountId) {
+                return@withContext BackupOutcome.SignedOut
+            }
+            val existing = try {
+                listServerBackupsOrThrow(token)
+            } catch (_: IOException) {
+                return@withContext BackupOutcome.Offline
+            } catch (e: BackupListException) {
+                return@withContext BackupOutcome.Failed(e.code)
+            } catch (e: BackupHttpException) {
+                return@withContext if (e.code >= 500) BackupOutcome.Offline else BackupOutcome.Failed("http_${e.code}")
+            }
+            val nextN = (existing.maxOfOrNull { it.n } ?: 0L) + 1L
+            val blob = PampaBackupFormat.seal(
+                p = pkg,
+                key = keys.currentKey,
+                epoch = keys.current,
+                accountId = accountId,
+                n = nextN,
+            )
+            val req = Request.Builder()
+                .url("${baseUrl.trimEnd('/')}/v1/backups/$nextN")
+                .put(blob.toRequestBody(OCTET_STREAM))
+                .header("accept", "application/json")
+                .header("authorization", "Bearer $token")
+                .header("pampa-backup-epoch", keys.current.toString())
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (resp.code !in 200..299) {
+                    return@withContext if (resp.code >= 500) BackupOutcome.Offline else BackupOutcome.Failed("http_${resp.code}")
+                }
+            }
+            runCatching { Durable.write(fingerprintFile, fp) }
+            val createdInfo = BackupInfo(n = nextN, createdAt = pkg.createdAt, size = blob.size.toLong(), epoch = keys.current)
+            _available.value = (listOf(createdInfo) + existing.filter { it.n != nextN }).sortedByDescending { it.n }
+            BackupOutcome.Uploaded(nextN, blob.size)
+        } catch (_: IOException) {
+            BackupOutcome.Offline
+        } catch (_: Exception) {
+            BackupOutcome.Failed("errore_backup")
+        } finally {
+            _busy.value = false
+        }
+    }
+
+    suspend fun restoreLatest(): RestoreOutcome = withContext(Dispatchers.IO) {
+        val list = refreshAvailable()
+        val latest = list.firstOrNull() ?: return@withContext RestoreOutcome.NoneAvailable
+        restoreBackup(latest)
+    }
+
+    suspend fun restoreBackup(info: BackupInfo): RestoreOutcome = withContext(Dispatchers.IO) {
+        val accountId = (gateway.state.value as? AccountState.SignedIn)?.profile?.id
+            ?: return@withContext RestoreOutcome.SignedOut
+        _busy.value = true
+        try {
+            val keys = when (val k = gateway.appKey(KeyPurpose.BACKUP)) {
+                is AppKeyResult.Ok -> k
+                AppKeyResult.NoE2e -> return@withContext RestoreOutcome.NoE2e
+                AppKeyResult.Locked, AppKeyResult.NeedsDoor -> return@withContext RestoreOutcome.Locked
+                AppKeyResult.SignedOut, AppKeyResult.NoStore -> return@withContext RestoreOutcome.SignedOut
+                AppKeyResult.NotAllowed -> return@withContext RestoreOutcome.Failed("non_consentito")
+            }
+            val token = when (val t = gateway.token("sync", setOf("sync.backup"))) {
+                is TokenResult.Ok -> t.token
+                TokenResult.Offline -> return@withContext RestoreOutcome.Offline
+                TokenResult.SignedOut -> return@withContext RestoreOutcome.SignedOut
+                else -> return@withContext RestoreOutcome.Failed("token_non_disponibile")
+            }
+            val req = Request.Builder()
+                .url("${baseUrl.trimEnd('/')}/v1/backups/${info.n}")
+                .get()
+                .header("authorization", "Bearer $token")
+                .build()
+            val blob = http.newCall(req).execute().use { resp ->
+                if (resp.code !in 200..299) {
+                    return@withContext if (resp.code >= 500) RestoreOutcome.Offline else RestoreOutcome.Failed("http_${resp.code}")
+                }
+                resp.body?.bytes() ?: return@withContext RestoreOutcome.Failed("backup_vuoto")
+            }
+            if ((gateway.state.value as? AccountState.SignedIn)?.profile?.id != accountId) {
+                return@withContext RestoreOutcome.SignedOut
+            }
+            val opened = try {
+                PampaBackupFormat.open(
+                    blob = blob,
+                    keyFor = keys.keys::get,
+                    accountId = accountId,
+                    app = gateway.packageName,
+                    n = info.n,
+                )
+            } catch (_: PampaCryptoException) {
+                return@withContext RestoreOutcome.Failed("backup_illeggibile")
+            }
+            // Ripristino coordinato sotto `syncMutex`: nessuna sincronizzazione concorrente puo'
+            // sovrascrivere i dati ripristinati prima che vengano accodati verso il relay.
+            val applied = syncCoordinator.restoreUnderLock(
+                expectedAccountId = accountId,
+                applyBackup = { source.restore(opened) },
+                afterRestore = afterRestore,
+            )
+            if (!applied) return@withContext RestoreOutcome.SignedOut
+            val fp = "$accountId|${keys.current}|" + PampaBase64.encode(PampaBackupFormat.fingerprint(opened))
+            runCatching { Durable.write(fingerprintFile, fp) }
+            RestoreOutcome.Restored(info)
+        } catch (_: IOException) {
+            RestoreOutcome.Offline
+        } catch (_: Exception) {
+            RestoreOutcome.Failed("errore_ripristino")
+        } finally {
+            _busy.value = false
+        }
+    }
+
+    fun clearOnWipe() {
+        _available.value = emptyList()
+        runCatching { fingerprintFile.delete() }
+    }
+
+    private suspend fun fetchListFromServer(): List<BackupInfo> {
+        val token = (gateway.token("sync", setOf("sync.backup")) as? TokenResult.Ok)?.token ?: return emptyList()
+        return runCatching { listServerBackupsOrThrow(token) }.getOrDefault(emptyList())
+    }
+
+    private class BackupHttpException(val code: Int) : RuntimeException("HTTP $code")
+    private class BackupListException(val code: String) : RuntimeException(code)
+
+    private fun listServerBackupsOrThrow(token: String): List<BackupInfo> {
+        val req = Request.Builder()
+            .url("${baseUrl.trimEnd('/')}/v1/backups")
+            .get()
+            .header("accept", "application/json")
+            .header("authorization", "Bearer $token")
+            .build()
+        return http.newCall(req).execute().use { resp ->
+            if (resp.code !in 200..299) {
+                throw BackupHttpException(resp.code)
+            }
+            val raw = resp.body?.string().orEmpty()
+            val obj = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
+                ?: throw BackupListException("elenco_illeggibile")
+            val array = obj["backups"] as? JsonArray
+                ?: throw BackupListException("elenco_illeggibile")
+            array.mapNotNull { elem ->
+                val item = elem as? JsonObject ?: return@mapNotNull null
+                val pkg = (item["package"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                if (pkg != null && pkg != gateway.packageName) return@mapNotNull null
+                val n = (item["n"] as? JsonPrimitive)?.longOrNull ?: return@mapNotNull null
+                BackupInfo(
+                    n = n,
+                    createdAt = (item["createdAt"] as? JsonPrimitive)?.longOrNull ?: 0L,
+                    size = (item["size"] as? JsonPrimitive)?.longOrNull ?: 0L,
+                    epoch = (item["epoch"] as? JsonPrimitive)?.intOrNull ?: 0,
+                )
+            }
+        }
+    }
+
+    companion object {
+        private val OCTET_STREAM = "application/octet-stream".toMediaType()
+    }
+}

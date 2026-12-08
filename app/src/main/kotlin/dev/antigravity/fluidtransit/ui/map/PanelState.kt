@@ -27,15 +27,24 @@ internal sealed interface Panel {
  * "non e' fra i preferiti", che e' l'unico caso in cui era nullo.
  */
 internal fun placeOut(r: PlaceRef): List<Any> =
-    listOf(r.name, r.context, r.lat, r.lon, r.savedId ?: -1L)
+    listOf(r.name, r.context, r.lat, r.lon, r.savedId ?: -1L, if (r.isPersonal) 1 else 0)
 
-internal fun placeIn(l: List<Any?>, at: Int): PlaceRef = PlaceRef(
-    name = l[at] as String,
-    context = l[at + 1] as String,
-    lat = l[at + 2] as Double,
-    lon = l[at + 3] as Double,
-    savedId = (l[at + 4] as Long).takeIf { it >= 0 },
-)
+internal fun placeIn(l: List<Any?>, at: Int): PlaceRef {
+    val savedId = (l[at + 4] as Long).takeIf { it >= 0 }
+    val isPersonal = when (val raw = l.getOrNull(at + 5)) {
+        is Int -> raw != 0
+        is Boolean -> raw
+        else -> savedId != null
+    }
+    return PlaceRef(
+        name = l[at] as String,
+        context = l[at + 1] as String,
+        lat = l[at + 2] as Double,
+        lon = l[at + 3] as Double,
+        savedId = savedId,
+        isPersonal = isPersonal,
+    )
+}
 
 internal val PlaceRefSaver = listSaver<PlaceRef?, Any>(
     save = { if (it == null) emptyList() else placeOut(it) },

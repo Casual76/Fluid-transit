@@ -56,13 +56,37 @@ object RoutineScheduler {
      * telefono, quando di sveglie non ne esiste piu' nessuna.
      */
     fun rescheduleAll(context: Context) {
-        for (r in storeOf(context).list()) {
+        val current = storeOf(context).list()
+        val currentIds = current.mapTo(HashSet()) { it.id }
+        // Disarma eventuali sveglie di routine rimosse da remoto (sync/backup) o sparite.
+        for (knownId in knownAlarmIds(context)) {
+            if (knownId !in currentIds) cancel(context, knownId)
+        }
+        for (r in current) {
             // Col riavvio la tendina e' vuota: il "gia' avvisato" ricordato
             // sarebbe falso, e la prima rifinitura non ripubblicherebbe.
             runCatching { alarmPrefs(context).edit().remove(notifiedKey(r.id)).apply() }
             if (r.enabled) scheduleNextCompute(context, r) else cancel(context, r.id)
         }
     }
+
+    /**
+     * Disarma tutte le sveglie e cancella le notifiche delle routine conosciute
+     * (usato su uscita da remoto `PampaAccount.onWiped`).
+     */
+    fun cancelAll(context: Context) {
+        val ids = HashSet<Long>()
+        ids += storeOf(context).list().map { it.id }
+        ids += knownAlarmIds(context)
+        for (id in ids) cancel(context, id)
+        runCatching { alarmPrefs(context).edit().clear().apply() }
+    }
+
+    private fun knownAlarmIds(context: Context): Set<Long> = runCatching {
+        alarmPrefs(context).all.keys.mapNotNull { key ->
+            key.removePrefix("notified:").toLongOrNull()
+        }.toSet()
+    }.getOrDefault(emptySet())
 
     /**
      * Riarma solo cio' che serve: per l'avvio del processo.

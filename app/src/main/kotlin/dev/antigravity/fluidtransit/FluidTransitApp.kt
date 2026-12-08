@@ -200,63 +200,20 @@ class FluidTransitApp : Application() {
 
 
     /**
-     * L'assistente. Vive qui, nello scope dell'Application, perche' una
-     * domanda deve poter sopravvivere a un cambio di scheda o a un minuto in
-     * cui l'app resta in secondo piano: se stesse in un composable morirebbe
-     * con lui, proprio mentre il modello sta finendo di rispondere.
+     * Il ponte dei 27 strumenti di trasporto verso PampAI / Aria (`TransitToolHostProvider`).
      */
     val assistantBridge by lazy { dev.antigravity.fluidtransit.data.ai.AssistantBridge(this) }
 
-    val assistant by lazy {
-        dev.antigravity.fluidtransit.ai.AiAssistant(
-            context = this,
-            scope = applicationScope,
-            transit = assistantBridge,
-            status = ::assistantStatus,
-            executor = assistantBridge,
-            userAgent = dev.antigravity.fluidtransit.data.bundle.BundleManager.USER_AGENT,
-        )
-    }
-
-    /** Quello che il prompt racconta al modello dello stato dell'app, adesso. */
-    private fun assistantStatus(): dev.antigravity.fluidtransit.ai.orchestrator.AppStatusInfo {
-        val ready = bundleManager.state.value as?
-            dev.antigravity.fluidtransit.data.bundle.BundleManager.BundleState.Ready
-        val rt = realtime.status.value
-        val here = assistantBridge.here
-        // Niente reverse geocoding: la fermata piu' vicina e' un modo di dire
-        // "dove sei" che l'utente riconosce, e costa una scansione della
-        // griglia invece di una chiamata di rete.
-        val label = if (ready != null && here != null) {
-            val r = ready.reader
-            r.stopsNear(here.first, here.second, 700.0)
-                .firstOrNull()
-                ?.let { "vicino alla fermata ${r.stopName(it)}" }
-        } else {
-            null
-        }
-        return dev.antigravity.fluidtransit.ai.orchestrator.AppStatusInfo(
-            placeLabel = label,
-            bundleReady = ready != null,
-            placesReady = placesManager.state.value is
-                dev.antigravity.fluidtransit.data.places.PlacesManager.State.Ready,
-            realtimeState = when {
-                // In un processo appena nato il realtime e' a SCHEDULE_ONLY perche' nessuno ha
-                // ancora chiesto, non perche' non ci sia: lo dicevamo al modello come "non
-                // disponibili", e lui lo riferiva all'utente prima ancora che uno strumento
-                // provasse a scaricare i feed.
-                rt.source == dev.antigravity.fluidtransit.data.rt.RealtimeClient.Source.SCHEDULE_ONLY &&
-                    rt.lastSuccessAt == null && rt.lastError == null ->
-                    "non ancora controllate in questa sessione: gli strumenti le chiedono quando servono"
-                rt.source == dev.antigravity.fluidtransit.data.rt.RealtimeClient.Source.SCHEDULE_ONLY ->
-                    "non disponibili: solo orari programmati"
-                else -> "disponibili"
-            },
-            // L'eta' di ADESSO, non quella dell'ultimo giro: chi scarica e' la
-            // mappa, e con la mappa chiusa il numero grezzo resta fermo a
-            // "40 s" mentre lo snapshot invecchia.
-            feedAgeSeconds = rt.ageAt(java.time.Instant.now())?.toInt(),
-        )
+    /**
+     * «Chiedi ad Aria» tramite PampAI (`AiAssistClient`, decisione D-01).
+     *
+     * Vive qui, nello scope dell'Application, perche' una domanda deve poter
+     * sopravvivere a una rotazione, a un cambio di scheda o a un minuto in cui
+     * l'app resta in secondo piano: se stesse in un composable morirebbe con
+     * lui, proprio mentre Aria sta finendo di rispondere.
+     */
+    val ariaController by lazy {
+        dev.antigravity.fluidtransit.ui.assistant.TransitAriaController(this, applicationScope)
     }
 
     /**
@@ -335,6 +292,7 @@ class FluidTransitApp : Application() {
         // Un giro di controllo all'avvio, in sottofondo: se c'e' una versione
         // nuova lo dice la capsula sulla mappa, come deciso.
         updates.check()
+        ariaController.refreshStatus()
         // La rete e le condizioni del telefono, guardate una volta sola per
         // tutta l'app tramite EngineConditions (tenuta offline 2,5 s,
         // validazione reale, VPN e portali captive, risparmio dati ed
@@ -382,6 +340,7 @@ class FluidTransitApp : Application() {
                         // l'aggiornamento con `UpdateCheckPolicy`.
                         refreshRemoteConfig()
                         updates.checkIfDue()
+                        ariaController.refreshStatus()
                     }
                 }
 

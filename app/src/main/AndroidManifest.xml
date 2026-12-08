@@ -7,8 +7,6 @@
          qui e' onesta' verso chi legge, non un cambio di comportamento. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-    <!-- Il mic evoluto della Fase 5: si registra solo col dito sul tasto. -->
-    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Le routine (Fase 6): sveglie esatte per "esci tra X minuti" — il
          WorkManager ha un pavimento di 15 minuti — e notifiche. -->
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />

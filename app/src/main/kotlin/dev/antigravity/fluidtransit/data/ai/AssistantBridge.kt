@@ -1,7 +1,6 @@
 package dev.antigravity.fluidtransit.data.ai
 
 import dev.antigravity.fluidtransit.FluidTransitApp
-import dev.antigravity.fluidtransit.ai.orchestrator.ActionExecutor
 import dev.antigravity.fluidtransit.ai.tools.ActionOutcome
 import dev.antigravity.fluidtransit.ai.tools.AssistantAction
 import dev.antigravity.fluidtransit.ai.tools.LiveVehicle
@@ -48,7 +47,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * snapshot realtime, dove sono la persona e la mappa — arrivano da fuori:
  * la schermata mappa le deposita qui appena le ha.
  */
-class AssistantBridge(private val app: FluidTransitApp) : TransitBridge, ActionExecutor {
+class AssistantBridge(private val app: FluidTransitApp) : TransitBridge {
 
     /** L'indice di fermate e linee, dall'Application: non dipende da nessuna schermata. */
     private val searchIndex: SearchIndex? get() = app.searchIndex.value
@@ -125,6 +124,8 @@ class AssistantBridge(private val app: FluidTransitApp) : TransitBridge, ActionE
      */
     class MapRequest(val action: AssistantAction) {
         val result = CompletableDeferred<ActionOutcome>()
+        /** Segnato true se chi aspettava ha superato il timeout, cosi' la mappa scarta richieste tardive. */
+        val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
     }
 
     private val mapRequests = MutableSharedFlow<MapRequest>(extraBufferCapacity = 8)
@@ -508,7 +509,7 @@ class AssistantBridge(private val app: FluidTransitApp) : TransitBridge, ActionE
      * chiedere e' un assistente esterno e l'app non ha nessuna schermata aperta. Le altre restano
      * un messaggio verso chi la mappa ce l'ha in mano.
      */
-    override suspend fun execute(action: AssistantAction): ActionOutcome = when (action) {
+    suspend fun execute(action: AssistantAction): ActionOutcome = when (action) {
         is AssistantAction.UnstarStop -> {
             if (app.favorites.isStopFavorite(action.idHashHex)) app.favorites.toggleStop(action.idHashHex, action.name)
             dataChangedFlow.tryEmit(Unit)
@@ -640,7 +641,14 @@ class AssistantBridge(private val app: FluidTransitApp) : TransitBridge, ActionE
         }
         val request = MapRequest(action)
         if (!mapRequests.tryEmit(request)) return ActionOutcome.NO_MAP
-        return withTimeoutOrNull(MAP_ANSWER_WAIT_MS) { request.result.await() } ?: ActionOutcome.NO_MAP
+        val answer = withTimeoutOrNull(MAP_ANSWER_WAIT_MS) { request.result.await() }
+        if (answer == null) {
+            // La richiesta e' gia' nel buffer della mappa: la marchiamo annullata per evitare
+            // un'esecuzione tardiva e restituiamo TIMEOUT (esito incerto, mai NO_MAP riprovabile).
+            request.cancelled.set(true)
+            return ActionOutcome.TIMEOUT
+        }
+        return answer
     }
 
     // ------------------------------------------------------------------ interni

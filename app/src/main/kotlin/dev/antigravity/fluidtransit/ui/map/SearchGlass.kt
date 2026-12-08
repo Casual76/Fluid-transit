@@ -144,7 +144,7 @@ fun SearchGlass(
      * come inesistenti.
      */
     plannerMode: Boolean = false,
-    /** Se c'e', con la barra piena il tasto del mic diventa "chiedi all'IA". */
+    /** Se c'e', con la barra piena compare il chip "Chiedi ad Aria". */
     onAsk: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -175,7 +175,7 @@ fun SearchGlass(
     }
 
     // Il tasto cambia mestiere con quello che stai facendo: a barra
-    // vuota e' il microfono, appena scrivi diventa "chiedi all'IA" —
+    // vuota e' il microfono, appena scrivi compare "Chiedi ad Aria" —
     // perche' una frase scritta e' quasi sempre una domanda, non un
     // nome di fermata. Deciso cosi' con l'utente.
     val asking = onAsk != null && query.isNotBlank()
@@ -262,7 +262,7 @@ fun SearchGlass(
                 ) {
                     if (asking) {
                         FluidButton(
-                            text = "Chiedi all'assistente",
+                            text = "Chiedi ad Aria",
                             onClick = { onAsk?.invoke() },
                             style = FluidButtonStyle.Tinted,
                             leading = {

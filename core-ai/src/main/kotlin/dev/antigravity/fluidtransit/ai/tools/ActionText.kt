@@ -1,5 +1,6 @@
 package dev.antigravity.fluidtransit.ai.tools
 
+import dev.antigravity.fluidengine.ai.tools.ConfirmationText
 import dev.antigravity.fluidtransit.routing.DaysText
 import dev.antigravity.fluidtransit.routing.Times
 
@@ -53,5 +54,31 @@ object ActionText {
         is AssistantAction.ShowRoute -> "Mostro la linea ${action.shortName}?"
         is AssistantAction.ShowJourneys -> "Mostro gli itinerari verso ${action.to.name}?"
         AssistantAction.StopNavigation -> "Fermo la navigazione?"
+    }
+
+    /**
+     * Titolo breve e domanda di conferma per il ponte verso PampAI (`AiTool.describe`).
+     * Anche qui `when` esaustivo senza `else`: ogni nuova azione deve avere il suo titolo.
+     */
+    fun confirmationText(action: AssistantAction): ConfirmationText {
+        val title = when (action) {
+            is AssistantAction.StartNavigation -> "Avvia navigazione"
+            is AssistantAction.SavePlace -> "Salva posto"
+            is AssistantAction.StarStop -> "Aggiungi fermata ai preferiti"
+            is AssistantAction.StarRoute -> "Aggiungi linea ai preferiti"
+            is AssistantAction.CreateRoutine -> "Crea routine"
+            is AssistantAction.UnstarStop -> "Rimuovi fermata dai preferiti"
+            is AssistantAction.UnstarRoute -> "Rimuovi linea dai preferiti"
+            is AssistantAction.RemoveSavedPlace -> "Rimuovi posto salvato"
+            is AssistantAction.SetRoutineEnabled -> if (action.enabled) "Accendi routine" else "Spegni routine"
+            is AssistantAction.RemoveRoutine -> "Elimina routine"
+            AssistantAction.RefreshData -> "Aggiorna orari"
+            is AssistantAction.ShowPlace -> "Mostra luogo"
+            is AssistantAction.ShowStop -> "Mostra fermata"
+            is AssistantAction.ShowRoute -> "Mostra linea"
+            is AssistantAction.ShowJourneys -> "Mostra itinerari"
+            AssistantAction.StopNavigation -> "Ferma navigazione"
+        }
+        return ConfirmationText(title = title, detail = confirm(action))
     }
 }

@@ -15,9 +15,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.antigravity.fluidengine.aiui.settings.fluidAiSettingsSection
 import dev.antigravity.fluidengine.foundation.EngineBuild
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.foundation.FluidLanguage
@@ -54,14 +56,15 @@ import dev.antigravity.fluidtransit.ui.theme.TransitBrand
 import kotlinx.coroutines.launch
 
 /**
- * Impostazioni: l'aspetto, il modo viaggio, l'assistente, gli aggiornamenti, e
- * in fondo — visibile, non dietro un gesto: deciso cosi' — lo stato dei dati e
- * le licenze.
+ * Impostazioni: l'aspetto, il modo viaggio, Aria (tramite PampAI), gli
+ * aggiornamenti, e in fondo — visibile, non dietro un gesto: deciso cosi' — lo
+ * stato dei dati e le licenze.
  *
  * Quasi tutte le sezioni sono dell'engine (`fluidAppearanceSection`,
- * `fluidAiSettingsSection`, `fluidUpdateSection`, `fluidLicensesSection`: la
- * stessa pagina di ogni app Pampa, quindi con gli stessi bug corretti una volta
- * sola). Qui restano il modo viaggio, che e' di questa app, e i collegamenti.
+ * `fluidUpdateSection`, `fluidLicensesSection`: la stessa pagina di ogni app
+ * Pampa, quindi con gli stessi bug corretti una volta sola). Qui restano il
+ * modo viaggio, che e' di questa app, lo stato di Aria via PampAI (D-01) e i
+ * collegamenti.
  *
  * Lo stato dei dati era un `if` qui dentro, e quindi esisteva solo per chi
  * passava da questa schermata: non aveva un nome, non lo poteva aprire un
@@ -76,14 +79,19 @@ fun SettingsTab(
     onOpenNotifications: () -> Unit = {},
     onOpenWidgets: () -> Unit = {},
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings by app.settingsStore.settings
         .collectAsStateWithLifecycle(initialValue = EngineSettings())
-    val assistant = rememberAssistantSettingsSection(app)
+    val ariaStatus by app.ariaController.status.collectAsStateWithLifecycle()
     val update = rememberUpdateSection(app)
     val ambient = remember { FluidAmbient(tone = FluidHeroTone.Primary) }
     val metrics = rememberFluidScreenMetrics()
     val columns = metrics.columns(minColumn = 260.dp, maxColumns = 2)
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        app.ariaController.refreshStatus()
+    }
 
     FluidScreen(
         title = "Impostazioni",
@@ -195,16 +203,23 @@ fun SettingsTab(
             ),
         )
 
-        item(key = "assistant-header") {
-            FluidSectionHeader(title = "Assistente", detail = "Chiedi all'app, a voce o scrivendo")
+        item(key = "aria-section") {
+            AriaSettingsSection(
+                status = ariaStatus,
+                onRunAction = { action, onMissingStore ->
+                    app.ariaController.runEntryAction(
+                        action = action,
+                        onStartActivity = { intent -> runCatching { context.startActivity(intent) }.isSuccess },
+                        onMissingStore = onMissingStore,
+                    )
+                },
+                onOpenPampai = {
+                    app.ariaController.openPampai { intent ->
+                        runCatching { context.startActivity(intent) }.isSuccess
+                    }
+                },
+            )
         }
-        fluidAiSettingsSection(
-            state = assistant.state,
-            actions = assistant.actions,
-            strings = AssistantSettingsStrings,
-            options = AssistantSettingsOptions,
-            glass = true,
-        )
 
         fluidUpdateSection(
             state = update.state,

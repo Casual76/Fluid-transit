@@ -8,6 +8,8 @@ import dev.antigravity.fluidengine.ai.bridge.ReadyState
 import dev.antigravity.fluidengine.ai.bridge.RemoteCall
 import dev.antigravity.fluidengine.ai.tools.AiTool
 import dev.antigravity.fluidengine.ai.tools.AiToolGroup
+import dev.antigravity.fluidengine.ai.tools.ConfirmationText
+import dev.antigravity.fluidengine.ai.tools.ToolExecution
 import dev.antigravity.fluidengine.ai.tools.ToolOutput
 import dev.antigravity.fluidengine.ai.tools.ToolRegistry
 import dev.antigravity.fluidtransit.FluidTransitApp
@@ -18,6 +20,7 @@ import dev.antigravity.fluidtransit.ai.tools.AssistantAction
 import dev.antigravity.fluidtransit.ai.tools.ToolContext
 import dev.antigravity.fluidtransit.ai.tools.ToolGroup
 import dev.antigravity.fluidtransit.ai.tools.TransitTool
+import dev.antigravity.fluidtransit.ai.tools.TransitToolBridgeSupport
 import java.time.ZoneId
 import java.util.Locale
 import kotlinx.coroutines.flow.first
@@ -56,20 +59,17 @@ private class BridgedTool(private val inner: TransitTool) : AiTool<ToolContext> 
   override val group: AiToolGroup = BridgeGroup.of(inner.group)
   override val description: String = inner.description
   override val parameters: JsonObject = inner.parameters
-  override val isAction: Boolean = inner.group == ToolGroup.APP || inner.group == ToolGroup.ROUTINE
-  override val needsConfirmation: Boolean = inner.name in CONFIRMED
+  override val isAction: Boolean = inner.name in TransitToolBridgeSupport.ACTION_TOOLS
+  override val needsConfirmation: Boolean = inner.name in TransitToolBridgeSupport.CONFIRMED_TOOLS
 
-  override suspend fun run(args: JsonObject, ctx: ToolContext): ToolOutput {
-    val text = inner.answer(args, ctx)
-    return if (text.startsWith("errore")) ToolOutput.error(text.removePrefix("errore:").trim()) else ToolOutput(text)
-  }
+  override suspend fun describe(args: JsonObject, ctx: ToolContext): ConfirmationText? =
+    TransitToolBridgeSupport.describe(inner, args, ctx)
 
-  private companion object {
-    val CONFIRMED = setOf(
-      "avvia_navigazione", "salva_posto", "metti_stella", "crea_routine",
-      "togli_stella", "posto_rimuovi", "routine_modifica", "routine_rimuovi", "stato_dati",
-    )
-  }
+  override suspend fun run(args: JsonObject, ctx: ToolContext): ToolOutput =
+    TransitToolBridgeSupport.execute(inner, args, ctx, execution = null)
+
+  override suspend fun run(args: JsonObject, ctx: ToolContext, execution: ToolExecution): ToolOutput =
+    TransitToolBridgeSupport.execute(inner, args, ctx, execution = execution)
 }
 
 /**
@@ -90,11 +90,12 @@ class TransitToolHostProvider : AiToolHostProvider<ToolContext>() {
   override fun registry(): ToolRegistry<ToolContext> = bridged
 
   override suspend fun context(call: RemoteCall): ToolContext {
+    FluidTransitApp.pinItalianLocale()
     ensureSearchIndex()
     ensureLocation()
     return ToolContext(
       transit = app.assistantBridge,
-      locale = Locale.getDefault(),
+      locale = Locale.ITALY,
       // I bus circolano con l'orario italiano, non con quello del telefono.
       // Col fuso di sistema, un telefono impostato su un altro fuso faceva
       // calcolare all'assistente il giorno di servizio sbagliato — e con
@@ -181,10 +182,10 @@ class TransitToolHostProvider : AiToolHostProvider<ToolContext>() {
     app.assistantBridge.savedPlacesWithId().map { it.label } + app.assistantBridge.starredRoutes().map { it.shortName }
   }.getOrDefault(emptyList())
 
-  override fun ready(): ReadyState {
-    val reader = app.assistantBridge.reader
-    return if (reader != null) ReadyState(true) else ReadyState(false, "l'orario degli autobus non e' ancora scaricato: apri Fluid Transit una volta")
-  }
+  // Il provider e' sempre pronto: `stato_dati`, `preferiti_elenco`, `routine_elenco` e `avvisi`
+  // funzionano anche mentre il bundle orario manca o si sta scaricando, e gli strumenti di orario
+  // rispondono gia' da soli con un errore chiaro quando `reader == null`.
+  override fun ready(): ReadyState = ReadyState(true)
 
   override fun partsAuthority(): String? = null
 }

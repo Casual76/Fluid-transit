@@ -101,7 +101,15 @@ class RemoveSavedPlaceTool : TransitTool {
     val query = args.str("nome")?.lowercase()?.trim() ?: return "errore: dimmi quale posto"
     val places = ctx.transit.savedPlacesWithId()
     if (places.isEmpty()) return "non ci sono posti salvati"
-    val place = places.firstOrNull { it.label.lowercase() == query } ?: places.firstOrNull { it.label.lowercase().contains(query) }
+    val byId = query.removePrefix("#").toLongOrNull()?.let { id -> places.filter { it.id == id } }.orEmpty()
+    val exact = places.filter { it.label.lowercase() == query }
+    val candidates = byId.ifEmpty { exact.ifEmpty { places.filter { it.label.lowercase().contains(query) } } }
+    if (candidates.size > 1) {
+      val sameLabels = candidates.map { it.label.lowercase() }.distinct().size < candidates.size
+      val list = candidates.joinToString(", ") { if (sameLabels) "#${it.id} ${it.label}" else it.label }
+      return "\"$query\" puo' essere piu' di un posto salvato: $list. Chiedi all'utente quale"
+    }
+    val place = candidates.firstOrNull()
       ?: return "\"$query\" non e' fra i posti salvati; ci sono: ${places.joinToString(", ") { it.label }}"
     return outcomeText(ctx.actions.perform(AssistantAction.RemoveSavedPlace(place.id, place.label)), "fatto: ${place.label} tolto dai posti salvati")
   }
@@ -158,7 +166,14 @@ class RoutineUpdateTool : TransitTool {
 
   override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
     if (!ctx.actionsEnabled) return ACTIONS_OFF
-    val routine = find(args.str("quale"), ctx) ?: return "routine non trovata: guarda routine_elenco"
+    val query = args.str("quale")
+    val routine = when (val match = findRoutine(query, ctx)) {
+      is RoutineMatch.Found -> match.routine
+      is RoutineMatch.Ambiguous -> return "\"$query\" puo' essere piu' di una routine: " +
+        match.matches.joinToString(", ") { "#${it.id} ${it.label}" } +
+        ". Chiedi all'utente quale (o usa l'id #...)"
+      RoutineMatch.NotFound -> return "routine non trovata: guarda routine_elenco"
+    }
     val enabled = args.bool("attiva") ?: return "errore: dimmi se accenderla o spegnerla"
     if (routine.enabled == enabled) return "la routine \"${routine.label}\" e' gia' ${if (enabled) "accesa" else "spenta"}"
     return outcomeText(
@@ -177,19 +192,45 @@ class RoutineRemoveTool : TransitTool {
 
   override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
     if (!ctx.actionsEnabled) return ACTIONS_OFF
-    val routine = find(args.str("quale"), ctx) ?: return "routine non trovata: guarda routine_elenco"
+    val query = args.str("quale")
+    val routine = when (val match = findRoutine(query, ctx)) {
+      is RoutineMatch.Found -> match.routine
+      is RoutineMatch.Ambiguous -> return "\"$query\" puo' essere piu' di una routine: " +
+        match.matches.joinToString(", ") { "#${it.id} ${it.label}" } +
+        ". Chiedi all'utente quale (o usa l'id #...)"
+      RoutineMatch.NotFound -> return "routine non trovata: guarda routine_elenco"
+    }
     return outcomeText(ctx.actions.perform(AssistantAction.RemoveRoutine(routine.id, routine.label)), "fatto: routine \"${routine.label}\" tolta")
   }
 }
 
-/** Una routine come la nomina il modello: per id o per parole del nome. */
-private fun find(raw: String?, ctx: ToolContext): RoutineInfo? {
-  val key = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+private sealed interface RoutineMatch {
+  class Found(val routine: RoutineInfo) : RoutineMatch
+  class Ambiguous(val matches: List<RoutineInfo>) : RoutineMatch
+  data object NotFound : RoutineMatch
+}
+
+/**
+ * Una routine come la nomina il modello: per id (#N) o per nome. Come per
+ * `UnstarTool`, una corrispondenza parziale su piu' routine non sceglie mai la
+ * prima a caso: chiede disambiguazione prima di modificare o rimuovere.
+ */
+private fun findRoutine(raw: String?, ctx: ToolContext): RoutineMatch {
+  val key = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return RoutineMatch.NotFound
   val routines = ctx.transit.routines()
-  key.removePrefix("#").toLongOrNull()?.let { id -> routines.firstOrNull { it.id == id }?.let { return it } }
+  key.removePrefix("#").toLongOrNull()?.let { id ->
+    routines.firstOrNull { it.id == id }?.let { return RoutineMatch.Found(it) }
+  }
   val lower = key.lowercase()
-  return routines.firstOrNull { it.label.lowercase() == lower }
-    ?: routines.firstOrNull { it.label.lowercase().contains(lower) || it.destination.lowercase().contains(lower) }
+  val exact = routines.filter { it.label.lowercase() == lower }
+  val candidates = exact.ifEmpty {
+    routines.filter { it.label.lowercase().contains(lower) || it.destination.lowercase().contains(lower) }
+  }
+  return when (candidates.size) {
+    0 -> RoutineMatch.NotFound
+    1 -> RoutineMatch.Found(candidates[0])
+    else -> RoutineMatch.Ambiguous(candidates)
+  }
 }
 
 fun appExtraTools(): List<TransitTool> = listOf(

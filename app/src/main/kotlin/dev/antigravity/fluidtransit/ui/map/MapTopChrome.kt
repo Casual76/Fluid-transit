@@ -2,7 +2,9 @@ package dev.antigravity.fluidtransit.ui.map
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -73,6 +75,7 @@ internal fun MapTopChrome(
     onOpenDataStatus: () -> Unit,
     onInstallUpdate: () -> Unit,
     onDismissUpdate: () -> Unit,
+    ariaHome: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -121,64 +124,95 @@ internal fun MapTopChrome(
                 onClose = onClosePlanner,
             )
         } else if (!navActive) {
-            SearchGlass(
-                backdrop = backdrop,
-                open = searchOpen,
-                query = query,
-                placesReady = placesState is PlacesManager.State.Ready,
-                placesWait = placesWaitOf(placesState),
-                transitSearch = transitSearch,
-                // I civici arrivano dopo, ma entrano nella stessa lista e si
-                // ordinano insieme agli altri: stessa scala di pertinenza.
-                // Riempiendo una riga del pianificatore le linee non si
-                // offrono: non sono posti (vedi `isPlannerPoint`).
-                results = if (plannerField != null) {
-                    results.filter { it.isPlannerPoint() }
-                } else {
-                    results
-                },
-                searching = searching,
-                saved = savedSuggestions,
-                // Tutto tranne le linee, che hanno la loro fila.
-                //
-                // Il filtro nominava "stop" e "place", quindi i civici — che
-                // si salvavano regolarmente fra i recenti — non si vedevano
-                // MAI: cercare "via Bolognese 12" e ricercarla il giorno dopo
-                // erano due ricerche identiche e complete.
-                recents = recentSuggestions.filter { it.kind != "route" },
-                plannerMode = plannerField != null,
-                nearby = nearbySuggestions,
-                recentLines = if (plannerField != null) {
-                    emptyList()
-                } else {
-                    recentSuggestions.filter { it.kind == "route" }
-                },
-                onOpen = onOpenSearch,
-                onClose = onCloseSearch,
-                onQueryChange = onQueryChange,
-                onMic = onMic,
-                onAsk = onAsk,
-                onPick = onPickSuggestion,
-                // Mentre si compila una riga del pianificatore, l'ingresso al
-                // pianificatore non ha piu' senso: ci siamo dentro.
-                onPlanRoute = onPlanRoute,
-                onClearRecents = onClearRecents,
-                hint = when (plannerField) {
-                    "to" -> "Dove vuoi andare?"
-                    "from" -> "Da dove parti?"
-                    else -> "Fermata, linea o luogo…"
-                },
-            )
+            val searchContent: @Composable (Modifier) -> Unit = { searchModifier ->
+                SearchGlass(
+                    backdrop = backdrop,
+                    open = searchOpen,
+                    query = query,
+                    placesReady = placesState is PlacesManager.State.Ready,
+                    placesWait = placesWaitOf(placesState),
+                    transitSearch = transitSearch,
+                    // I civici arrivano dopo, ma entrano nella stessa lista e si
+                    // ordinano insieme agli altri: stessa scala di pertinenza.
+                    // Riempiendo una riga del pianificatore le linee non si
+                    // offrono: non sono posti (vedi `isPlannerPoint`).
+                    results = if (plannerField != null) {
+                        results.filter { it.isPlannerPoint() }
+                    } else {
+                        results
+                    },
+                    searching = searching,
+                    saved = savedSuggestions,
+                    // Tutto tranne le linee, che hanno la loro fila.
+                    //
+                    // Il filtro nominava "stop" e "place", quindi i civici — che
+                    // si salvavano regolarmente fra i recenti — non si vedevano
+                    // MAI: cercare "via Bolognese 12" e ricercarla il giorno dopo
+                    // erano due ricerche identiche e complete.
+                    recents = recentSuggestions.filter { it.kind != "route" },
+                    plannerMode = plannerField != null,
+                    nearby = nearbySuggestions,
+                    recentLines = if (plannerField != null) {
+                        emptyList()
+                    } else {
+                        recentSuggestions.filter { it.kind == "route" }
+                    },
+                    onOpen = onOpenSearch,
+                    onClose = onCloseSearch,
+                    onQueryChange = onQueryChange,
+                    onMic = onMic,
+                    onAsk = onAsk,
+                    onPick = onPickSuggestion,
+                    // Mentre si compila una riga del pianificatore, l'ingresso al
+                    // pianificatore non ha piu' senso: ci siamo dentro.
+                    onPlanRoute = onPlanRoute,
+                    onClearRecents = onClearRecents,
+                    hint = when (plannerField) {
+                        "to" -> "Dove vuoi andare?"
+                        "from" -> "Da dove parti?"
+                        else -> "Fermata, linea o luogo…"
+                    },
+                    modifier = searchModifier,
+                )
+            }
+            if (!searchOpen && ariaHome != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    searchContent(Modifier.weight(1f))
+                    ariaHome()
+                }
+            } else {
+                searchContent(Modifier.fillMaxWidth())
+            }
         }
 
         AnimatedVisibility(visible = !searchOpen && !navActive) {
             Column {
                 Spacer(Modifier.height(10.dp))
-                CategoryChipsRow(
-                    backdrop = backdrop,
-                    selected = filter,
-                    onSelect = onSelectFilter,
-                )
+                if (plannerOpen && ariaHome != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CategoryChipsRow(
+                            backdrop = backdrop,
+                            selected = filter,
+                            onSelect = onSelectFilter,
+                            modifier = Modifier.weight(1f),
+                        )
+                        ariaHome()
+                    }
+                } else {
+                    CategoryChipsRow(
+                        backdrop = backdrop,
+                        selected = filter,
+                        onSelect = onSelectFilter,
+                    )
+                }
             }
         }
 

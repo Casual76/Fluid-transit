@@ -487,8 +487,8 @@ class Fase2MapAndR35Test {
 
         // Con FlowRow nella fascia chips entrambi i pulsanti restano visibili e
         // toccabili anche su 320 dp al 200% di scala del carattere.
-        compose.onNodeWithText("Chiedi all'assistente").assertIsDisplayed().performClick()
-        assertTrue("Chiedi all'assistente deve rispondere al tocco", asked)
+        compose.onNodeWithText("Chiedi ad Aria").assertIsDisplayed().performClick()
+        assertTrue("Chiedi ad Aria deve rispondere al tocco", asked)
         compose.onNodeWithText("Chiudi").assertIsDisplayed()
 
         // Mentre `searching == true`, l'azione IME Cerca non deve aprire il risultato stantio.

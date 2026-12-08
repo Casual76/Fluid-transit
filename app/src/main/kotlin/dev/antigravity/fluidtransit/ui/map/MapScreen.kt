@@ -59,6 +59,16 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistConsent
+import dev.antigravity.fluidengine.aiui.aria.FluidAskAria
+import dev.antigravity.fluidengine.aiui.aria.FluidAskAriaHome
+import dev.antigravity.fluidengine.aiui.aria.FluidAskAriaStrings
+import dev.antigravity.fluidengine.aiui.aria.fluidAskAriaPage
+import dev.antigravity.fluidengine.aiui.aria.rememberFluidAskAriaState
+import dev.antigravity.fluidengine.aiui.chat.FluidComposerPagePill
+import dev.antigravity.fluidengine.aiui.chat.FluidPageContextStrings
+import dev.antigravity.fluidengine.aiui.chat.fluidCopyToClipboard
+import dev.antigravity.fluidengine.foundation.FluidLanguage
 import dev.antigravity.fluidengine.ui.fluid.FluidConfirmationPreset
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingTabBarDefaults
 import dev.antigravity.fluidengine.ui.fluid.FluidFullScreenConfirmation
@@ -69,6 +79,9 @@ import dev.antigravity.fluidengine.ui.fluid.GlassBackdropState
 import dev.antigravity.fluidengine.ui.fluid.glassBackdropSource
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidSweepController
 import dev.antigravity.fluidtransit.FluidTransitApp
+import dev.antigravity.fluidtransit.ui.assistant.WhatAriaSeesDialog
+import dev.antigravity.fluidtransit.ui.assistant.ariaSuggestionsFor
+import dev.antigravity.fluidtransit.ui.assistant.buildTransitAriaPage
 import dev.antigravity.fluidtransit.ui.nav.NavOverlay
 import dev.antigravity.fluidtransit.data.bundle.BundleManager.BundleState
 import kotlinx.coroutines.Dispatchers
@@ -202,6 +215,7 @@ fun MapScreen(
         if (adesso != locationGranted) locationGranted = adesso
         val acceso = posizioneDiSistemaAccesa(context)
         if (acceso != serviceOn) serviceOn = acceso
+        app.ariaController.refreshStatus()
     }
 
     val controller = remember { TransitMapController(context) }
@@ -359,61 +373,98 @@ fun MapScreen(
         }
     }
 
+    // «Chiedi ad Aria» tramite PampAI (D-01): la goccia vive sulla mappa e la risposta
+    // resta in `app.ariaController` (scope Application) cosi' rotazioni e cambi scheda
+    // non la perdono mai.
+    val ariaState = rememberFluidAskAriaState()
+    val ariaStatus by app.ariaController.status.collectAsStateWithLifecycle()
+    val ariaTurn by app.ariaController.turn.collectAsStateWithLifecycle()
+    val ariaPendingConsent by app.ariaController.pendingConsent.collectAsStateWithLifecycle()
+    val ariaLastChatId by app.ariaController.lastChatId.collectAsStateWithLifecycle()
+    var includeAriaPage by rememberSaveable { mutableStateOf(true) }
+    var showWhatAriaSees by remember { mutableStateOf(false) }
+    var activeConsentId by rememberSaveable { mutableStateOf<String?>(null) }
+    var hasConsentResendPage by remember { mutableStateOf(false) }
+    var consentResendPage by remember { mutableStateOf<dev.antigravity.fluidengine.ai.bridge.assist.AiAssistPage?>(null) }
+    val ariaUnavailable = remember(ariaStatus) {
+        app.ariaController.unavailableFor(
+            status = ariaStatus,
+            onStartActivity = { intent -> runCatching { context.startActivity(intent) }.isSuccess },
+            onMissingStore = { hint ->
+                mostra(
+                    id = "aria-store-assente",
+                    titolo = "Pampa Store non c'è",
+                    messaggio = hint,
+                )
+            },
+        )
+    }
+
+    var micForAria by remember { mutableStateOf(false) }
     val micLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
+        val perAria = micForAria
+        micForAria = false
         if (result.resultCode == Activity.RESULT_OK) {
             val spoken = result.data
                 ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
                 ?.firstOrNull()
             if (!spoken.isNullOrBlank()) {
-                query = spoken
-                searchOpen = true
+                if (perAria && ariaUnavailable == null) {
+                    ariaState.openField()
+                    ariaState.draft = spoken
+                    ariaState.submit()
+                } else {
+                    query = spoken
+                    searchOpen = true
+                }
             }
         }
     }
 
-    // Il mic di sistema: il ripiego di sempre, quando il proxy vocale non puo'.
-    fun launchSystemMic(permessoNegato: Boolean = false) {
+    // Il mic di sistema: funziona sia per la barra di ricerca sia per dettare una
+    // domanda ad Aria, senza richiedere il permesso RECORD_AUDIO all'app (F8.40).
+    fun launchSystemMic(forAria: Boolean = false) {
+        micForAria = forAria
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(
                 RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
             )
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "it-IT")
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Che fermata, linea o posto cerchi?")
+            putExtra(
+                RecognizerIntent.EXTRA_PROMPT,
+                if (forAria) "Chiedi ad Aria…" else "Che fermata, linea o posto cerchi?",
+            )
         }
         // Un telefono senza un servizio di riconoscimento vocale — senza
         // Google, LineageOS, certi Huawei: proprio quelli a cui l'app pensa
         // quando evita i Play Services — non ha nessuno che risponda a questo
         // intent, e il lancio lancia ActivityNotFoundException. Il runCatching
         // di prima la inghiottiva: il tasto piu' vistoso della barra non
-        // faceva niente, ne' una tastiera ne' una parola. Lo stesso valeva
-        // per il permesso audio negato, che finisce in questa funzione.
+        // faceva niente, ne' una tastiera ne' una parola.
         //
         // Niente resolveActivity ne' isRecognitionAvailable: il manifest non
         // ha <queries>, e da Android 11 direbbero "no" anche a un telefono
         // che il riconoscimento ce l'ha. Si prova, e si cade in piedi.
         fun senzaRiconoscimentoVocale() {
-            // Si apre la barra: la tastiera sale da sola e si scrive a mano.
-            searchOpen = true
-            if (permessoNegato) {
-                // Con l'assistente acceso la voce dell'app funzionerebbe: manca
-                // solo il permesso. Dire "il riconoscimento non c'e'" era la
-                // frase del caso opposto, e chi la leggeva non riprovava.
-                avvisa(
-                    id = "mic-negato",
-                    titolo = "Il microfono e' spento per l'app",
-                    messaggio = "Consenti il microfono dalle impostazioni dell'app per " +
-                        "parlare all'assistente, oppure scrivi nella barra.",
-                )
+            micForAria = false
+            if (forAria && ariaUnavailable == null) {
+                ariaState.openField()
             } else {
-                avvisa(
-                    id = "mic-assente",
-                    titolo = "Il riconoscimento vocale non c'e' su questo telefono",
-                    messaggio = "Scrivi il nome della fermata, della linea o del posto nella barra.",
-                )
+                // Si apre la barra: la tastiera sale da sola e si scrive a mano.
+                searchOpen = true
             }
+            avvisa(
+                id = "mic-assente",
+                titolo = "Il riconoscimento vocale non c'e' su questo telefono",
+                messaggio = if (forAria) {
+                    "Scrivi la domanda nel campo di Aria."
+                } else {
+                    "Scrivi il nome della fermata, della linea o del posto nella barra."
+                },
+            )
         }
         try {
             micLauncher.launch(intent)
@@ -426,11 +477,54 @@ fun MapScreen(
         }
     }
 
-    // L'assistente esiste solo se c'e' una chiave verificata e l'interruttore
-    // e' acceso: senza, il microfono resta quello di sistema, che trascrive e
-    // basta — cioe' com'era prima della Fase 8.
-    val assistantEnabled by app.assistant.enabled.collectAsStateWithLifecycle(initialValue = false)
-    var assistantOpen by remember { mutableStateOf(false) }
+    val ariaConsentLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val launchedId = activeConsentId
+        activeConsentId = null
+        val resolution = app.ariaController.handleConsentAnswer(
+            consentId = launchedId,
+            answer = AiAssistConsent.resultOf(result.resultCode, result.data),
+        )
+        resolution.includePageOverride?.let { includeAriaPage = it }
+        val resend = resolution.resendText
+        if (resend != null) {
+            // Il reinvio usa esattamente la pagina catturata nell'invio originale (o null se
+            // l'utente ha scelto «Senza la pagina»), non una pagina cambiata nel frattempo.
+            consentResendPage = resolution.resendPage
+            hasConsentResendPage = true
+            ariaState.openField()
+            ariaState.draft = resend
+            if (ariaState.submit() == null) {
+                hasConsentResendPage = false
+                consentResendPage = null
+            }
+        }
+    }
+
+    val ariaChatLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { }
+
+    LaunchedEffect(ariaPendingConsent?.id) {
+        val pending = ariaPendingConsent ?: return@LaunchedEffect
+        ariaState.release(pending.request.id, restoreDraft = true)
+        if (ariaState.draft.isEmpty()) ariaState.draft = pending.request.text
+        // Idempotente su `pending.id`: una ricreazione dell'Activity mentre il foglio di PampAI
+        // e' gia' aperto non rilancia mai una seconda Activity.
+        val intent = app.ariaController.claimConsentLaunch(pending.id) ?: return@LaunchedEffect
+        activeConsentId = pending.id
+        runCatching { ariaConsentLauncher.launch(intent) }.onFailure {
+            activeConsentId = null
+            app.ariaController.clearPendingConsent(pending.id)
+            mostra(
+                id = "aria-consenso-errore",
+                titolo = "Impossibile aprire PampAI",
+                messaggio = "Apri PampAI per consentire le domande da Fluid Transit.",
+            )
+        }
+    }
+
     /** Si sta scrivendo il nome di un posto: il pannello sale sopra la tastiera. */
     var placeEditing by remember { mutableStateOf(false) }
     // Stato della conferma a tutto schermo R35 (creazione routine e arrivo
@@ -438,41 +532,15 @@ fun MapScreen(
     // nasconde finche' la conferma e' davanti.
     var confirmationTitle by remember { mutableStateOf<String?>(null) }
     var confirmationSubtitle by remember { mutableStateOf<String?>(null) }
-    // La tab bar si toglie di mezzo anche per l'assistente. Si apre nello
-    // stesso posto in fondo, e la barra — disegnata dopo, sopra — gli copriva
-    // la riga di scrittura e il tasto per fermarlo: con la tastiera chiusa
-    // (sempre, a voce) i tocchi su "Stop" finivano su Mappa o Oggi.
-    LaunchedEffect(panel, navActive, assistantOpen, confirmationTitle) {
+    // La tab bar si toglie di mezzo anche per Aria (campo aperto o avviso della
+    // goccia spenta). Si apre nello stesso posto in fondo, e la barra — disegnata
+    // dopo, sopra — le coprirebbe la riga di scrittura e i tasti.
+    LaunchedEffect(panel, navActive, ariaState.isOpen, ariaState.showsWhy, confirmationTitle) {
         onTabBarHidden(
-            navActive || assistantOpen || confirmationTitle != null ||
+            navActive || ariaState.isOpen || ariaState.showsWhy || confirmationTitle != null ||
                 panel is Panel.RouteMini || panel is Panel.RouteFull ||
                 panel is Panel.TripMini || panel is Panel.TripFull,
         )
-    }
-    var assistantMode by remember {
-        mutableStateOf(dev.antigravity.fluidengine.ai.orchestrator.AskMode.VOICE)
-    }
-    var assistantQuestion by remember { mutableStateOf("") }
-
-    fun openAssistant(
-        mode: dev.antigravity.fluidengine.ai.orchestrator.AskMode,
-        question: String = "",
-    ) {
-        assistantMode = mode
-        assistantQuestion = question
-        assistantOpen = true
-        searchOpen = false
-        query = ""
-    }
-
-    val audioPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        if (granted && assistantEnabled) {
-            openAssistant(dev.antigravity.fluidengine.ai.orchestrator.AskMode.VOICE)
-        } else {
-            launchSystemMic(permessoNegato = !granted && assistantEnabled)
-        }
     }
 
     // Il permesso notifiche (Android 13+): si chiede quando nasce la prima
@@ -1295,7 +1363,10 @@ fun MapScreen(
                 val hash = i.idHashHex.toULongOrNull(16)?.toLong()
                 val stop = hash?.let { reader.findStopByIdHash(it) } ?: -1
                 if (stop >= 0) controller.flyTo(reader.stopLat(stop), reader.stopLon(stop), 16.2)
-                panel = Panel.Stop(StopTap(i.idHashHex, i.name))
+                // I deep link canonici F8.12 / Tool Card (`fluidtransit://stop/<hash>`)
+                // non portano `?name=`: risolviamo sempre il nome reale dal bundle.
+                val resolvedName = i.name.ifBlank { if (stop >= 0) reader.stopName(stop) else "" }
+                panel = Panel.Stop(StopTap(i.idHashHex, resolvedName))
             }
 
             is MapIntent.Route -> {
@@ -1346,7 +1417,7 @@ fun MapScreen(
         // diceva "fatto" appena l'azione era in coda, anche quando qui non partiva niente.
         when (action) {
             is dev.antigravity.fluidtransit.ai.tools.AssistantAction.ShowPlace -> {
-                assistantOpen = false
+                ariaState.onPageInteraction()
                 showPlace(
                     PlaceRef(
                         action.point.name, action.point.context,
@@ -1357,7 +1428,7 @@ fun MapScreen(
             }
 
             is dev.antigravity.fluidtransit.ai.tools.AssistantAction.ShowStop -> {
-                assistantOpen = false
+                ariaState.onPageInteraction()
                 panel = Panel.Stop(StopTap(action.idHashHex, action.name))
                 val hash = action.idHashHex.toULongOrNull(16)?.toLong()
                 val s = if (reader != null && hash != null) reader.findStopByIdHash(hash) else -1
@@ -1368,12 +1439,13 @@ fun MapScreen(
             }
 
             is dev.antigravity.fluidtransit.ai.tools.AssistantAction.ShowRoute -> {
-                assistantOpen = false
+                ariaState.onPageInteraction()
                 showRoute(action.routeIndex)
                 dev.antigravity.fluidtransit.ai.tools.ActionOutcome.DONE
             }
 
             is dev.antigravity.fluidtransit.ai.tools.AssistantAction.ShowJourneys -> {
+                ariaState.onPageInteraction()
                 originRef = action.from?.let {
                     PlaceRef(it.name, it.context, it.lat, it.lon)
                 }
@@ -1410,7 +1482,7 @@ fun MapScreen(
                             // navigazione parte, e il "navigazione avviata" non si deve dire.
                             dev.antigravity.fluidtransit.ai.tools.ActionOutcome.NO_ITINERARY
                         } else {
-                            assistantOpen = false
+                            ariaState.onPageInteraction()
                             avviaNavigazione(buildNavPlan(reader, j, action.to.name))
                             dev.antigravity.fluidtransit.ai.tools.ActionOutcome.DONE
                         }
@@ -1426,6 +1498,12 @@ fun MapScreen(
     }
     LaunchedEffect(Unit) {
         app.assistantBridge.requests.collect { request ->
+            // Se chi chiamava ha gia' superato il timeout, non eseguire tardi l'azione
+            // (per esempio avviare la navigazione dopo che il chiamante ha chiuso per timeout).
+            if (request.cancelled.get()) {
+                request.result.complete(dev.antigravity.fluidtransit.ai.tools.ActionOutcome.TIMEOUT)
+                return@collect
+            }
             // La risposta va sempre data, anche se l'azione si rompe o la mappa esce di scena a
             // meta': chi aspetta non deve restare appeso fino al timeout.
             val outcome = try {
@@ -2123,6 +2201,90 @@ fun MapScreen(
         }
     }
 
+    // Contesto «Cosa vede Aria» (`AiAssistPage`): il tabellone della fermata
+    // corrente viene raccolto dallo stesso flusso condiviso solo mentre Aria e'
+    // aperta o l'utente sta guardando il foglio «Cosa vede Aria».
+    val navPlan by app.navigation.plan.collectAsStateWithLifecycle()
+    val stopPanelForAria = panel as? Panel.Stop
+    val stopBoardForAria = if (stopPanelForAria != null && ready != null && (ariaState.isOpen || showWhatAriaSees)) {
+        val stopIdx = remember(stopPanelForAria.tap.idHashHex, ready.buildId) {
+            stopPanelForAria.tap.idHashHex.toULongOrNull(16)?.toLong()
+                ?.let { ready.reader.findStopByIdHash(it) } ?: -1
+        }
+        if (stopIdx >= 0) {
+            app.departureBoards.board(stopIdx, limit = 10).collectAsStateWithLifecycle().value
+        } else {
+            null
+        }
+    } else {
+        null
+    }
+    val routeHashHexForAria = remember(panel, ready?.buildId) {
+        val r = ready?.reader ?: return@remember null
+        val routeIdx = when (val p = panel) {
+            is Panel.RouteMini -> p.routeIndex
+            is Panel.RouteFull -> p.routeIndex
+            is Panel.TripMini -> p.ref.routeIndex
+            is Panel.TripFull -> p.ref.routeIndex
+            else -> -1
+        }
+        if (routeIdx in 0 until r.routeCount) {
+            java.lang.Long.toHexString(r.routeIdHash(routeIdx))
+        } else {
+            null
+        }
+    }
+    val savedPlaceLabelsForAria = remember(savedSuggestions) {
+        savedSuggestions.map { it.title }.toSet()
+    }
+    val ariaPage = remember(
+        panel,
+        navState,
+        navPlan,
+        stopBoardForAria,
+        routeInfo,
+        routeDirection,
+        routeHashHexForAria,
+        tripInfo,
+        journeys,
+        journeyFrom,
+        nearbyBoard,
+        savedPlaceLabelsForAria,
+    ) {
+        buildTransitAriaPage(
+            panel = panel,
+            navState = navState,
+            navPlan = navPlan,
+            stopBoard = stopBoardForAria,
+            routeInfo = routeInfo,
+            routeDirection = routeDirection,
+            routeHashHex = routeHashHexForAria,
+            tripInfo = tripInfo,
+            journeys = journeys,
+            journeyFrom = journeyFrom,
+            nearbyBoard = nearbyBoard,
+            savedPlaceLabels = savedPlaceLabelsForAria,
+        )
+    }
+    val currentAriaPage by rememberUpdatedState(ariaPage)
+    val ariaStrings = remember { FluidAskAriaStrings.of(FluidLanguage.Italian) }
+    val pageContextStrings = remember { FluidPageContextStrings.of(FluidLanguage.Italian) }
+    val ariaSuggestions = remember(panel, navState?.phase) { ariaSuggestionsFor(panel, navState) }
+
+    if (showWhatAriaSees) {
+        val page = ariaPage
+        if (page != null) {
+            WhatAriaSeesDialog(
+                page = page,
+                included = includeAriaPage,
+                onIncludedChange = { includeAriaPage = it },
+                onDismiss = { showWhatAriaSees = false },
+            )
+        } else {
+            showWhatAriaSees = false
+        }
+    }
+
     FluidSweepHost(
         controller = sweepController,
         modifier = Modifier.fillMaxSize(),
@@ -2152,7 +2314,9 @@ fun MapScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .glassBackdropSource(backdrop),
+                .glassBackdropSource(backdrop)
+                // Tocco sulla mappa rimpicciolisce Aria; scorrimento/pan no (F9.16d).
+                .fluidAskAriaPage(ariaState),
         ) {
             TransitMap(
                 controller = controller,
@@ -2247,29 +2411,18 @@ fun MapScreen(
             onTimeClick = { showTimeDialog = true },
             onOpenSearch = { searchOpen = true },
             onQueryChange = { query = it },
-            onMic = {
-                // Col microfono si entra in modalita' vocale dell'assistente,
-                // se attivo; altrimenti resta il riconoscimento di sistema di
-                // sempre, che trascrive nella barra e basta.
-                val granted = ContextCompat.checkSelfPermission(
-                    context, Manifest.permission.RECORD_AUDIO,
-                ) == PackageManager.PERMISSION_GRANTED
-                when {
-                    !assistantEnabled -> launchSystemMic()
-                    !granted -> audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                    else ->
-                        openAssistant(dev.antigravity.fluidengine.ai.orchestrator.AskMode.VOICE)
+            onMic = { launchSystemMic(forAria = false) },
+            onAsk = {
+                val typed = query.trim()
+                searchOpen = false
+                query = ""
+                if (ariaUnavailable != null) {
+                    if (!ariaState.showsWhy) ariaState.onHome()
+                } else if (typed.isNotEmpty()) {
+                    ariaState.openField()
+                    ariaState.draft = typed
+                    ariaState.submit()
                 }
-            },
-            onAsk = if (assistantEnabled) {
-                {
-                    openAssistant(
-                        dev.antigravity.fluidengine.ai.orchestrator.AskMode.TEXT,
-                        query,
-                    )
-                }
-            } else {
-                null
             },
             onPickSuggestion = { s ->
                 val field = plannerField
@@ -2310,6 +2463,18 @@ fun MapScreen(
             onOpenDataStatus = onOpenDataStatus,
             onInstallUpdate = { app.updates.install() },
             onDismissUpdate = { app.updates.dismissCapsule() },
+            ariaHome = if (!navActive && !searchOpen) {
+                {
+                    FluidAskAriaHome(
+                        state = ariaState,
+                        backdrop = backdrop,
+                        strings = ariaStrings,
+                        unavailable = ariaUnavailable,
+                    )
+                }
+            } else {
+                null
+            },
             modifier = Modifier.align(Alignment.TopCenter),
         )
 
@@ -2319,9 +2484,10 @@ fun MapScreen(
         //
         // Sparivano gia' sotto i pannelli grandi, perche' si vedevano in
         // trasparenza dentro il vetro; ma la stessa cosa succedeva con la
-        // capsula di una linea, con la ricerca aperta e in navigazione — e
-        // in nessuno di quei momenti si cambia vista satellite.
-        val comandiVisibili = panel == null && !searchOpen && !plannerOpen && !navActive
+        // capsula di una linea, con la ricerca aperta, in navigazione e con
+        // Aria aperta — e in nessuno di quei momenti si cambia vista satellite.
+        val comandiVisibili = panel == null && !searchOpen && !plannerOpen && !navActive &&
+            !ariaState.isOpen && !ariaState.showsWhy
         // Dove si sta guardando, dentro o fuori dalla zona coperta.
         //
         // Cinque chilometri di perdono: il confine di una regione non e' un
@@ -2463,7 +2629,6 @@ fun MapScreen(
         // arrivo — non li leggeva nessun composable: finivano solo nella
         // notifica. Adesso la card nasce aperta e si riduce a capsula
         // quando si vuole guardare la mappa.
-        val navPlan by app.navigation.plan.collectAsStateWithLifecycle()
         if (panel == null) {
             NavOverlay(
                 state = navState,
@@ -2491,68 +2656,117 @@ fun MapScreen(
             )
         }
 
-        // Torna a seguire il viaggio.
+        // In navigazione la testata di ricerca sparisce: la goccia di Aria e
+        // il tasto «Torna a seguire il viaggio» siedono insieme in alto a destra.
         //
         // In navigazione il mirino sparisce insieme al resto dei comandi, e
         // finche' non c'e' stato questo tasto l'unico modo di guardare
         // avanti sul percorso era terminare il viaggio: la mappa si poteva
         // spanare, ma il tracking se la riprendeva subito.
-        androidx.compose.animation.AnimatedVisibility(
-            // Solo mentre c'e' qualcosa da seguire: arrivati, o persi, il
-            // tasto compariva e non faceva niente.
-            visible = navActive && navManuale &&
-                navState?.phase.let { it == "walk" || it == "wait" || it == "ride" },
-            enter = androidx.compose.animation.fadeIn(),
-            exit = androidx.compose.animation.fadeOut(),
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .statusBarsPadding()
-                .padding(14.dp),
-        ) {
-            MapCornerButton(
-                icon = FluidIcons.Explore,
-                contentDescription = "Torna a seguire il viaggio",
-                backdrop = backdrop,
-                onClick = { navManuale = false },
-            )
-        }
-
-        // --- l'assistente: un pannello appoggiato in basso, non un dialogo.
-        // La mappa resta viva sopra e sotto, e mentre lui cerca una linea si
-        // vedono i bus muoversi — che e' il momento in cui uno vuole
-        // guardarli.
-        if (assistantOpen) {
-            Box(
+        if (navActive) {
+            Row(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(horizontal = FluidFloatingTabBarDefaults.HorizontalMargin)
-                    .padding(bottom = FluidFloatingTabBarDefaults.BottomMargin),
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                dev.antigravity.fluidtransit.ui.assistant.AssistantOverlay(
-                    app = app,
+                androidx.compose.animation.AnimatedVisibility(
+                    // Solo mentre c'e' qualcosa da seguire: arrivati, o persi, il
+                    // tasto compariva e non faceva niente.
+                    visible = navManuale &&
+                        navState?.phase.let { it == "walk" || it == "wait" || it == "ride" },
+                    enter = androidx.compose.animation.fadeIn(),
+                    exit = androidx.compose.animation.fadeOut(),
+                ) {
+                    MapCornerButton(
+                        icon = FluidIcons.Explore,
+                        contentDescription = "Torna a seguire il viaggio",
+                        backdrop = backdrop,
+                        onClick = { navManuale = false },
+                    )
+                }
+                FluidAskAriaHome(
+                    state = ariaState,
                     backdrop = backdrop,
-                    startMode = assistantMode,
-                    initialQuestion = assistantQuestion,
-                    onPlace = { name ->
-                        // Il chip apre il posto con la stessa ricerca della
-                        // barra: un solo criterio, una sola risposta.
-                        val hit = app.assistantBridge.findStops(name, 1).firstOrNull()
-                        if (hit != null) {
-                            assistantOpen = false
-                            panel = Panel.Stop(StopTap(hit.idHashHex, hit.name))
-                            controller.flyTo(hit.lat, hit.lon, 16.0)
-                        } else {
-                            query = name
-                            assistantOpen = false
-                            searchOpen = true
-                        }
-                    },
-                    onClose = { assistantOpen = false },
+                    strings = ariaStrings,
+                    unavailable = ariaUnavailable,
                 )
             }
-            BackHandler { assistantOpen = false }
         }
+
+        // --- «Chiedi ad Aria» (FluidAskAria, sempre montata anche a goccia spenta
+        // cosi' puo' disegnare la riga del perche' e il tasto di PampAI). La mappa
+        // resta viva sopra e sotto mentre Aria consulta gli strumenti di Fluid Transit.
+        FluidAskAria(
+            state = ariaState,
+            turn = ariaTurn,
+            backdrop = backdrop,
+            onSend = { request ->
+                val pageToSend = if (hasConsentResendPage) {
+                    val preserved = consentResendPage
+                    hasConsentResendPage = false
+                    consentResendPage = null
+                    preserved
+                } else {
+                    currentAriaPage.takeIf { includeAriaPage }
+                }
+                app.ariaController.ask(
+                    request = request,
+                    page = pageToSend,
+                )
+            },
+            onStop = { app.ariaController.stop() },
+            onRetry = if (ariaTurn?.retryable == true) {
+                {
+                    app.ariaController.retry(
+                        includePage = includeAriaPage,
+                        fallbackPage = currentAriaPage,
+                    )
+                }
+            } else {
+                null
+            },
+            onClose = { app.ariaController.forget() },
+            onNewChat = { app.ariaController.forget() },
+            suggestions = ariaSuggestions,
+            onAdd = ariaPage?.let { { showWhatAriaSees = true } },
+            onVoice = { launchSystemMic(forAria = true) },
+            tray = ariaPage?.let { page ->
+                {
+                    FluidComposerPagePill(
+                        title = page.title,
+                        included = includeAriaPage,
+                        onIncludedChange = { includeAriaPage = it },
+                        onShowContents = { showWhatAriaSees = true },
+                        strings = pageContextStrings,
+                    )
+                }
+            },
+            onCopy = ariaTurn?.answer?.takeIf { it.isNotBlank() }?.let { answer ->
+                {
+                    fluidCopyToClipboard(
+                        context = context,
+                        text = answer,
+                        label = "Aria",
+                        confirmation = "Risposta copiata",
+                    )
+                }
+            },
+            onContinue = if (ariaLastChatId != null && ariaTurn?.finished == true && ariaTurn?.error == null) {
+                {
+                    app.ariaController.openContinue(
+                        onStartActivityForResult = { intent ->
+                            runCatching { ariaChatLauncher.launch(intent) }.isSuccess
+                        },
+                    )
+                }
+            } else {
+                null
+            },
+            strings = ariaStrings,
+        )
 
         // Conferma a tutto schermo R35 sopra la mappa (ultimo figlio del FluidSweepHost).
         FluidFullScreenConfirmation(

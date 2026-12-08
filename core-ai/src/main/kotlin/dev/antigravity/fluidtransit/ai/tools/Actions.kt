@@ -168,7 +168,8 @@ internal const val ACTIONS_OFF =
 internal fun outcomeText(outcome: ActionOutcome, done: String): String = when (outcome) {
     ActionOutcome.DONE -> done
     ActionOutcome.REJECTED -> "l'utente ha annullato"
-    ActionOutcome.TIMEOUT -> "nessuna conferma dall'utente: non fatto"
+    ActionOutcome.TIMEOUT ->
+        "esito incerto: la mappa non ha risposto in tempo; controlla nell'app prima di riprovare"
     ActionOutcome.UNAVAILABLE -> ACTIONS_OFF
     ActionOutcome.NO_MAP ->
         "non fatto: la mappa non ha risposto (non e' aperta, o e' occupata); l'utente puo' farlo a mano"

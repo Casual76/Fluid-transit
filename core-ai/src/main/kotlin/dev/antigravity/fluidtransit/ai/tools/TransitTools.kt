@@ -3,6 +3,9 @@ package dev.antigravity.fluidtransit.ai.tools
 import dev.antigravity.fluidengine.ai.tools.Args.int
 import dev.antigravity.fluidengine.ai.tools.Args.str
 import dev.antigravity.fluidengine.ai.tools.Schema
+import dev.antigravity.fluidengine.ai.tools.ToolOutcome
+import dev.antigravity.fluidengine.ai.tools.ToolOutput
+import dev.antigravity.fluidengine.ai.tools.ToolResultDetails
 import dev.antigravity.fluidengine.ai.tools.ToolText
 import dev.antigravity.fluidtransit.routing.BundleReader
 import dev.antigravity.fluidtransit.routing.DepartureText
@@ -297,17 +300,20 @@ class NextDeparturesTool : TransitTool {
         ),
     )
 
-    override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
-        val reader = ctx.transit.reader ?: return "errore: gli orari non sono ancora scaricati"
+    override suspend fun answer(args: JsonObject, ctx: ToolContext): String = run(args, ctx).text
+
+    override suspend fun run(args: JsonObject, ctx: ToolContext): ToolOutput {
+        val reader = ctx.transit.reader
+            ?: return ToolOutput.error("gli orari non sono ancora scaricati")
         val wanted = args.int("quanti")?.coerceIn(1, 8) ?: 5
         val query = args.str("fermata")
         val stopIndex = if (query == null) {
-            val ref = ctx.reference ?: return "errore: non so dove ti trovi"
+            val ref = ctx.reference ?: return ToolOutput.error("non so dove ti trovi")
             reader.stopsNear(ref.first, ref.second, 600.0).firstOrNull()
-                ?: return "nessuna fermata entro seicento metri"
+                ?: return ToolOutput("nessuna fermata entro seicento metri")
         } else {
             ctx.transit.findStops(query, 1).firstOrNull()?.stopIndex
-                ?: return Resolve.notFound(ctx, "non trovo una fermata che si chiami \"$query\"")
+                ?: return ToolOutput(Resolve.notFound(ctx, "non trovo una fermata che si chiami \"$query\""))
         }
 
         // Lo stesso tabellone delle schermate, non un calcolo parallelo:
@@ -315,7 +321,7 @@ class NextDeparturesTool : TransitTool {
         // stessa fermata poteva dare due minuti diversi.
         ctx.transit.ensureLive(vehicles = false)
         val board = ctx.transit.board(stopIndex, wanted, 3 * 3600)
-            ?: return "errore: gli orari non sono ancora scaricati"
+            ?: return ToolOutput.error("gli orari non sono ancora scaricati")
         if (board.rows.isEmpty()) {
             // "Non passa piu' niente" e' un'affermazione sul mondo: con gli
             // orari scaduti il guasto e' nostro, e il modello la riferirebbe a
@@ -323,13 +329,14 @@ class NextDeparturesTool : TransitTool {
             // quelle del tabellone della fermata.
             if (board.outsideValidity) {
                 val scaduti = DepartureText.empty(DepartureText.Trouble.ORARI_SCADUTI)
-                return "${scaduti.title}. ${scaduti.detail}"
+                return ToolOutput("${scaduti.title}. ${scaduti.detail}")
             }
-            return "da ${reader.stopName(stopIndex)} non passa piu' niente nelle prossime tre ore"
+            return ToolOutput("da ${reader.stopName(stopIndex)} non passa piu' niente nelle prossime tre ore")
         }
 
-        return ToolText.build {
-            line("fermata", board.stopName.ifEmpty { reader.stopName(stopIndex) })
+        val stopName = board.stopName.ifEmpty { reader.stopName(stopIndex) }
+        val text = ToolText.build {
+            line("fermata", stopName)
             for (d in board.rows) {
                 val phrase = DepartureText.phrase(d, board.computedAtEpoch)
                 line(
@@ -338,6 +345,15 @@ class NextDeparturesTool : TransitTool {
                 )
             }
         }
+        val stopHashHex = java.lang.Long.toHexString(reader.stopIdHash(stopIndex))
+        val card = TransitToolCards.departures(board, stopHashHex, fallbackStopName = stopName)
+        return ToolOutput(
+            text = text,
+            result = ToolResultDetails(
+                outcome = ToolOutcome.COMPLETED,
+                card = card,
+            ),
+        )
     }
 }
 

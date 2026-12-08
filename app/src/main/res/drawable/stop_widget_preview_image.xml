@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Anteprima del widget fermata per i launcher prima di Android 12 (android:previewImage):
+  vector con dimensioni intrinseche vere (250x110 dp) che scala in proporzione in ogni
+  griglia del launcher e segue i colori giorno/notte di widget_colors.xml.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="250dp"
+    android:height="110dp"
+    android:viewportWidth="250"
+    android:viewportHeight="110">
+    <!-- Superficie widget (raggio 24) -->
+    <path
+        android:fillColor="@color/widget_preview_background"
+        android:pathData="M24,0 L226,0 A24,24 0 0,1 250,24 L250,86 A24,24 0 0,1 226,110 L24,110 A24,24 0 0,1 0,86 L0,24 A24,24 0 0,1 24,0 Z" />
+    <!-- Titolo fermata e ora aggiornamento -->
+    <path
+        android:fillColor="@color/widget_preview_text"
+        android:pathData="M18,12 L134,12 A4,4 0 0,1 138,16 L138,19 A4,4 0 0,1 134,23 L18,23 A4,4 0 0,1 14,19 L14,16 A4,4 0 0,1 18,12 Z" />
+    <path
+        android:fillColor="@color/widget_preview_secondary"
+        android:pathData="M196,14 L232,14 A3,3 0 0,1 235,17 L235,18 A3,3 0 0,1 232,21 L196,21 A3,3 0 0,1 193,18 L193,17 A3,3 0 0,1 196,14 Z" />
+    <!-- Card partenze (raggio 16) -->
+    <path
+        android:fillColor="@color/widget_preview_card"
+        android:pathData="M30,32 L220,32 A16,16 0 0,1 236,48 L236,82 A16,16 0 0,1 220,98 L30,98 A16,16 0 0,1 14,82 L14,48 A16,16 0 0,1 30,32 Z" />
+    <!-- Riga 1: pastiglia blu, destinazione, minuti verde -->
+    <path
+        android:fillColor="@color/widget_preview_pill_primary"
+        android:pathData="M30,41 L52,41 A6,6 0 0,1 58,47 L58,53 A6,6 0 0,1 52,59 L30,59 A6,6 0 0,1 24,53 L24,47 A6,6 0 0,1 30,41 Z" />
+    <path
+        android:fillColor="@color/widget_preview_text"
+        android:pathData="M69,46 L160,46 A4,4 0 0,1 164,50 L164,50 A4,4 0 0,1 160,54 L69,54 A4,4 0 0,1 65,50 L65,50 A4,4 0 0,1 69,46 Z" />
+    <path
+        android:fillColor="@color/widget_preview_on_time"
+        android:pathData="M198,46 L222,46 A4,4 0 0,1 226,50 L226,50 A4,4 0 0,1 222,54 L198,54 A4,4 0 0,1 194,50 L194,50 A4,4 0 0,1 198,46 Z" />
+    <!-- Separatore -->
+    <path
+        android:fillColor="@color/widget_preview_hairline"
+        android:pathData="M24,65 L236,65 L236,66 L24,66 Z" />
+    <!-- Riga 2: pastiglia magenta, destinazione, minuti accento -->
+    <path
+        android:fillColor="@color/widget_preview_pill_secondary"
+        android:pathData="M30,72 L52,72 A6,6 0 0,1 58,78 L58,84 A6,6 0 0,1 52,90 L30,90 A6,6 0 0,1 24,84 L24,78 A6,6 0 0,1 30,72 Z" />
+    <path
+        android:fillColor="@color/widget_preview_text"
+        android:pathData="M69,77 L148,77 A4,4 0 0,1 152,81 L152,81 A4,4 0 0,1 148,85 L69,85 A4,4 0 0,1 65,81 L65,81 A4,4 0 0,1 69,77 Z" />
+    <path
+        android:fillColor="@color/widget_preview_accent"
+        android:pathData="M198,77 L222,77 A4,4 0 0,1 226,81 L226,81 A4,4 0 0,1 222,85 L198,85 A4,4 0 0,1 194,81 L194,81 A4,4 0 0,1 198,77 Z" />
+</vector>

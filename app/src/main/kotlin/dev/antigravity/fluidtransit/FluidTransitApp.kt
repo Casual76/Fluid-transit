@@ -11,7 +11,9 @@ import dev.antigravity.fluidtransit.data.bundle.BundleManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import androidx.glance.appwidget.updateAll
 
@@ -435,7 +437,13 @@ class FluidTransitApp : Application() {
                 dev.antigravity.fluidtransit.ui.widget.WidgetRefresher
                     .scheduleNext(this@FluidTransitApp)
             }
-            settingsStore.settings.drop(1)
+            // Filtra solo le chiavi di aspetto che entrano in engineWidgetPalette:
+            // cosi' cambiare l'aptica o altri flag di EngineSettings non ridisegna
+            // i widget (ne' rifa' il giro di rete dei ritardi) senza motivo.
+            settingsStore.settings
+                .map(::widgetAppearanceKey)
+                .distinctUntilChanged()
+                .drop(1)
                 .collect {
                     runCatching {
                         dev.antigravity.fluidtransit.ui.widget.StopWidget().updateAll(this@FluidTransitApp)
@@ -763,6 +771,21 @@ class FluidTransitApp : Application() {
         }
     }
 }
+
+/**
+ * Chiave dei soli campi di [EngineSettings] che cambiano la tavolozza dei widget
+ * (`engineWidgetPalette`). Separata dal flusso completo cosi' cambiare aptica o
+ * altri flag non forza un `updateAll()` di tutti i widget sulla Home.
+ */
+internal fun widgetAppearanceKey(
+    settings: dev.antigravity.fluidengine.foundation.EngineSettings,
+): List<Any> = listOf(
+    settings.themeMode,
+    settings.accentMode,
+    settings.customAccentName,
+    settings.dynamicColorEnabled,
+    settings.amoledEnabled,
+)
 
 /**
  * Collega le condizioni dell'engine (`FluidDeviceConditions.state`) allo stato

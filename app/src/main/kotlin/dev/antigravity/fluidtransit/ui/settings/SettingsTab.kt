@@ -42,6 +42,7 @@ import dev.antigravity.fluidengine.ui.fluid.fluidUpdateSection
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.MyLocation
 import dev.antigravity.fluidengine.ui.fluid.icons.Notifications
+import dev.antigravity.fluidengine.ui.fluid.icons.Widgets
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidScreenMetrics
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
@@ -73,6 +74,7 @@ fun SettingsTab(
     app: FluidTransitApp,
     onOpenDataStatus: () -> Unit = {},
     onOpenNotifications: () -> Unit = {},
+    onOpenWidgets: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val settings by app.settingsStore.settings
@@ -165,7 +167,7 @@ fun SettingsTab(
                 },
                 FluidColumnSection(key = "data") {
                     Column {
-                        FluidSectionHeader(title = "Notifiche e dati")
+                        FluidSectionHeader(title = "Notifiche, widget e dati")
                         Spacer(Modifier.height(8.dp))
                         FluidListGroup(glass = true) {
                             FluidListRow(
@@ -173,6 +175,13 @@ fun SettingsTab(
                                 subtitle = "Routine, avvisi del viaggio, Live Update e controlli di sistema",
                                 leading = { FluidIcon(FluidIcons.Notifications, contentDescription = null) },
                                 onClick = onOpenNotifications,
+                            )
+                            FluidListDivider()
+                            FluidListRow(
+                                title = "Widget sulla Home",
+                                subtitle = "Partenze di una fermata e routine di oggi",
+                                leading = { FluidIcon(FluidIcons.Widgets, contentDescription = null) },
+                                onClick = onOpenWidgets,
                             )
                             FluidListDivider()
                             FluidListRow(

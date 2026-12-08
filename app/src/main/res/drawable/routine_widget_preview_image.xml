@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Anteprima del widget routine per i launcher prima di Android 12 (android:previewImage):
+  vector con dimensioni intrinseche vere (250x110 dp) che scala in proporzione in ogni
+  griglia del launcher e segue i colori giorno/notte di widget_colors.xml.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="250dp"
+    android:height="110dp"
+    android:viewportWidth="250"
+    android:viewportHeight="110">
+    <!-- Superficie widget (raggio 24) -->
+    <path
+        android:fillColor="@color/widget_preview_background"
+        android:pathData="M24,0 L226,0 A24,24 0 0,1 250,24 L250,86 A24,24 0 0,1 226,110 L24,110 A24,24 0 0,1 0,86 L0,24 A24,24 0 0,1 24,0 Z" />
+    <!-- Testata "La tua routine" -->
+    <path
+        android:fillColor="@color/widget_preview_text"
+        android:pathData="M18,14 L120,14 A4,4 0 0,1 124,18 L124,21 A4,4 0 0,1 120,25 L18,25 A4,4 0 0,1 14,21 L14,18 A4,4 0 0,1 18,14 Z" />
+    <!-- Card consiglio (raggio 16) -->
+    <path
+        android:fillColor="@color/widget_preview_card"
+        android:pathData="M30,36 L220,36 A16,16 0 0,1 236,52 L236,80 A16,16 0 0,1 220,96 L30,96 A16,16 0 0,1 14,80 L14,52 A16,16 0 0,1 30,36 Z" />
+    <!-- "Esci alle 07:25" -->
+    <path
+        android:fillColor="@color/widget_preview_text"
+        android:pathData="M30,50 L146,50 A5,5 0 0,1 151,55 L151,55 A5,5 0 0,1 146,60 L30,60 A5,5 0 0,1 25,55 L25,55 A5,5 0 0,1 30,50 Z" />
+    <!-- "bus 07:28" sotto, come nel formato compatto/impilato -->
+    <path
+        android:fillColor="@color/widget_preview_accent"
+        android:pathData="M29,70 L96,70 A4,4 0 0,1 100,74 L100,74 A4,4 0 0,1 96,78 L29,78 A4,4 0 0,1 25,74 L25,74 A4,4 0 0,1 29,70 Z" />
+</vector>

@@ -100,6 +100,9 @@ internal const val RouteNotifications = "notifications"
 internal const val RouteUpcomingReminders = "notifications-upcoming"
 internal const val RouteNotificationHealth = "notifications-health"
 
+/** La vetrina dei widget sulla Home (`engine-widget` 4.0), impilata sopra Impostazioni. */
+internal const val RouteWidgets = "widgets"
+
 /**
  * Conta solo gli avvisi ATTIVI adesso che toccano almeno una delle linee
  * preferite dell'utente (`mine`): esclude sia gli avvisi futuri sia quelli
@@ -424,10 +427,11 @@ private fun AppShell(app: FluidTransitApp) {
                                 onBack = ::popDetail,
                                 modifier = Modifier.fillMaxSize(),
                                 transition = { FluidPageTransition.Slide },
-                                // La mappa ha il pan orizzontale: da un punto qualunque il dito e' suo,
-                                // il back parte solo dal bordo. Le altre schede e pagine sono liste.
+                                // La mappa ha il pan orizzontale e la vetrina widget ha il pager
+                                // orizzontale delle taglie: su entrambe il back parte solo dal bordo,
+                                // cosi' sfogliare le taglie o spostare la mappa non chiude la pagina.
                                 backSwipe = { page ->
-                                    if (page == RouteTabsRoot && route == RouteMap) {
+                                    if ((page == RouteTabsRoot && route == RouteMap) || page == RouteWidgets) {
                                         FluidBackSwipe.EdgeOnly
                                     } else {
                                         FluidBackSwipe.Anywhere
@@ -460,6 +464,11 @@ private fun AppShell(app: FluidTransitApp) {
                                         onBack = ::popDetail,
                                     )
 
+                                    RouteWidgets -> dev.antigravity.fluidtransit.ui.widget.WidgetsShowcaseScreen(
+                                        app = app,
+                                        onBack = ::popDetail,
+                                    )
+
                                     // Cambio in un fotogramma (comportamento di serie F8.58, senza
                                     // `step` laterale): la Mappa passa direttamente Shown -> Handover
                                     // -> Hidden restando sempre sospesa a CREATED una volta ceduta la
@@ -482,6 +491,7 @@ private fun AppShell(app: FluidTransitApp) {
                                                 app = app,
                                                 onOpenDataStatus = { setSingleDetail(RouteDataStatus) },
                                                 onOpenNotifications = { setSingleDetail(RouteNotifications) },
+                                                onOpenWidgets = { setSingleDetail(RouteWidgets) },
                                             )
 
                                             else -> MapScreen(

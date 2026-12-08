@@ -15,10 +15,13 @@ import androidx.lifecycle.lifecycleScope
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.antigravity.fluidengine.ui.theme.FluidEmptyState
+import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
+import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidtransit.FluidTransitApp
 import dev.antigravity.fluidtransit.ui.theme.FluidTransitTheme
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.remember
 import androidx.glance.appwidget.updateAll
 
 /**
@@ -30,6 +33,7 @@ class StopWidgetConfigActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        FluidTransitApp.pinItalianLocale()
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
@@ -66,7 +70,8 @@ class StopWidgetConfigActivity : ComponentActivity() {
                             ?.takeIf { it >= 0 }
                             ?.let { r.stopName(it) }
                     }?.ifEmpty { null } ?: stop.name
-                FluidScreen(title = "Quale fermata?") {
+                val ambient = remember { FluidAmbient(tone = FluidHeroTone.Primary) }
+                FluidScreen(title = "Quale fermata?", ambient = ambient) {
                     if (stops.isEmpty()) {
                         item {
                             FluidEmptyState(
@@ -89,7 +94,7 @@ class StopWidgetConfigActivity : ComponentActivity() {
                         }
                     } else {
                         item {
-                            FluidListGroup {
+                            FluidListGroup(glass = true) {
                                 for (stop in stops) {
                                     FluidListRow(
                                         title = nomeDi(stop),

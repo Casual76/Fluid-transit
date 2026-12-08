@@ -49,4 +49,15 @@ class NotaEtaSulWidgetTest {
     fun `un numero fresco non ha nota`() {
         assertNull(notaEtaSulWidget(riga(60), mostraSottotitolo = false, larghezza = 320.dp))
     }
+
+    @Test
+    fun `sul formato impilato 2x2 la nota riappare in forma breve sulla seconda riga`() {
+        assertEquals(
+            "15 min fa",
+            notaEtaSulWidget(vecchio, mostraSottotitolo = false, larghezza = 130.dp, stacked = true),
+        )
+        assertNull(
+            notaEtaSulWidget(riga(60), mostraSottotitolo = false, larghezza = 158.dp, stacked = true),
+        )
+    }
 }

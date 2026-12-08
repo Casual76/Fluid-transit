@@ -27,6 +27,9 @@ import dev.antigravity.fluidengine.sync.SyncSealContext
 import dev.antigravity.fluidengine.sync.SyncSealException
 import dev.antigravity.fluidengine.sync.SyncSealedPayload
 import dev.antigravity.fluidengine.sync.SyncSpaceId
+import dev.antigravity.fluidengine.sync.SyncStore
+import dev.antigravity.fluidengine.sync.SyncStoreTransaction
+import dev.antigravity.fluidengine.sync.SyncStoredRecord
 import dev.antigravity.fluidengine.sync.testing.FakeSyncRelay
 import dev.antigravity.fluidtransit.data.account.TransitAccountGateway
 import dev.antigravity.fluidtransit.data.account.TransitSharedPlaces
@@ -43,8 +46,10 @@ import dev.antigravity.fluidtransit.data.sync.TransitBackupManager
 import dev.antigravity.fluidtransit.data.sync.TransitBackupSource
 import dev.antigravity.fluidtransit.data.sync.TransitSyncCoordinator
 import dev.antigravity.fluidtransit.data.sync.TransitSyncSchema
+import dev.antigravity.fluidtransit.data.sync.TransitSyncSchema.writePlace
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -62,6 +67,7 @@ import kotlinx.coroutines.withTimeout
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okio.Buffer
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -137,13 +143,29 @@ class Fase6SyncAccountBackupTest {
 
     private fun tempDir(prefix: String): File = Files.createTempDirectory(prefix).toFile()
 
+    private class ObservedSyncStore(
+        private val backing: SyncStore,
+        private val beforeWrite: (String, SyncStoredRecord) -> Unit,
+    ) : SyncStore {
+        override fun <T> transaction(block: SyncStoreTransaction.() -> T): T = backing.transaction {
+            val tx = this
+            val observed = object : SyncStoreTransaction by tx {
+                override fun putRecord(space: String, record: SyncStoredRecord) {
+                    beforeWrite(space, record)
+                    tx.putRecord(space, record)
+                }
+            }
+            observed.block()
+        }
+    }
+
     private class DeviceRig(
         val dir: File,
         val node: String,
         val gateway: FakeAccountGateway,
         val relay: SyncRelay,
         val scope: CoroutineScope,
-        val store: InMemorySyncStore = InMemorySyncStore(),
+        val store: SyncStore = InMemorySyncStore(),
     ) {
         val favorites = Favorites(File(dir, "favorites.json"))
         val savedPlaces = SavedPlaces(File(dir, "saved-places.json"))
@@ -345,6 +367,93 @@ class Fase6SyncAccountBackupTest {
             assertEquals(1, relayB.rows(TransitSyncSchema.SpaceStops).size)
         } finally {
             run2.close(deleteDir = true)
+        }
+    }
+
+    @Test
+    fun `un primo accesso interrotto riprende la semina al riavvio`() = runBlocking {
+        val dir = tempDir("ft-interrupted-seed")
+        val gw = FakeAccountGateway(
+            initialState = AccountState.SignedIn(profileA),
+            appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyEpoch1)),
+        )
+        val relay = FakeSyncRelay()
+        val backing = InMemorySyncStore()
+        val failure = IllegalStateException("semina interrotta")
+        val interruptedStore = ObservedSyncStore(backing) { space, _ ->
+            if (space == TransitSyncSchema.SpacePlaces.value) throw failure
+        }
+        val first = DeviceRig(dir, "seed", gw, relay, CoroutineScope(SupervisorJob()), interruptedStore)
+        val restarted = DeviceRig(dir, "seed", gw, relay, CoroutineScope(SupervisorJob()), backing)
+        val ownerFile = File(dir, TransitSyncCoordinator.SYNC_OWNER_FILE)
+        try {
+            first.favorites.toggleStop("ab12", "Soderini")
+            first.favorites.toggleRoute("de34", "1", 0x008822)
+            first.savedPlaces.add("Casa", 43.1, 11.1)
+            first.routines.add(newRoutine(101, "Mattina"))
+
+            assertEquals(failure.message, runCatching { first.coordinator.flushLocalMutations() }.exceptionOrNull()?.message)
+            assertTrue(backing.transaction { records(TransitSyncSchema.SpaceStops.value).isNotEmpty() })
+            assertFalse(JSONObject(ownerFile.readText()).optBoolean("seedComplete"))
+
+            assertNull(restarted.coordinator.syncNow()!!.failure)
+            assertEquals("Soderini", restarted.favorites.stops().single().name)
+            assertEquals("1", restarted.favorites.routes().single().shortName)
+            assertEquals("Casa", restarted.savedPlaces.load().single().label)
+            assertEquals("Mattina", restarted.routines.list().single().label)
+            for (space in TransitSyncSchema.AllSpaces) {
+                assertEquals(1, backing.transaction { records(space.value).size })
+            }
+            assertTrue(JSONObject(ownerFile.readText()).getBoolean("seedComplete"))
+        } finally {
+            first.close(deleteDir = false)
+            restarted.close()
+        }
+    }
+
+    @Test
+    fun `un posto salvato dopo lo svuotamento della coda sopravvive alla riconciliazione offline`() = runBlocking {
+        val startupPull = CompletableDeferred<Unit>()
+        val relay = object : SyncRelay by FakeSyncRelay() {
+            override suspend fun pull(space: SyncSpaceId, since: Long, limit: Int): SyncPullResult {
+                if (space == TransitSyncSchema.SpaceStops) startupPull.complete(Unit)
+                throw SyncRelayException(SyncFailure.Offline)
+            }
+        }
+        val deactivatingDuplicate = CompletableDeferred<Unit>()
+        val releaseWrite = CompletableDeferred<Unit>()
+        val blockDeactivation = AtomicBoolean(true)
+        val store = ObservedSyncStore(InMemorySyncStore()) { space, record ->
+            if (space == TransitSyncSchema.SpacePlaces.value && record.recordId == "legacy_home" &&
+                record.local.bool("active") == false && blockDeactivation.compareAndSet(true, false)
+            ) {
+                deactivatingDuplicate.complete(Unit)
+                runBlocking { withTimeout(5_000L) { releaseWrite.await() } }
+            }
+        }
+        val gw = FakeAccountGateway(initialState = AccountState.SignedIn(profileA))
+        val dev = DeviceRig(tempDir("ft-mid-reconcile"), "reconcile", gw, relay, CoroutineScope(SupervisorJob()), store)
+        try {
+            dev.coordinator.start()
+            withTimeout(5_000L) { startupPull.await() }
+            dev.coordinator.flushLocalMutations()
+
+            val places = dev.coordinator.fluidSync.space(TransitSyncSchema.SpacePlaces)
+            places.edit("legacy_home") { writePlace(SavedPlaces.Entry(1, "Casa", 43.1, 11.1)) }
+            places.edit(TransitSyncSchema.placeRecordIdForLabel("Casa")) {
+                writePlace(SavedPlaces.Entry(2, "Casa", 43.2, 11.2))
+            }
+
+            val sync = async { dev.coordinator.syncNow() }
+            withTimeout(5_000L) { deactivatingDuplicate.await() }
+            dev.savedPlaces.add("Lavoro", 43.3, 11.3)
+            releaseWrite.complete(Unit)
+
+            assertEquals(SyncFailure.Offline, withTimeout(5_000L) { sync.await() }?.failure)
+            assertEquals(setOf("Casa", "Lavoro"), dev.savedPlaces.load().map { it.label }.toSet())
+        } finally {
+            releaseWrite.complete(Unit)
+            dev.close()
         }
     }
 

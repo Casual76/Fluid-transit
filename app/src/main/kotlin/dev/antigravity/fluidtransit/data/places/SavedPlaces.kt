@@ -61,7 +61,9 @@ class SavedPlaces(private val file: File) {
         val current = load()
         val replacedIds = current.filter { it.label.equals(cleaned, ignoreCase = true) }.map { it.id }
         val kept = current.filter { !it.label.equals(cleaned, ignoreCase = true) }
-        val entry = Entry(System.currentTimeMillis(), cleaned, lat, lon)
+        var id = System.currentTimeMillis()
+        while (current.any { it.id == id }) id++
+        val entry = Entry(id, cleaned, lat, lon)
         if (write(kept + entry)) {
             onMutation?.invoke(Mutation.Added(entry, replacedIds))
         }

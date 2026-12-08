@@ -136,9 +136,7 @@ class Routines(private val file: File) {
     }
 
     @Synchronized
-    fun clear() {
-        write(emptyList())
-    }
+    fun clear(): Boolean = write(emptyList())
 
     private fun hasStructuralChange(a: Routine, b: Routine): Boolean =
         a.label != b.label ||

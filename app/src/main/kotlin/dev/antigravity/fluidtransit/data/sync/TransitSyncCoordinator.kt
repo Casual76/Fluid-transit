@@ -3,6 +3,8 @@ package dev.antigravity.fluidtransit.data.sync
 import android.content.Context
 import androidx.work.WorkManager
 import dev.antigravity.fluidengine.account.AccountState
+import dev.antigravity.fluidengine.account.backup.BackupFile
+import dev.antigravity.fluidengine.account.backup.PampaBackupSource
 import dev.antigravity.fluidengine.diagnostics.FluidLog
 import dev.antigravity.fluidengine.diagnostics.FluidLogFailure
 import dev.antigravity.fluidengine.foundation.FluidLanguage
@@ -358,6 +360,15 @@ class TransitSyncCoordinator internal constructor(
         }
     }
 
+    /** Mentre si leggono i file, il cambio di account e il wipe attendono lo stesso lock. */
+    internal suspend fun collectBackupFiles(accountId: String, source: PampaBackupSource): List<BackupFile>? =
+        syncMutex.withLock {
+            if (restoring) return@withLock null
+            val holder = prepareAccountSessionLocked(accountId) ?: return@withLock null
+            if (!isCurrentSession(holder) || !isOwnerReady(accountId)) return@withLock null
+            source.collect().takeIf { isCurrentSession(holder) }
+        }
+
     /**
      * Esegue un giro completo protetto da generazione di sessione e mutazioni durevoli:
      * prepara/verifica il proprietario dell'account, applica le mutazioni locali pendenti,
@@ -567,9 +578,10 @@ class TransitSyncCoordinator internal constructor(
             val nextGen = generation.incrementAndGet()
             runCatching { cancelBackgroundWorkBlocking() }
             synchronized(engineLock) { closeEngineLocked() }
-            favorites.clear()
-            savedPlaces.clear()
-            routines.clear()
+            if (!favorites.clear() || !savedPlaces.clear() || !routines.clear()) {
+                FluidLog.warn("sync", "pulizia degli archivi dopo il cambio di account fallita")
+                return null
+            }
             clearPendingOps()
             deleteDiskArtifacts()
             if (!writeOwner(accountId, seedComplete = true)) return null

@@ -45,16 +45,15 @@ object TransitToolBridgeSupport {
     private const val PIN_TTL_MS = 5 * 60_000L
     private const val MAX_PINNED = 32
 
+    private data class PinKey(val toolName: String, val args: JsonObject)
     private data class PinnedTarget(val fingerprint: String, val expiresAtMillis: Long)
 
     private val pinLock = Any()
-    private val pinnedTargets = LinkedHashMap<String, PinnedTarget>(MAX_PINNED, 0.75f, true)
+    private val pinnedTargets = LinkedHashMap<PinKey, PinnedTarget>(MAX_PINNED, 0.75f, true)
 
     internal fun clearPinnedTargetsForTest() {
         synchronized(pinLock) { pinnedTargets.clear() }
     }
-
-    private fun pinKey(toolName: String, args: JsonObject): String = "$toolName|$args"
 
     private fun targetFingerprint(action: AssistantAction): String? = when (action) {
         is AssistantAction.RemoveSavedPlace -> "place:${action.id}"
@@ -69,7 +68,7 @@ object TransitToolBridgeSupport {
         val fp = targetFingerprint(action) ?: return
         synchronized(pinLock) {
             pruneExpiredLocked(nowMillis)
-            pinnedTargets[pinKey(toolName, args)] = PinnedTarget(fp, nowMillis + PIN_TTL_MS)
+            pinnedTargets[PinKey(toolName, args)] = PinnedTarget(fp, nowMillis + PIN_TTL_MS)
             while (pinnedTargets.size > MAX_PINNED) {
                 val eldest = pinnedTargets.entries.firstOrNull()?.key ?: break
                 pinnedTargets.remove(eldest)
@@ -80,7 +79,7 @@ object TransitToolBridgeSupport {
     private fun consumePin(toolName: String, args: JsonObject, nowMillis: Long): String? =
         synchronized(pinLock) {
             pruneExpiredLocked(nowMillis)
-            pinnedTargets.remove(pinKey(toolName, args))?.fingerprint
+            pinnedTargets.remove(PinKey(toolName, args))?.fingerprint
         }
 
     private fun pruneExpiredLocked(nowMillis: Long) {
@@ -155,13 +154,10 @@ object TransitToolBridgeSupport {
             actionsEnabled = ctx.actionsEnabled,
             actions = object : ActionSink {
                 override suspend fun perform(action: AssistantAction): ActionOutcome {
-                    if (expectedTarget != null) {
-                        val actual = targetFingerprint(action)
-                        if (actual != expectedTarget) {
-                            targetMismatch = true
-                            lastOutcome = ActionOutcome.NOT_FOUND
-                            return ActionOutcome.NOT_FOUND
-                        }
+                    if (targetFingerprint(action) != expectedTarget) {
+                        targetMismatch = true
+                        lastOutcome = ActionOutcome.NOT_FOUND
+                        return ActionOutcome.NOT_FOUND
                     }
                     val outcome = ctx.actions.perform(action)
                     lastOutcome = outcome
@@ -172,7 +168,11 @@ object TransitToolBridgeSupport {
         val raw = tool.run(args, recordingCtx)
         val opRef = execution?.let { ToolOperationRef(id = it.operationId, source = "bus") }
         if (targetMismatch) {
-            val message = "l'elemento confermato non corrisponde piu': ripeti la richiesta"
+            val message = if (expectedTarget == null) {
+                "la conferma del bersaglio non e' piu' valida: ripeti la richiesta"
+            } else {
+                "l'elemento confermato non corrisponde piu': ripeti la richiesta"
+            }
             return ToolOutput(
                 text = "errore: $message",
                 parts = raw.parts,

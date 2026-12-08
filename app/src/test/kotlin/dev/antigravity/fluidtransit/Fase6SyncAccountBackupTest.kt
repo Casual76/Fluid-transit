@@ -68,6 +68,7 @@ import kotlinx.coroutines.withTimeout
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okio.Buffer
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -1010,6 +1011,76 @@ class Fase6SyncAccountBackupTest {
     }
 
     @Test
+    fun `il backup di B esclude gli archivi ancora intestati ad A`() = runBlocking {
+        val gw = FakeAccountGateway(
+            initialState = AccountState.SignedIn(profileA),
+            appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyEpoch1)),
+        )
+        val dev = DeviceRig(tempDir("ft-backup-switch"), "backup_switch", gw, FakeSyncRelay(), CoroutineScope(SupervisorJob()))
+        val server = MockWebServer()
+        server.start()
+        try {
+            dev.favorites.toggleStop("aa11", "Fermata di A")
+            dev.favorites.toggleRoute("bb22", "Linea di A", 0x336699)
+            dev.savedPlaces.add("Casa di A", 43.76, 11.24)
+            dev.routines.add(newRoutine(77L, "Routine di A"))
+            dev.coordinator.flushLocalMutations()
+
+            // Il gateway vede gia' B, mentre il coordinatore ha ancora gli archivi di A.
+            gw.state.value = AccountState.SignedIn(profileB)
+            gw.appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyB))
+            val source = TransitBackupSource(
+                favorites = dev.favorites,
+                savedPlaces = dev.savedPlaces,
+                routines = dev.routines,
+                readTravelMode = { TravelMode.BILANCIATO },
+                writeTravelMode = {},
+            )
+            val manager = TransitBackupManager(
+                gateway = gw,
+                source = source,
+                syncCoordinator = dev.coordinator,
+                appVersion = "2.0.0",
+                fingerprintFile = File(dev.dir, TransitSyncCoordinator.BACKUP_FINGERPRINT_FILE),
+                baseUrl = server.url("/").toString(),
+            )
+            server.enqueue(MockResponse().setBody("""{"backups":[]}"""))
+            server.enqueue(MockResponse().setBody("{}"))
+
+            // Una scrittura fallita non deve cambiare il proprietario o avviare l'upload.
+            val blocked = File(dev.dir, "favorites.json.part").apply { mkdir() }
+            File(blocked, "keep").writeText("occupied")
+            assertEquals(TransitBackupManager.BackupOutcome.Failed("archivi_non_disponibili"), manager.backupNow())
+            assertEquals(0, server.requestCount)
+            val owner = JSONObject(File(dev.dir, TransitSyncCoordinator.SYNC_OWNER_FILE).readText())
+            assertEquals(profileA.id, owner.getString("accountId"))
+            assertTrue(blocked.deleteRecursively())
+
+            val outcome = manager.backupNow()
+            assertTrue("Atteso Uploaded, ottenuto $outcome", outcome is TransitBackupManager.BackupOutcome.Uploaded)
+            assertEquals("/v1/backups", server.takeRequest().path)
+            val upload = server.takeRequest()
+            assertEquals("PUT", upload.method)
+            val backup = PampaBackupFormat.open(
+                blob = upload.body.readByteArray(),
+                keyFor = { appKeyB },
+                accountId = profileB.id,
+                app = gw.packageName,
+                n = 1,
+            )
+            fun contents(name: String) = requireNotNull(backup.file(name)).bytes.decodeToString()
+            val favorites = JSONObject(contents(TransitBackupSource.FILE_FAVORITES))
+            assertEquals(0, favorites.getJSONArray("stops").length())
+            assertEquals(0, favorites.getJSONArray("routes").length())
+            assertEquals(0, JSONArray(contents(TransitBackupSource.FILE_PLACES)).length())
+            assertEquals(0, JSONArray(contents(TransitBackupSource.FILE_ROUTINES)).length())
+        } finally {
+            dev.close()
+            server.shutdown()
+        }
+    }
+
+    @Test
     fun `TransitBackupManager carica backup cifrato evita duplicati gestisce 500 e ripristina sotto syncMutex`() = runBlocking {
         val server = MockWebServer()
         server.start()
@@ -1070,6 +1141,7 @@ class Fase6SyncAccountBackupTest {
                 assertEquals(2, server.requestCount)
 
                 // 3. Se GET /v1/backups risponde 500 o 200 malformato dopo una modifica, NON deve sovrascrivere lo slot 1
+                devSrc.coordinator.start()
                 devSrc.favorites.toggleStop("cc33", "Novoli")
                 server.enqueue(MockResponse().setResponseCode(500).setBody("""{"error":"boom"}"""))
                 val upErr = mgrSrc.backupNow()

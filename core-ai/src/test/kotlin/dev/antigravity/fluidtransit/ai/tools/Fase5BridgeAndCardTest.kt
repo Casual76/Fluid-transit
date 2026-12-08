@@ -137,12 +137,16 @@ class Fase5BridgeAndCardTest {
         override suspend fun refreshData(): String = refreshResponse
     }
 
-    private fun ctx(bridge: FakeBridge = FakeBridge(), sink: RecordingSink = RecordingSink()) =
+    private fun ctx(
+        bridge: FakeBridge = FakeBridge(),
+        sink: RecordingSink = RecordingSink(),
+        nowMillis: Long = now.toEpochMilli(),
+    ) =
         ToolContext(
             transit = bridge,
             locale = Locale.ITALY,
             zone = rome,
-            nowMillis = now.toEpochMilli(),
+            nowMillis = nowMillis,
             actionsEnabled = true,
             actions = sink,
         )
@@ -423,5 +427,30 @@ class Fase5BridgeAndCardTest {
         assertEquals(ToolOutcome.ERROR, execOut.result?.outcome)
         assertEquals("target_changed", execOut.result?.error?.code)
         assertTrue("Non deve mai rimuovere la routine sbagliata (#99)", realSink.actions.isEmpty())
+    }
+
+    @Test
+    fun `routine_rimuovi richiede una conferma valida e la usa una volta sola`() = runBlocking {
+        TransitToolBridgeSupport.clearPinnedTargetsForTest()
+        val tool = AllTools.tools().first { it.name == "routine_rimuovi" }
+        val args = buildJsonObject { put("quale", "Lavoro") }
+        val bridge = FakeBridge()
+        val sink = RecordingSink()
+        assertNotNull(TransitToolBridgeSupport.describe(tool, args, ctx(bridge)))
+        bridge.routinesList = listOf(RoutineInfo(99L, "Lavoro", "Novoli", setOf(1), "arrive", 480, true, null))
+        val expiredCtx = ctx(bridge, sink, nowMillis = now.plusSeconds(5 * 60L).toEpochMilli())
+
+        val expired = TransitToolBridgeSupport.execute(tool, args, expiredCtx, ToolExecution("op-expired"))
+        assertEquals("target_changed", expired.result?.error?.code)
+        assertTrue(sink.actions.isEmpty())
+
+        assertNotNull(TransitToolBridgeSupport.describe(tool, args, expiredCtx))
+        val completed = TransitToolBridgeSupport.execute(tool, args, expiredCtx, ToolExecution("op-fresh"))
+        assertEquals(ToolOutcome.COMPLETED, completed.result?.outcome)
+        assertEquals(99L, (sink.actions.single() as AssistantAction.RemoveRoutine).id)
+
+        val replay = TransitToolBridgeSupport.execute(tool, args, expiredCtx, ToolExecution("op-replay"))
+        assertEquals("target_changed", replay.result?.error?.code)
+        assertEquals(1, sink.actions.size)
     }
 }

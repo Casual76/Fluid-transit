@@ -119,12 +119,17 @@ class TransitBackupManager(
                 AppKeyResult.SignedOut, AppKeyResult.NoStore -> return@withContext BackupOutcome.SignedOut
                 AppKeyResult.NotAllowed -> return@withContext BackupOutcome.Failed("non_consentito")
             }
+            val files = syncCoordinator.collectBackupFiles(accountId, source)
+            if (files == null) {
+                return@withContext if (currentSignedInId() != accountId) BackupOutcome.SignedOut
+                else BackupOutcome.Failed("archivi_non_disponibili")
+            }
             val pkg = BackupPackage(
                 app = gateway.packageName,
                 appVersion = appVersion,
                 schema = source.schema,
                 createdAt = nowMillis(),
-                files = source.collect(),
+                files = files,
             )
             val fp = "$accountId|${keys.current}|" + PampaBase64.encode(PampaBackupFormat.fingerprint(pkg))
             if (matchesSavedFingerprint(fp)) {

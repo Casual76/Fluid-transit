@@ -126,12 +126,12 @@ class Favorites(private val file: File) {
     }
 
     @Synchronized
-    fun clear() {
-        write(emptyList(), emptyList())
-    }
+    fun clear(): Boolean = write(emptyList(), emptyList())
 
     private fun load(): Pair<List<Stop>, List<Route>> =
-        cache ?: readFromDisk().also { cache = it }
+        cache ?: synchronized(this) {
+            cache ?: readFromDisk().also { cache = it }
+        }
 
     private fun readFromDisk(): Pair<List<Stop>, List<Route>> = runCatching {
         if (!file.isFile) return emptyList<Stop>() to emptyList()

@@ -100,9 +100,7 @@ class SavedPlaces(private val file: File) {
     }
 
     @Synchronized
-    fun clear() {
-        write(emptyList())
-    }
+    fun clear(): Boolean = write(emptyList())
 
     private fun write(entries: List<Entry>): Boolean {
         val scritto = runCatching {

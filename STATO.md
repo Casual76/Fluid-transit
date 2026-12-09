@@ -71,6 +71,8 @@
 - **`FT-02` (chiusa in R36 `9ef28de4`, `engine-ui` / `engine-notify`):**
   - **`FT-02a`:** `FluidFloatingTabBar` a `font_scale = 2.0` non tronca più «Impostazioni» né i discendenti di «Mappa»/«Oggi» (scritta fino a 1,5×, scheda fino a 132 dp, «…» invece del taglio). Da rivedere dal vero sul Tab S9 al 200%.
   - **`FT-02b`:** dicitura neutra di `FluidNotifyLabels.liveChannelDescription` e `FluidNotifyPageLabels.liveOn`; titolo agganciato di `FluidScreen` che non sfora la riga della barra al 200%.
+- **`FT-03` (accettata per R37, `engine-notify`, priorità bassa):** `FluidNotify.isShowing(messageId): Boolean`, per sapere se un messaggio è ancora a schermo senza leggere il prefisso interno `fluid.msg/` del tag. Quando l'app la adotta, `TransitNotify.routineOnScreen` passa a quella e si toglie la prova sul prefisso in `Fase3NotifyAndActivityTest`.
+- **Regola di Alessio dell'08/12 sulle adozioni:** un'app già pronta alla pubblicazione (Fluid Transit 2.0.0 lo è) non aggancia ogni nuova R. R36.1 e R37 non si adottano man mano che escono. Si fa una sola adozione, con l'engine finale e il suo tag immutabile (`Fluid engine v4` lo manda con l'ultima adozione; quello di R36.1 è `v4.0.0-r36.1`). L'unica eccezione è un difetto bloccante, segnalata da `Fluid engine v4`. FT-03 arriva con l'engine finale.
 
 ---
 

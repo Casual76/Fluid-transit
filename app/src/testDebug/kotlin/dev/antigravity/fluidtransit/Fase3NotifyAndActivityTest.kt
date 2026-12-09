@@ -477,4 +477,71 @@ class Fase3NotifyAndActivityTest {
         assertEquals("", detailPath)
         compose.onNodeWithText("Radice schede").assertIsDisplayed()
     }
+
+    /**
+     * L'avviso della routine passa da `FluidNotify` (R36, FT-01): la rifinitura
+     * non risuona (`onlyAlertOnce`) e la regola "non resuscitare l'avviso tolto"
+     * lo ritrova in tendina dal tag dell'engine. Se l'engine cambiasse il tag,
+     * `routineOnScreen` direbbe "non c'e'" e le rifiniture smetterebbero di
+     * aggiornare: e' questa prova a dirlo, non un utente.
+     */
+    @Test
+    fun `avviso routine pubblicato da FluidNotify si riconosce in tendina e non risuona alla rifinitura`() {
+        val notify = FluidNotify.get(context)
+        val nm = context.getSystemService(NotificationManager::class.java)
+        val routineId = 1_733_650_000_012L
+        val day = java.time.LocalDate.of(2026, 12, 8)
+
+        assertFalse(TransitNotify.routineOnScreen(nm.activeNotifications.toList(), routineId))
+
+        assertTrue(
+            notify.post(TransitNotify.routineMessage(routineId, day, "Esci tra 12 min — Lavoro", "Esci alle 07:13", onlyAlertOnce = true))
+                .posted,
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        val active = nm.activeNotifications.toList()
+        assertTrue("L'avviso di FluidNotify deve risultare in tendina", TransitNotify.routineOnScreen(active, routineId))
+        val sbn = active.single { it.notification.channelId == TransitNotify.ChannelRoutine.id }
+        assertTrue(
+            "La rifinitura deve aggiornare senza suonare di nuovo",
+            sbn.notification.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0,
+        )
+        val open = Shadows.shadowOf(sbn.notification.contentIntent).savedIntent
+        assertEquals(
+            "Il tocco apre il viaggio di quel giorno",
+            dev.antigravity.fluidtransit.ui.nav.Deeplink.journey(routineId, day.toEpochDay()),
+            open.dataString,
+        )
+        // Un'altra routine il cui id finisce con le stesse cifre non si confonde.
+        assertFalse(TransitNotify.routineOnScreen(active, 12L))
+
+        // La cancellazione della routine (pausa, eliminazione) la toglie davvero.
+        notify.cancel(TransitNotify.routineMessageId(routineId))
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(TransitNotify.routineOnScreen(nm.activeNotifications.toList(), routineId))
+    }
+
+    @Test
+    fun `avviso routine della 2_0_0 si riconosce e si toglie, un altro canale con lo stesso id no`() {
+        val nm = context.getSystemService(NotificationManager::class.java)
+        val routineId = 4_242L
+        fun legacy(channel: String) = androidx.core.app.NotificationCompat.Builder(context, channel)
+            .setSmallIcon(android.R.drawable.ic_menu_directions)
+            .setContentTitle("Esci tra 25 min — Scuola")
+            .build()
+
+        nm.notify(routineId.toInt(), legacy(TransitNotify.ChannelNavInfo.id))
+        assertFalse(
+            "Una notifica di un altro canale con lo stesso numero non e' l'avviso della routine",
+            TransitNotify.routineOnScreen(nm.activeNotifications.toList(), routineId),
+        )
+        TransitNotify.cancelLegacyRoutine(nm, nm.activeNotifications.toList(), routineId)
+        assertNotNull("E non va tolta", Shadows.shadowOf(nm).getNotification(routineId.toInt()))
+
+        nm.notify(routineId.toInt(), legacy(TransitNotify.ChannelRoutine.id))
+        assertTrue(TransitNotify.routineOnScreen(nm.activeNotifications.toList(), routineId))
+        TransitNotify.cancelLegacyRoutine(nm, nm.activeNotifications.toList(), routineId)
+        assertFalse(TransitNotify.routineOnScreen(nm.activeNotifications.toList(), routineId))
+    }
 }

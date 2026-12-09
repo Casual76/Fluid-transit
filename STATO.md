@@ -1,9 +1,9 @@
-# Stato della migrazione — Fluid Transit su Fluid Engine 4.0 (R35)
+# Stato della migrazione — Fluid Transit su Fluid Engine 4.0 (R35 → R36)
 
 **Ultimo aggiornamento:** 2026-12-08  
 **Ramo:** `t3/fluid-engine-r35-migration`  
-**Submodule `engine/`:** committato sul commit R35 `5616b73c29e1872aaee6a30436ce9ab4d1bf52db` (`4.0.0-dev`)  
-**Stato corrente:** **Fluid Transit `2.0.0` (`versionCode = 12`) su Fluid Engine 4.0 (R35) pronto alla pubblicazione su `t3/fluid-engine-r35-migration` (Fasi 0–7 approvate da GPT-6.2 Sol `xhigh` + Claude Opus 5.5 primario e verificate su Galaxy Tab S9)**
+**Submodule `engine/`:** committato sul commit R36 `9ef28de445ab9ddf9c867226cbbfad3e2a9e6981` (`4.0.0-dev`; migrazione fatta su R35 `5616b73c`)  
+**Stato corrente:** **Fluid Transit `2.0.0` (`versionCode = 12`) su Fluid Engine 4.0 (R36) pronto alla pubblicazione su `t3/fluid-engine-r35-migration` (Fasi 0–7 approvate da GPT-6.2 Sol `xhigh` + Claude Opus 5.5 primario e verificate su Galaxy Tab S9)**
 
 ---
 
@@ -27,7 +27,7 @@
 
 - **Commit base Fluid Transit:** `7784e99` (`main` / `v1.4.2`, `versionCode = 11`)
 - **Submodule `engine/` precedente:** `a055257f` (`3.0.5`)
-- **Submodule `engine/` attuale (working tree):** `5616b73c` (`4.0.0-dev`, R35)
+- **Submodule `engine/` della migrazione:** `5616b73c` (`4.0.0-dev`, R35), poi `9ef28de4` (R36) dal 08/12/2026
 - **`gradlew` EOL:** `i/lf w/lf` su Linux; da fissare esplicitamente `gradlew text eol=lf` in `.gitattributes` nel primo commit tecnico (Fase 0).
 - **Test presenti al baseline:**
   - `:core-routing`: 43 file test JVM
@@ -67,10 +67,10 @@
 
 ## Richieste / segnalazioni a `Fluid engine v4`
 
-- **`FT-01` (registrata in R36, `engine-notify`, Fase 3):** `FluidNotifyMessage` non espone ancora un flag equivalente a `NotificationCompat.Builder.setOnlyAlertOnce(Boolean)`. Per le notifiche routine di affinamento (`RoutineTiming.REFINE`, che aggiornano la stessa notifica in tendina senza risuonare), `RoutineScheduler` usa quindi il canale `"routine"` gestito da `FluidNotify` e verifica `FluidNotify.get(app).canPost(CHANNEL_ID)`, mantenendo `NotificationCompat` solo per `setOnlyAlertOnce`. Quando `FluidNotifyMessage` esporrà `onlyAlertOnce` in R36, anche quell'invio passerà al 100% da `FluidNotify.post()`.
-- **`FT-02` (registrata in R36, `engine-ui` / `engine-notify`, Fase 7 su Tab S9):**
-  - **`FT-02a` (alta priorità a11y, in coda pass 200% R36 con `MG-05`):** in `FluidFloatingTabBar` a `font_scale = 2.0`, `TabWidth = 88.dp` + `MinLabelScale = 0.75f` tronca orizzontalmente «Impostazioni» in `mpostazio` sotto `.clip(shapes.tabShape)` e taglia verticalmente i discendenti di «Mappa»/«Oggi».
-  - **`FT-02b`:** allineare la stringa `liveOn` di `FluidNotifyPages` alla dicitura neutra di `FluidNotifyLabels` (evitando l'esempio generico «download, timer e viaggi») + verifica scrim top bar di `FluidScreen` a `font_scale = 2.0`.
+- **`FT-01` (chiusa in R36 `9ef28de4`, `engine-notify`):** `FluidNotifyMessage.onlyAlertOnce`. Adottata: l'avviso delle routine (`RoutineScheduler`, «Esci tra…» e «il bus non c'è più») passa al 100% da `FluidNotify.post()` tramite `TransitNotify.routineMessage`; le rifiniture `RoutineTiming.REFINE` aggiornano senza risuonare. `NotificationCompat` resta solo per le costanti di categoria dei canali. Il riconoscimento in tendina (`TransitNotify.routineOnScreen`) si regge sul tag interno `fluid.msg/<id>` di `FluidNotify`, inchiodato da un test Robolectric in `Fase3NotifyAndActivityTest`.
+- **`FT-02` (chiusa in R36 `9ef28de4`, `engine-ui` / `engine-notify`):**
+  - **`FT-02a`:** `FluidFloatingTabBar` a `font_scale = 2.0` non tronca più «Impostazioni» né i discendenti di «Mappa»/«Oggi» (scritta fino a 1,5×, scheda fino a 132 dp, «…» invece del taglio). Da rivedere dal vero sul Tab S9 al 200%.
+  - **`FT-02b`:** dicitura neutra di `FluidNotifyLabels.liveChannelDescription` e `FluidNotifyPageLabels.liveOn`; titolo agganciato di `FluidScreen` che non sfora la riga della barra al 200%.
 
 ---
 
@@ -90,3 +90,5 @@
   - Ispezione visiva pixel-accurate di **Gemini 4 Neon (`xhigh`)** sui 16 screenshot e sul video `1600×2560` (11,97 s, 0 frame neri, 0 leak): vetro adattivo R35 **PROMOSSO AAA/AA** sopra la basemap (chiaro `#F3F4F3`: `16,97:1` / `5,02:1`; scuro `#26262B`: `13,48:1` / `6,53:1`, zero collisioni con le etichette mappa), `RoutePill` **PROMOSSO WCAG AA** (`28` `4,59:1`, `2` `5,18:1`, `64` `4,70:1`). Applicati i miglioramenti visivi lato app (`DataStatusScreen` accenti italiani veri nei testi utente, `SettingsTab` icona `FluidIcons.Info` su «Stato dei dati», `TodayTab` singola colonna a piena larghezza quando resta una sola sezione come i soli «Avvisi», in aggiunta ai quattro criteri di `FluidScreenMetrics.columns(...)` — larghezza utile, larghezza minima scalata con `fontScale`, spaziatura e massimo di colonne — e `MapBottomChrome` capsule centrate con `widthIn(max = 520.dp)` su tablet + `NearbyPanel` wrap senza tetto fisso in `MapNoticeCapsule` per `fontScale > 1,15f`) e registrata `FT-02` (`FT-02a`/`FT-02b`) nel backlog R36 di `Fluid engine v4`.
   - Bump versione in `app/build.gradle.kts` (`versionCode = 12`, `versionName = "2.0.0"`), documentazione aggiornata (`APERTO.md`, `CLAUDE.md`, `README.md`, `STATO.md`, rimosso seriale hardware dispositivo dai documenti pubblici), `manifest.json` lasciato intatto fino al caricamento effettivo dell'APK firmato su GitHub Releases.
   - Verifica finale **`ft-v200-release2`** verde al 100%: **1.219/1.219** test (`:core-routing` 479, `:bundler` 16, `:core-ai` 50, `:app` 575, `worker/` 99), `lintDebug` 0 errori, `assembleDebug` 157 MB, `assembleRelease` R8 33 MB (`5/5` `.so` allineati a 16 KB), igiene statica (`0` `RoundedCornerShape`, `0` `fontSize =`, `0` animazioni grezze, `0` icone Material, `0` `LocalLifecycleOwner` deprecati, `0` `FluidHeroMotif`, `gradlew` LF), `SECRET_HITS=0`.
+- **2026-12-08** — Sulla PR #1 tre commit di correzione dopo la revisione automatica Codex (`ea1e82c` semina ripresa dopo un riavvio e riconciliazione atomica con le modifiche locali, `8e2351e` ripristino che disattiva anche i record solo remoti e riarma la sync periodica, `6e0a539` backup raccolto sotto il lock del coordinatore e conferme scadute che non eseguono più l'azione distruttiva). Verificati chiusi tutti e sei i rilievi da una revisione indipendente Claude Sonnet 5.5.
+- **2026-12-09** — **Aggancio a Fluid Engine 4.0 R36** (`9ef28de4`, nessuna voce BREAKING, nessuna versione di dipendenza cambiata): chiuse `FT-01` (adottata in `RoutineScheduler` → `FluidNotify.post` con `onlyAlertOnce` sulle rifiniture, `TransitNotify.routineMessage` / `routineOnScreen` / `cancelLegacyRoutine`, pulizia dell'avviso a mano della 2.0.0) e `FT-02` (correzioni lato engine, da rivedere al 200% sul Tab S9). Revisione indipendente Claude Sonnet 5.5: nessun difetto bloccante; tre note minori accettate (il primo aggiornamento dopo l'upgrade con un vecchio avviso in tendina suona una volta, `Posted` di `FluidNotify` è accodato e non ancora mostrato, l'avviso ora mostra l'ora). Suite `ft-r36-full2` verde: `:core-routing` 479, `:bundler` 16, `:core-ai` 51, `:app` 582 (0 falliti), `lintDebug` 0 errori, `assembleDebug` 143 MB, `assembleRelease` R8 34 MB con 5/5 `.so` e ZIP allineati a 16 KB, `SECRET_HITS=0`. `worker/` non toccato (non rieseguito).

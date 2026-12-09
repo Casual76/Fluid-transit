@@ -3,6 +3,7 @@ package dev.antigravity.fluidtransit.data.notify
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
 import dev.antigravity.fluidengine.foundation.FluidLanguage
 import dev.antigravity.fluidengine.foundation.live.FluidLiveAction
@@ -34,6 +35,7 @@ import dev.antigravity.fluidtransit.data.routines.RoutineScheduler
 import dev.antigravity.fluidtransit.routing.Times
 import dev.antigravity.fluidtransit.ui.icons.DirectionsBus
 import dev.antigravity.fluidtransit.ui.nav.Deeplink
+import java.time.LocalDate
 
 /**
  * Configurazione centralizzata di `engine-notify` per Fluid Transit (Fase 3, D-06 e D-08).
@@ -369,4 +371,77 @@ object TransitNotify {
         open = Deeplink.nav(),
         urgent = avviso.forte,
     )
+
+    /**
+     * L'identita' dell'avviso di una routine in `FluidNotify`: una sola notifica
+     * per routine, che la rifinitura a -12 e -2 min aggiorna sul posto.
+     */
+    fun routineMessageId(routineId: Long): String = "routine-$routineId"
+
+    /**
+     * L'avviso di una routine ("Esci tra 12 min", "Il bus non c'e' piu'") per
+     * `FluidNotify.post(...)`. Il giorno viaggia nell'indirizzo per lo stesso
+     * motivo di [Deeplink.journey]: la rifinitura delle 07:27 di una "parti
+     * alle 07:25" deve aprire il bus di oggi, non quello di domani.
+     *
+     * [onlyAlertOnce] e' vero per le rifiniture: aggiornano il testo senza
+     * suonare di nuovo. Fino alla R35 `FluidNotifyMessage` non lo esponeva, e
+     * questo avviso era l'ultimo pubblicato a mano con `NotificationCompat`
+     * (richiesta FT-01, chiusa nella R36).
+     */
+    fun routineMessage(
+        routineId: Long,
+        day: LocalDate,
+        title: String,
+        text: String,
+        onlyAlertOnce: Boolean,
+    ): FluidNotifyMessage = FluidNotifyMessage(
+        id = routineMessageId(routineId),
+        channel = ChannelRoutine.id,
+        title = title,
+        text = text,
+        open = Deeplink.journey(routineId, day.toEpochDay()),
+        urgent = true,
+        onlyAlertOnce = onlyAlertOnce,
+    )
+
+    /**
+     * Vero se l'avviso della routine e' ancora in tendina: quello di
+     * `FluidNotify` o quello pubblicato a mano fino alla 2.0.0, con l'id
+     * numerico della routine e senza tag.
+     *
+     * `FluidNotify` non dice se un suo messaggio e' a schermo, e la notifica
+     * la riconosce dal tag, che finisce con `/` + l'id del messaggio. Su quel
+     * dettaglio interno si regge la regola "una rifinitura non resuscita
+     * l'avviso tolto dall'utente": se l'engine lo cambiasse, questa funzione
+     * direbbe "non c'e'" e le rifiniture smetterebbero di aggiornare. Per
+     * questo `Fase3NotifyAndActivityTest` la prova contro una notifica
+     * pubblicata davvero da `FluidNotify`.
+     */
+    fun routineOnScreen(active: Iterable<StatusBarNotification>, routineId: Long): Boolean {
+        val suffix = "/" + routineMessageId(routineId)
+        return active.any { sbn ->
+            sbn.notification?.channelId == ChannelRoutine.id &&
+                (sbn.tag?.endsWith(suffix) == true || isLegacyRoutine(sbn, routineId))
+        }
+    }
+
+    /**
+     * Toglie l'avviso della routine rimasto dalla 2.0.0 (id numerico, senza
+     * tag) dopo che quello di `FluidNotify` e' partito: chi aggiorna l'app con
+     * un "Esci tra 25 min" in tendina non deve ritrovarsene due.
+     */
+    fun cancelLegacyRoutine(
+        nm: NotificationManager,
+        active: Iterable<StatusBarNotification>?,
+        routineId: Long,
+    ) {
+        if (active?.any { isLegacyRoutine(it, routineId) } == true) {
+            runCatching { nm.cancel(routineId.toInt()) }
+        }
+    }
+
+    private fun isLegacyRoutine(sbn: StatusBarNotification, routineId: Long): Boolean =
+        sbn.tag == null && sbn.id == routineId.toInt() &&
+            sbn.notification?.channelId == ChannelRoutine.id
 }

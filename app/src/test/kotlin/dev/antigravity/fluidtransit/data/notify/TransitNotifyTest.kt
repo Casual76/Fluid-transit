@@ -226,4 +226,21 @@ class TransitNotifyTest {
             pageHostStack(listOf(RouteNotifications, RouteNotificationHealth)),
         )
     }
+
+    @Test
+    fun `routineMessage sta sul canale routine, apre il viaggio del giorno e tace solo nelle rifiniture`() {
+        val day = java.time.LocalDate.of(2026, 12, 8)
+        val refine = TransitNotify.routineMessage(77L, day, "Esci tra 2 min — Lavoro", "Esci alle 07:23", onlyAlertOnce = true)
+        assertEquals("routine-77", refine.id)
+        assertEquals(TransitNotify.routineMessageId(77L), refine.id)
+        assertEquals(TransitNotify.ChannelRoutine.id, refine.channel)
+        assertEquals("fluidtransit://journey/77?day=${day.toEpochDay()}", refine.open)
+        assertEquals(true, refine.urgent)
+        assertTrue(refine.onlyAlertOnce)
+        assertNull("Un avviso di routine non si raccoglie in un filo", refine.thread)
+
+        val gone = TransitNotify.routineMessage(77L, day, "Il bus non c'e' piu'", "Era alle 07:23", onlyAlertOnce = false)
+        assertEquals("Stessa identita': sostituisce l'Esci tra invece di aggiungersi", refine.id, gone.id)
+        assertFalse(gone.onlyAlertOnce)
+    }
 }

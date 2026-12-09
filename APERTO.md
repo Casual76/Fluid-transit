@@ -110,10 +110,13 @@ dispositivo: (1) accesso Account Pampa, sincronizzazione E2E e backup cifrato;
 del Tab S9 `settings put global debug.force_rtl 1` non ha specchiato la
 schermata, pur avendo `android:supportsRtl="true"` e test Robolectric RTL a
 `fontScale = 2.0`); (4) la registrazione breve del video per il README in Demo
-Mode con preferiti e routine popolati. Lato engine restano aperte per R36 le
-due segnalazioni `FT-01` (`onlyAlertOnce` su `FluidNotifyMessage`) e `FT-02`
-(`FluidFloatingTabBar` a `font_scale = 2.0`: troncamento orizzontale di
-"Impostazioni" e dei discendenti su "Mappa"/"Oggi"). — 08/12/2026
+Mode con preferiti e routine popolati. Le due segnalazioni all'engine sono
+chiuse nella R36 (`9ef28de4`), adottata lo stesso giorno: con `FT-01`
+(`onlyAlertOnce` su `FluidNotifyMessage`) l'avviso delle routine passa tutto da
+`FluidNotify`; `FT-02` (`FluidFloatingTabBar` a `font_scale = 2.0`, che
+troncava "Impostazioni" in "mpostazio" e tagliava i discendenti di
+"Mappa"/"Oggi") e' corretta nell'engine ma non ancora rivista dal vero: va
+guardata sul Tab S9 al 200% insieme ai punti sopra. — 08/12/2026
 
 **Passata l'ora di salita, la navigazione ti crede a bordo.** Adesso il bus
 gia' passato si dice mentre si cammina e mentre si aspetta ("La 20 e' gia'

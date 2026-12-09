@@ -566,6 +566,165 @@ class Fase6SyncAccountBackupTest {
     }
 
     @Test
+    fun `una modifica rimasta fuori dalla coda non salvata non si perde al riavvio`() = runBlocking {
+        val dir = tempDir("ft-pending-broken")
+        val relay = MemorySyncRelay()
+        val store = InMemorySyncStore()
+        val gw = FakeAccountGateway(
+            initialState = AccountState.SignedIn(profileA),
+            appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyEpoch1)),
+        )
+        val ownerFile = File(dir, TransitSyncCoordinator.SYNC_OWNER_FILE)
+        val pendingFile = File(dir, TransitSyncCoordinator.SYNC_PENDING_OPS_FILE)
+        // Spazio su disco esaurito, simulato: il file di lavoro di `Durable.write` non si puo'
+        // creare, e la coda gia' scritta resta com'era.
+        val pendingPart = File(dir, TransitSyncCoordinator.SYNC_PENDING_OPS_FILE + ".part")
+        fun routeRecord() = store.transaction { records(TransitSyncSchema.SpaceRoutes.value) }.single().local
+
+        val firstRun = DeviceRig(dir, "disp_full", gw, FakeSyncRelay(relay), CoroutineScope(SupervisorJob() + Dispatchers.Unconfined), store = store)
+        try {
+            firstRun.coordinator.start()
+            firstRun.favorites.toggleStop("99aa", "Liberta")
+            firstRun.favorites.toggleRoute("de34", "1", 0x008822)
+            assertNull(firstRun.coordinator.syncNow()!!.failure)
+        } finally {
+            firstRun.close(deleteDir = false)
+        }
+        val routeBefore = routeRecord()
+
+        // Il processo muore prima che il worker riversi le modifiche negli spazi.
+        val deadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO).apply { cancel() }
+        val crashedRun = DeviceRig(dir, "disp_full", gw, FakeSyncRelay(relay), deadScope, store = store)
+        try {
+            crashedRun.coordinator.start()
+            // Questa entra nella coda su disco...
+            crashedRun.favorites.toggleStop("55cc", "Rifredi")
+            assertTrue(pendingFile.isFile)
+
+            pendingPart.mkdirs()
+            File(pendingPart, "occupato").writeText("x")
+            // ...queste no: la stella data sopra viene tolta, e la coda su disco dice ancora "aggiunta".
+            crashedRun.favorites.toggleStop("55cc", "Rifredi")
+            crashedRun.favorites.toggleStop("99aa", "Liberta")
+            crashedRun.favorites.toggleStop("77bb", "Novoli")
+            crashedRun.savedPlaces.add("Casa", 43.1, 11.1)
+            crashedRun.routines.add(newRoutine(101, "Mattina"))
+            assertTrue(JSONObject(ownerFile.readText()).optBoolean("localDirty"))
+        } finally {
+            crashedRun.close(deleteDir = false)
+        }
+
+        pendingPart.deleteRecursively()
+        val restartRun = DeviceRig(dir, "disp_full", gw, FakeSyncRelay(relay), CoroutineScope(SupervisorJob() + Dispatchers.Unconfined), store = store)
+        try {
+            restartRun.coordinator.start()
+            assertNull(restartRun.coordinator.syncNow()!!.failure)
+            assertEquals(
+                "le stelle tolte non tornano, nemmeno quella che la coda su disco dava per aggiunta",
+                listOf("77bb"),
+                restartRun.favorites.stops().map { it.idHashHex },
+            )
+            assertEquals("1", restartRun.favorites.routes().single().shortName)
+            assertEquals("Casa", restartRun.savedPlaces.load().single().label)
+            assertEquals("Mattina", restartRun.routines.list().single().label)
+            assertEquals("un record che non diverge non riceve un timbro nuovo", routeBefore, routeRecord())
+            assertFalse(JSONObject(ownerFile.readText()).optBoolean("localDirty"))
+            assertTrue(restartRun.periodicWorkScheduled.value)
+
+            val gw2 = FakeAccountGateway(
+                initialState = AccountState.SignedIn(profileA),
+                appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyEpoch1)),
+            )
+            val other = DeviceRig(tempDir("ft-pending-broken-b"), "disp_full_b", gw2, FakeSyncRelay(relay), CoroutineScope(SupervisorJob() + Dispatchers.Unconfined))
+            try {
+                other.coordinator.start()
+                assertNull(other.coordinator.syncNow()!!.failure)
+                assertEquals(listOf("77bb"), other.favorites.stops().map { it.idHashHex })
+                assertEquals("1", other.favorites.routes().single().shortName)
+                assertEquals("Casa", other.savedPlaces.load().single().label)
+                assertEquals("Mattina", other.routines.list().single().label)
+            } finally {
+                other.close()
+            }
+        } finally {
+            restartRun.close()
+        }
+    }
+
+    @Test
+    fun `una coda in parte illeggibile all'avvio non perde le modifiche delle righe rovinate`() = runBlocking {
+        val dir = tempDir("ft-pending-garbled")
+        val relay = MemorySyncRelay()
+        val store = InMemorySyncStore()
+        val gw = FakeAccountGateway(
+            initialState = AccountState.SignedIn(profileA),
+            appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyEpoch1)),
+        )
+        val pendingFile = File(dir, TransitSyncCoordinator.SYNC_PENDING_OPS_FILE)
+
+        val firstRun = DeviceRig(dir, "disp_garbled", gw, FakeSyncRelay(relay), CoroutineScope(SupervisorJob() + Dispatchers.Unconfined), store = store)
+        try {
+            firstRun.coordinator.start()
+            firstRun.favorites.toggleStop("99aa", "Liberta")
+            assertNull(firstRun.coordinator.syncNow()!!.failure)
+        } finally {
+            firstRun.close(deleteDir = false)
+        }
+
+        val deadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO).apply { cancel() }
+        val crashedRun = DeviceRig(dir, "disp_garbled", gw, FakeSyncRelay(relay), deadScope, store = store)
+        try {
+            crashedRun.coordinator.start()
+            crashedRun.favorites.toggleStop("99aa", "Liberta")
+            crashedRun.favorites.toggleStop("77bb", "Novoli")
+        } finally {
+            crashedRun.close(deleteDir = false)
+        }
+        // La riga della stella tolta si rovina; quella dopo resta leggibile.
+        val lines = pendingFile.readLines()
+        assertEquals(2, lines.size)
+        pendingFile.writeText("{rovinata\n" + lines[1] + "\n")
+
+        val restartRun = DeviceRig(dir, "disp_garbled", gw, FakeSyncRelay(relay), CoroutineScope(SupervisorJob() + Dispatchers.Unconfined), store = store)
+        try {
+            restartRun.coordinator.start()
+            assertNull(restartRun.coordinator.syncNow()!!.failure)
+            assertEquals(listOf("77bb"), restartRun.favorites.stops().map { it.idHashHex })
+        } finally {
+            restartRun.close()
+        }
+    }
+
+    @Test
+    fun `la coda che torna a salvarsi toglie il segno senza aspettare un riavvio`() = runBlocking {
+        val dir = tempDir("ft-pending-healed")
+        val gw = FakeAccountGateway(
+            initialState = AccountState.SignedIn(profileA),
+            appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyEpoch1)),
+        )
+        val ownerFile = File(dir, TransitSyncCoordinator.SYNC_OWNER_FILE)
+        val pendingPath = File(dir, TransitSyncCoordinator.SYNC_PENDING_OPS_FILE)
+        val dev = DeviceRig(dir, "disp_heal", gw, FakeSyncRelay(MemorySyncRelay()), CoroutineScope(SupervisorJob() + Dispatchers.Unconfined))
+        try {
+            dev.coordinator.start()
+            dev.favorites.toggleStop("99aa", "Liberta")
+            assertNull(dev.coordinator.syncNow()!!.failure)
+
+            pendingPath.mkdirs()
+            File(pendingPath, "occupato").writeText("x")
+            dev.favorites.toggleStop("77bb", "Novoli")
+            assertTrue(JSONObject(ownerFile.readText()).optBoolean("localDirty"))
+
+            pendingPath.deleteRecursively()
+            assertNull(dev.coordinator.syncNow()!!.failure)
+            assertFalse(JSONObject(ownerFile.readText()).optBoolean("localDirty"))
+            assertEquals(setOf("99aa", "77bb"), dev.favorites.stops().map { it.idHashHex }.toSet())
+        } finally {
+            dev.close()
+        }
+    }
+
+    @Test
     fun `due dispositivi che creano Casa offline convergono senza duplicati ne resurrezione e supportano Undo`() = runBlocking {
         val relay = MemorySyncRelay()
         val gwA = FakeAccountGateway(

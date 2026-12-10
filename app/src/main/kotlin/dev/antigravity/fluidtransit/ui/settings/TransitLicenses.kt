@@ -24,25 +24,11 @@ val TransitLicenses: List<FluidLicense> = listOf(
         role = "Quest'app. I sorgenti sono pubblici e a disposizione di chi ne riceve l'APK.",
     ),
     FluidLicense(
-        name = "MapLibre Native",
-        author = "MapLibre contributors",
-        licence = "BSD-2-Clause",
-        url = "https://github.com/maplibre/maplibre-native",
-        role = "La mappa: disegno delle tessere, camera, posizione.",
-    ),
-    FluidLicense(
         name = "OkHttp",
         author = "Square, Inc.",
         licence = "Apache License 2.0",
         url = "https://github.com/square/okhttp",
         role = "La rete: orari, tessere della mappa, aggiornamenti.",
-    ),
-    FluidLicense(
-        name = "OpenStreetMap",
-        author = "Contributori di OpenStreetMap",
-        licence = "ODbL 1.0",
-        url = "https://www.openstreetmap.org/copyright",
-        role = "I dati della mappa, serviti da OpenFreeMap.",
     ),
     FluidLicense(
         name = "Orari e posizioni dei mezzi",

@@ -1,6 +1,7 @@
 package dev.antigravity.fluidtransit
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -9,22 +10,32 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.fluidengine.foundation.EngineSettings
-import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import dev.antigravity.fluidtransit.ui.AppRoot
 import dev.antigravity.fluidtransit.ui.nav.Deeplink
-import dev.antigravity.fluidtransit.ui.theme.TransitBrand
+import dev.antigravity.fluidtransit.ui.theme.FluidTransitTheme
 
 class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // D-06: rifissa la Locale di processo all'italiano anche dopo cambi
+        // configurazione o ricreazioni dell'Activity su telefoni non italiani.
+        FluidTransitApp.pinItalianLocale()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // F8.151: toglie lo scrim grigio di sistema sotto la barra dei gesti,
+        // cosi' la pillola fluttuante di vetro poggia davvero sulla pagina.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
         val app = application as FluidTransitApp
 
         // Solo alla prima creazione: dopo una rotazione l'intent e' sempre
         // quello di prima, e rileggerlo riporterebbe alla fermata del widget
         // ogni volta che si gira il telefono.
-        if (savedInstanceState == null) receive(intent)
+        if (savedInstanceState == null) {
+            dev.antigravity.fluidengine.notify.FluidNotify.get(this).handleIntent(intent)
+            receive(intent)
+        }
 
         setContent {
             // Niente si compone finche' le impostazioni non sono lette.
@@ -45,10 +56,10 @@ class MainActivity : ComponentActivity() {
             // impostazioni le conosciamo gia', e ripartire da null lasciava un
             // fotogramma vuoto a ogni giro.
             val settings by app.settingsStore.settings
-                .collectAsStateWithLifecycle(initialValue = ultimeImpostazioni)
+                .collectAsStateWithLifecycle(initialValue = ultimeImpostazioni ?: app.settingsStore.lastKnown())
             val s = settings ?: return@setContent
             SideEffect { ultimeImpostazioni = s }
-            FluidTheme(settings = s, brand = TransitBrand) {
+            FluidTransitTheme(settings = s) {
                 AppRoot(app)
             }
         }
@@ -64,6 +75,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        dev.antigravity.fluidengine.notify.FluidNotify.get(this).handleIntent(intent)
         receive(intent)
     }
 

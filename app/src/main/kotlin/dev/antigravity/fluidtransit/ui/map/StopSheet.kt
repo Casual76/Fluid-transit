@@ -12,13 +12,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.DirectionsBus
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.MyLocation
-import androidx.compose.material.icons.rounded.StarBorder
+import dev.antigravity.fluidengine.ui.fluid.icons.Close
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.MyLocation
+import dev.antigravity.fluidengine.ui.fluid.icons.Star
+import dev.antigravity.fluidtransit.ui.icons.DirectionsBus
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -34,9 +32,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.antigravity.fluidengine.ui.fluid.FluidButton
+import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
 import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleAction
-import dev.antigravity.fluidengine.ui.fluid.FluidGlassButton
 import dev.antigravity.fluidengine.ui.fluid.FluidHairline
 import dev.antigravity.fluidengine.ui.fluid.FluidSpinner
 import dev.antigravity.fluidengine.ui.theme.FluidEmptyState
@@ -159,7 +158,7 @@ fun StopPanelContent(
         )
         // La stella dei preferiti: piena quando la fermata e' tua.
         FluidCapsuleAction(
-            icon = if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+            icon = if (isFavorite) FluidIcons.Filled.Star else FluidIcons.Star,
             contentDescription = if (isFavorite) "Togli dai preferiti" else "Salva nei preferiti",
             onClick = onToggleFavorite,
             tint = if (isFavorite) {
@@ -170,7 +169,7 @@ fun StopPanelContent(
             size = 40.dp,
         )
         FluidCapsuleAction(
-            icon = Icons.Rounded.Close,
+            icon = FluidIcons.Close,
             contentDescription = "Chiudi",
             onClick = onDismiss,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -253,11 +252,12 @@ fun StopPanelContent(
                 .padding(horizontal = 20.dp)
                 .padding(top = 8.dp, bottom = 4.dp),
         ) {
-            FluidGlassButton(
+            FluidButton(
                 text = "Parti da qui",
-                leading = { Icon(Icons.Rounded.MyLocation, contentDescription = null) },
-                backdrop = backdrop,
+                style = FluidButtonStyle.Tinted,
+                leading = { Icon(FluidIcons.MyLocation, contentDescription = null) },
                 onClick = onStartHere,
+                fillWidth = true,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -347,39 +347,36 @@ fun StopPanelContent(
                         onFlyToBus = if (volaSuBus) ({ onFlyToBus(row.tripIndex) }) else null,
                         trailing = {
                             if (volaSuBus) {
-                                // Il tasto del prossimo bus live — in vetro,
-                                // vetro su vetro, come da regola: vola sul bus
-                                // di QUESTA corsa e apre la sua scheda.
-                                dev.antigravity.fluidengine.ui.fluid.FluidGlassIconButton(
+                                // Il tasto del prossimo bus live: vola sul bus
+                                // di QUESTA corsa e apre la sua scheda. Senza
+                                // vetro-su-vetro (R35): azione tonale leggera
+                                // dentro la lista del pannello di vetro.
+                                FluidCapsuleAction(
+                                    icon = FluidIcons.DirectionsBus,
+                                    contentDescription = "Vola sul bus della ${row.line}",
                                     onClick = { onFlyToBus(row.tripIndex) },
-                                    backdrop = backdrop,
+                                    // L'accento come gli altri tasti d'azione,
+                                    // non il verde dei semafori.
+                                    //
+                                    // E' un'azione, non uno stato: era
+                                    // liveGreen() fisso, e su un bus con
+                                    // mezz'ora di ritardo stava a un
+                                    // centimetro da "+33 min" in rosso —
+                                    // due segnali opposti sulla stessa
+                                    // riga, il difetto per cui il verde
+                                    // e' passato a dire la puntualita'.
+                                    // I minuti dicono se il bus e' in
+                                    // orario; il pallino che pulsa e le
+                                    // parole dicono da dove viene.
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    size = 40.dp,
                                     // Un tasto per ogni riga viva, sul bordo destro di una lista che
                                     // scorre: e' li' che un pollice destro fa partire lo scorrimento.
                                     // Con la 3.0 un pulsante tiene il dito, e da qui l'elenco non si
                                     // muoverebbe piu': cede il dito alla lista, e se il dito scorre
                                     // il tasto si scioglie senza cliccare.
                                     grip = FluidPressGrip.YieldsToScroll,
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.DirectionsBus,
-                                        contentDescription = "Vola sul bus della ${row.line}",
-                                        // L'accento come gli altri tasti di
-                                        // vetro, non il verde dei semafori.
-                                        //
-                                        // E' un'azione, non uno stato: era
-                                        // liveGreen() fisso, e su un bus con
-                                        // mezz'ora di ritardo stava a un
-                                        // centimetro da "+33 min" in rosso —
-                                        // due segnali opposti sulla stessa
-                                        // riga, il difetto per cui il verde
-                                        // e' passato a dire la puntualita'.
-                                        // I minuti dicono se il bus e' in
-                                        // orario; il pallino che pulsa e le
-                                        // parole dicono da dove viene.
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
+                                )
                             }
                         },
                     )

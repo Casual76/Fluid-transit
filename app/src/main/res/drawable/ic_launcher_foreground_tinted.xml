@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Frontale bus in tinta lavanda morbida per la famiglia d'icona "tinted" (F10.8). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#D4BFFB"
+        android:fillAlpha="0.9"
+        android:pathData="M39,68 h5 a3,3 0 0 1 3,3 v4 a3,3 0 0 1 -3,3 h-5 a3,3 0 0 1 -3,-3 v-4 a3,3 0 0 1 3,-3 z" />
+    <path
+        android:fillColor="#D4BFFB"
+        android:fillAlpha="0.9"
+        android:pathData="M64,68 h5 a3,3 0 0 1 3,3 v4 a3,3 0 0 1 -3,3 h-5 a3,3 0 0 1 -3,-3 v-4 a3,3 0 0 1 3,-3 z" />
+    <path
+        android:fillColor="#D4BFFB"
+        android:fillType="evenOdd"
+        android:pathData="M44,26 h20 a12,12 0 0 1 12,12 v30 a6,6 0 0 1 -6,6 h-32 a6,6 0 0 1 -6,-6 v-30 a12,12 0 0 1 12,-12 z
+                          M42,33 h24 a5,5 0 0 1 5,5 v8 a5,5 0 0 1 -5,5 h-24 a5,5 0 0 1 -5,-5 v-8 a5,5 0 0 1 5,-5 z
+                          M39.3,58 a3.2,3.2 0 1 0 6.4,0 a3.2,3.2 0 1 0 -6.4,0 z
+                          M62.3,58 a3.2,3.2 0 1 0 6.4,0 a3.2,3.2 0 1 0 -6.4,0 z
+                          M49.75,63 h8.5 a1.75,1.75 0 0 1 0,3.5 h-8.5 a1.75,1.75 0 0 1 0,-3.5 z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillAlpha="0.22"
+        android:pathData="M40,50 l11,-17 h5.5 l-11,17 z" />
+    <path
+        android:fillColor="#D4BFFB"
+        android:fillAlpha="0.45"
+        android:pathData="M44.5,80 h7 a1.5,1.5 0 0 1 0,3 h-7 a1.5,1.5 0 0 1 0,-3 z" />
+    <path
+        android:fillColor="#D4BFFB"
+        android:fillAlpha="0.45"
+        android:pathData="M56.5,80 h7 a1.5,1.5 0 0 1 0,3 h-7 a1.5,1.5 0 0 1 0,-3 z" />
+</vector>

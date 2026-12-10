@@ -1,16 +1,17 @@
 package dev.antigravity.fluidtransit.data.routines
 
 import android.app.AlarmManager
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import androidx.core.app.NotificationCompat
+import android.service.notification.StatusBarNotification
+import dev.antigravity.fluidengine.notify.FluidNotify
 import dev.antigravity.fluidtransit.FluidTransitApp
 import dev.antigravity.fluidtransit.data.bundle.BundleManager
+import dev.antigravity.fluidtransit.data.notify.TransitNotify
 import dev.antigravity.fluidtransit.routing.Ftb
 import dev.antigravity.fluidtransit.routing.Raptor
 import java.time.Instant
@@ -34,16 +35,10 @@ object RoutineScheduler {
     private const val ACTION = "dev.antigravity.fluidtransit.ROUTINE_ALARM"
 
     fun ensureChannel(context: Context) {
-        val nm = context.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(
-            NotificationChannel(
-                CHANNEL_ID,
-                "Routine: quando uscire",
-                NotificationManager.IMPORTANCE_HIGH,
-            ).apply {
-                description = "Ti dice quando uscire per prendere il bus delle tue routine"
-            },
-        )
+        // Il canale `routine` e' dichiarato in TransitNotify e creato da engine-notify
+        // insieme agli altri canali dell'app (inclusa la vibrazione su `nav-alert`),
+        // cosi' compare nelle pagine del centro notifiche con lo stesso id storico.
+        dev.antigravity.fluidtransit.data.notify.TransitNotify.ensureChannels(context)
     }
 
     /**
@@ -62,13 +57,37 @@ object RoutineScheduler {
      * telefono, quando di sveglie non ne esiste piu' nessuna.
      */
     fun rescheduleAll(context: Context) {
-        for (r in storeOf(context).list()) {
+        val current = storeOf(context).list()
+        val currentIds = current.mapTo(HashSet()) { it.id }
+        // Disarma eventuali sveglie di routine rimosse da remoto (sync/backup) o sparite.
+        for (knownId in knownAlarmIds(context)) {
+            if (knownId !in currentIds) cancel(context, knownId)
+        }
+        for (r in current) {
             // Col riavvio la tendina e' vuota: il "gia' avvisato" ricordato
             // sarebbe falso, e la prima rifinitura non ripubblicherebbe.
             runCatching { alarmPrefs(context).edit().remove(notifiedKey(r.id)).apply() }
             if (r.enabled) scheduleNextCompute(context, r) else cancel(context, r.id)
         }
     }
+
+    /**
+     * Disarma tutte le sveglie e cancella le notifiche delle routine conosciute
+     * (usato su uscita da remoto `PampaAccount.onWiped`).
+     */
+    fun cancelAll(context: Context) {
+        val ids = HashSet<Long>()
+        ids += storeOf(context).list().map { it.id }
+        ids += knownAlarmIds(context)
+        for (id in ids) cancel(context, id)
+        runCatching { alarmPrefs(context).edit().clear().apply() }
+    }
+
+    private fun knownAlarmIds(context: Context): Set<Long> = runCatching {
+        alarmPrefs(context).all.keys.mapNotNull { key ->
+            key.removePrefix("notified:").toLongOrNull()
+        }.toSet()
+    }.getOrDefault(emptySet())
 
     /**
      * Riarma solo cio' che serve: per l'avvio del processo.
@@ -192,6 +211,9 @@ object RoutineScheduler {
         // Anche l'avviso gia' in tendina: una routine messa in pausa o
         // eliminata lasciava "Esci tra 25 min" sullo schermo, e toccarlo
         // (per una routine cancellata) non faceva niente.
+        runCatching { FluidNotify.get(context).cancel(TransitNotify.routineMessageId(id)) }
+        // E quello pubblicato a mano fino alla 2.0.0, che puo' essere ancora
+        // in tendina dopo l'aggiornamento.
         runCatching {
             context.getSystemService(NotificationManager::class.java).cancel(id.toInt())
         }
@@ -365,17 +387,15 @@ object RoutineScheduler {
             // in tendina per un bus cancellato. Dalla PLAN niente: non
             // aveva notificato niente, e non c'e' nulla da ritrattare.
             if (consigliatoPrima != null && phase != RoutineTiming.PLAN) {
-                val title = RoutineText.busGoneTitle(r.label.ifEmpty { r.toName })
-                val text = RoutineText.busGone(consigliatoPrima)
-                val n = NotificationCompat.Builder(app, CHANNEL_ID)
-                    .setSmallIcon(android.R.drawable.ic_menu_directions)
-                    .setContentTitle(title)
-                    .setContentText(text)
-                    .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-                    .setContentIntent(openIntent(app, id, day))
-                    .setAutoCancel(true)
-                    .build()
-                runCatching { nm.notify(id.toInt(), n) }
+                // Suona anche se sostituisce un "Esci tra": e' una notizia
+                // nuova, non un aggiornamento dello stesso consiglio.
+                postAdvice(
+                    app, nm, id, day,
+                    title = RoutineText.busGoneTitle(r.label.ifEmpty { r.toName }),
+                    text = RoutineText.busGone(consigliatoPrima),
+                    onlyAlertOnce = false,
+                    active = activeNotifications(nm),
+                )
             }
             scheduleNextCompute(app, r, doneDay = day)
             return
@@ -433,30 +453,25 @@ object RoutineScheduler {
                 dev.antigravity.fluidtransit.routing.Times.durationLabel(secondsToLeave) +
                 " — ${r.label.ifEmpty { r.toName }}"
         }
-        val open = openIntent(app, id, day)
-        val notification = NotificationCompat.Builder(app, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_menu_directions)
-            .setContentTitle(title)
-            .setContentText(advice)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(advice))
-            .setContentIntent(open)
-            .setAutoCancel(true)
-            .setOnlyAlertOnce(phase == RoutineTiming.REFINE)
-            .build()
         // Una rifinitura aggiorna l'avviso che c'e', non lo resuscita: chi
         // l'ha tolto dalla tendina ha detto che non lo vuole, e ripubblicarlo
         // "solo per aggiornarlo" lo faceva risuonare (`onlyAlertOnce` non vale
         // per una notifica che non esiste piu').
-        val ancoraInTendina = runCatching {
-            nm.activeNotifications.any { it.id == id.toInt() }
-        }.getOrDefault(true)
+        val active = activeNotifications(nm)
+        val ancoraInTendina = active?.let { TransitNotify.routineOnScreen(it, id) } ?: true
         // ...ma solo se l'ha tolto qualcuno. Se la tendina e' vuota perche' il
         // telefono si e' riavviato, o il processo e' morto fra il salvataggio
         // e la notifica, l'avviso di questa occorrenza non e' mai stato
         // pubblicato e la rifinitura e' l'unica che puo' farlo.
         if (phase != RoutineTiming.REFINE || ancoraInTendina || !wasNotified(app, id, day)) {
-            runCatching { nm.notify(id.toInt(), notification) }
-                .onSuccess { markNotified(app, id, day) }
+            val posted = postAdvice(
+                app, nm, id, day,
+                title = title,
+                text = advice,
+                onlyAlertOnce = phase == RoutineTiming.REFINE,
+                active = active,
+            )
+            if (posted) markNotified(app, id, day)
         }
 
         // Le rifiniture: si ricalcola avvicinandosi all'uscita, coi ritardi
@@ -479,27 +494,37 @@ object RoutineScheduler {
     }
 
     /**
-     * Toccarla apre *quel* viaggio. Fino a ieri questa notifica non aveva
-     * contentIntent: toccarla non faceva assolutamente niente, e quel nulla
-     * e' peggio di un errore — sembra che l'app si sia rotta.
+     * Pubblica l'avviso della routine con `FluidNotify` e, se e' partito,
+     * toglie quello rimasto dalla 2.0.0. Toccarlo apre *quel* viaggio (fino
+     * alla 1.x non apriva niente, e quel nulla sembrava un'app rotta):
+     * l'indirizzo lo scrive [TransitNotify.routineMessage], col giorno dentro.
      *
-     * Il giorno viaggia nell'indirizzo: la rifinitura a "esci fra 2 min" di
-     * una "parti alle 07:25" puo' cadere alle 07:27, dopo l'ancora, e senza
-     * il giorno l'app cercava "la prossima occorrenza" e apriva i viaggi di
-     * domani invece del bus della notifica.
+     * Vero solo se Android l'ha accettato: con le notifiche spente o il canale
+     * `routine` tolto `FluidNotify` lo registra per "Le notifiche non
+     * arrivano?" e qui non si segna come avvisato, cosi' la rifinitura ci
+     * riprova.
      */
-    private fun openIntent(app: FluidTransitApp, id: Long, day: LocalDate): PendingIntent =
-        PendingIntent.getActivity(
-            app, id.toInt(),
-            Intent(app, dev.antigravity.fluidtransit.MainActivity::class.java)
-                .setAction(Intent.ACTION_VIEW)
-                .setData(
-                    android.net.Uri.parse(
-                        dev.antigravity.fluidtransit.ui.nav.Deeplink.journey(id, day.toEpochDay()),
-                    ),
-                ),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+    private fun postAdvice(
+        app: FluidTransitApp,
+        nm: NotificationManager,
+        id: Long,
+        day: LocalDate,
+        title: String,
+        text: String,
+        onlyAlertOnce: Boolean,
+        active: List<StatusBarNotification>?,
+    ): Boolean {
+        val result = runCatching {
+            FluidNotify.get(app).post(TransitNotify.routineMessage(id, day, title, text, onlyAlertOnce))
+        }.getOrNull()
+        if (result?.posted != true) return false
+        TransitNotify.cancelLegacyRoutine(nm, active, id)
+        return true
+    }
+
+    /** La tendina dell'app, o null se Android non la da' (si presume piena). */
+    private fun activeNotifications(nm: NotificationManager): List<StatusBarNotification>? =
+        runCatching { nm.activeNotifications.toList() }.getOrNull()
 
     /** Quanto si aspetta il bundle dentro il giro di una sveglia. */
     private const val BUNDLE_WAIT_MS = 8_000L

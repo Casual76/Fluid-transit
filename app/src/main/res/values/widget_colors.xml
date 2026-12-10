@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Colori delle anteprime dei widget per il launcher in tema chiaro (previewLayout / previewImage). -->
+<resources>
+    <color name="widget_preview_background">#FFF0F1F5</color>
+    <color name="widget_preview_card">#FFF7FAFA</color>
+    <color name="widget_preview_text">#FF121214</color>
+    <color name="widget_preview_secondary">#FF68686E</color>
+    <color name="widget_preview_hairline">#FFE0E2E3</color>
+    <color name="widget_preview_accent">#FF7C4DC4</color>
+    <color name="widget_preview_on_time">#FF1B7A4B</color>
+    <color name="widget_preview_pill_primary">#FF1565C0</color>
+    <color name="widget_preview_pill_secondary">#FFAD1457</color>
+    <color name="widget_preview_pill_text">#FFFFFFFF</color>
+</resources>

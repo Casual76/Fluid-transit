@@ -14,9 +14,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.StarBorder
+import dev.antigravity.fluidengine.ui.fluid.icons.Close
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.Star
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -40,17 +40,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
 import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleAction
 import dev.antigravity.fluidengine.ui.fluid.ContinuousCornerShape
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassTabs
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassTabsSize
 import dev.antigravity.fluidengine.ui.fluid.FluidHairline
 import dev.antigravity.fluidengine.ui.fluid.FluidRadius
-import dev.antigravity.fluidengine.ui.fluid.FluidSegmentedControl
 import dev.antigravity.fluidtransit.routing.BundleReader
 import dev.antigravity.fluidtransit.routing.DepartureText
 import dev.antigravity.fluidtransit.routing.ServiceDays
 import dev.antigravity.fluidtransit.routing.Times
 import dev.antigravity.fluidtransit.routing.TripProgress
 import java.time.Instant
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Info
 
 /**
  * Tutto quello che la scheda linea sa dire, calcolato dal bundle in un
@@ -388,9 +387,10 @@ internal fun RouteInfo.headerText(dir: RouteInfo.Direction?): String = buildStri
     }
 }
 
-/** La pillola della linea, identica ovunque. */
+/** La pillola della linea, identica ovunque, con contrasto WCAG >= 4,5:1 su testo bianco (D-07). */
 @Composable
 fun RoutePill(text: String, colorRgb: Int, modifier: Modifier = Modifier) {
+    val pillRgb = dev.antigravity.fluidtransit.ui.common.RoutePillColor.forWhiteText(colorRgb)
     Text(
         text = text,
         style = MaterialTheme.typography.labelLarge,
@@ -400,7 +400,7 @@ fun RoutePill(text: String, colorRgb: Int, modifier: Modifier = Modifier) {
         modifier = modifier
             .widthIn(min = 44.dp)
             .background(
-                color = Color(0xFF000000 or colorRgb.toLong()),
+                color = Color(0xFF000000 or pillRgb.toLong()),
                 shape = ContinuousCornerShape(FluidRadius.Small),
             )
             .padding(horizontal = 10.dp, vertical = 5.dp),
@@ -518,7 +518,7 @@ fun RouteFullContent(
             }
             // La stella dei preferiti, come nella scheda fermata.
             FluidCapsuleAction(
-                icon = if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                icon = if (isFavorite) FluidIcons.Filled.Star else FluidIcons.Star,
                 contentDescription = if (isFavorite) "Togli dai preferiti" else "Salva nei preferiti",
                 onClick = onToggleFavorite,
                 tint = if (isFavorite) {
@@ -538,7 +538,7 @@ fun RouteFullContent(
             // e costa una icona.
             if (onDismiss != null) {
                 FluidCapsuleAction(
-                    icon = Icons.Rounded.Close,
+                    icon = FluidIcons.Close,
                     contentDescription = "Chiudi",
                     onClick = onDismiss,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -570,17 +570,17 @@ fun RouteFullContent(
 
         // --- direzione ---------------------------------------------------
         if (info.directions.size > 1) {
-            FluidSegmentedControl(
+            FluidGlassTabs(
                 options = info.directions.indices.toList(),
                 selected = direction.coerceIn(info.directions.indices),
                 onSelect = onDirectionChange,
+                size = FluidGlassTabsSize.Compact,
                 label = { i ->
                     info.directions[i].headsign.let {
-                        if (it.length > 18) it.take(17) + "…" else it
+                        if (it.length > 22) it.take(21) + "…" else it
                     }
                 },
                 modifier = Modifier
-                    .fillMaxWidth()
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 6.dp),
             )

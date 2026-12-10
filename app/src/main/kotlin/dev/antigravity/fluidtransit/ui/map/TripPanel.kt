@@ -21,8 +21,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
+import dev.antigravity.fluidengine.ui.fluid.icons.Close
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -39,10 +39,11 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.antigravity.fluidengine.ui.fluid.FluidButton
+import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidLiveDot
 import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
 import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleAction
-import dev.antigravity.fluidengine.ui.fluid.FluidGlassButton
 import dev.antigravity.fluidengine.ui.fluid.FluidHairline
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingTabBarDefaults
 import dev.antigravity.fluidtransit.routing.BundleReader
@@ -379,7 +380,7 @@ fun TripFullContent(
             // lo usava nessuno, e la X era perfino gia' importata.
             if (onDismiss != null) {
                 FluidCapsuleAction(
-                    icon = Icons.Rounded.Close,
+                    icon = FluidIcons.Close,
                     contentDescription = "Chiudi",
                     onClick = onDismiss,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -425,11 +426,11 @@ fun TripFullContent(
         if (backdrop != null && boardGuard != null && info.ref.tripIndex >= 0) {
             when (boardGuard) {
                 "ok" -> Row(modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
-                    FluidGlassButton(
+                    FluidButton(
                         text = "Sono su questo bus",
-                        backdrop = backdrop,
-                        selected = true,
+                        style = FluidButtonStyle.Filled,
                         onClick = { onBoardBus?.invoke() },
+                        fillWidth = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }

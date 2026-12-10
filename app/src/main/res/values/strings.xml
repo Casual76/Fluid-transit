@@ -2,4 +2,15 @@
     <string name="app_name">Fluid Transit</string>
     <string name="widget_stop_description">Le prossime partenze da una tua fermata</string>
     <string name="widget_routine_description">Quando uscire per la routine di oggi</string>
+    <string name="widget_preview_stop_title">Santa Maria Novella</string>
+    <string name="widget_preview_stop_updated">alle 07:35</string>
+    <string name="widget_preview_line_1">23</string>
+    <string name="widget_preview_dest_1">Careggi</string>
+    <string name="widget_preview_eta_1">3 min</string>
+    <string name="widget_preview_line_2">12</string>
+    <string name="widget_preview_dest_2">Le Piagge</string>
+    <string name="widget_preview_eta_2">8 min</string>
+    <string name="widget_preview_routine_title">La tua routine</string>
+    <string name="widget_preview_routine_leave">Esci alle 07:25</string>
+    <string name="widget_preview_routine_bus">bus 07:28</string>
 </resources>

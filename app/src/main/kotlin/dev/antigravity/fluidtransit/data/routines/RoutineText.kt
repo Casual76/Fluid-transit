@@ -23,11 +23,20 @@ object RoutineText {
     /**
      * La riga del widget. [compact] e' il formato che non disegna il
      * sottotitolo e ha meno di 240 dp di larghezza: li' il posto e' del solo
-     * titolo, e [goodOnWidget] lo sa.
+     * titolo, e [goodOnWidget] lo sa. Quando [stacked] e' vero (sotto i 170 dp,
+     * formato 2x2 F8.25c), `EngineWidgetRow` impila il valore sotto il titolo
+     * su una seconda riga dedicata: l'ora del bus non schiaccia piu' "Esci alle
+     * ..." e torna visibile anche sul formato stretto.
      */
-    fun widget(r: Routines.Routine, day: LocalDate, nowEpoch: Long, compact: Boolean): Riga =
+    fun widget(
+        r: Routines.Routine,
+        day: LocalDate,
+        nowEpoch: Long,
+        compact: Boolean,
+        stacked: Boolean = false,
+    ): Riga =
         when (Routines.adviceState(r, day, nowEpoch)) {
-            AdviceState.GOOD -> goodOnWidget(r, compact)
+            AdviceState.GOOD -> goodOnWidget(r, compact, stacked)
             AdviceState.NO_BUS -> Riga(
                 title = NESSUN_BUS,
                 subtitle = "calcolato alle ${Times.hhmm(r.lastComputeEpoch)}: " +
@@ -65,15 +74,18 @@ object RoutineText {
      * 07:28": la colonna di destra ha larghezza fissa e il titolo prende il
      * resto, quindi una scritta di venti caratteri (o di trenta con "LAM
      * ROSSA") schiacciava il titolo fino a "E...", cioe' l'ora di uscita, che
-     * e' l'unica cosa che serve sulla home. Nel formato stretto, dove il
-     * sottotitolo non si disegna, a destra non sta niente: il titolo ha tutto
-     * il posto, e chi vuole il bus tocca la riga.
+     * e' l'unica cosa che serve sulla home. Nel formato compatto su una sola
+     * riga (`compact = true, stacked = false`), dove il sottotitolo non si
+     * disegna, a destra non sta niente: il titolo ha tutto il posto, e chi
+     * vuole il bus tocca la riga; nel formato impilato (`stacked = true`, usato
+     * sul widget routine compatto/2x2), l'ora del bus scende sulla seconda riga
+     * dedicata senza togliere spazio al titolo.
      *
      * Il testo salvato lo scrive `RoutineScheduler` con [advice] e resta
      * l'unica fonte; se un giorno non tornasse, [parseAdvice] da' null e si
      * torna alla frase intera, tagliata ma completa.
      */
-    private fun goodOnWidget(r: Routines.Routine, compact: Boolean): Riga {
+    private fun goodOnWidget(r: Routines.Routine, compact: Boolean, stacked: Boolean): Riga {
         val pezzi = parseAdvice(r.lastAdviceText)
             ?: return Riga(
                 title = r.lastAdviceText.ifEmpty { "Calcolo in corso" },
@@ -87,7 +99,7 @@ object RoutineText {
         }
         val sub = if (bus != null) "$bus - ${calcolato(r)}" else calcolato(r)
         val trailing = when {
-            compact -> null
+            compact && !stacked -> null
             pezzi.line != null -> "bus ${pezzi.busHm}"
             else -> WALK
         }

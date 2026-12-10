@@ -53,14 +53,23 @@ if (engineDir.exists()) {
   listOf(
   "engine-foundation",
   "engine-ui",
+  "engine-map",
   "engine-storage",
   "engine-net",
   "engine-config",
   "engine-update",
+  "engine-notify",
   "engine-widget",
+  "engine-vault",
   "engine-ai",
   "engine-ai-bridge",
-  "engine-ai-ui"
+  "engine-ai-ui",
+  "engine-account",
+  "engine-account-ui",
+  "engine-sync",
+  "engine-feedback",
+  "engine-ink",
+  "engine-diagnostics"
   ).forEach { name ->
     include(":$name")
     project(":$name").projectDir = engineDir.resolve(name)

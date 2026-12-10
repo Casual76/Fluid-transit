@@ -44,6 +44,7 @@ import androidx.glance.text.Text
 import androidx.glance.unit.ColorProvider
 import androidx.glance.GlanceModifier
 import androidx.glance.state.PreferencesGlanceStateDefinition
+import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.widget.EngineWidgetGroup
 import dev.antigravity.fluidengine.widget.EngineWidgetHairline
 import dev.antigravity.fluidengine.widget.EngineWidgetHeader
@@ -57,7 +58,9 @@ import dev.antigravity.fluidengine.widget.engineWidgetTextStyle
 import dev.antigravity.fluidengine.widget.resolveEngineWidgetLayout
 import dev.antigravity.fluidtransit.FluidTransitApp
 import dev.antigravity.fluidtransit.MainActivity
+import dev.antigravity.fluidtransit.widgetAppearanceKey
 import dev.antigravity.fluidtransit.data.bundle.BundleManager
+import dev.antigravity.fluidtransit.routing.Certainty
 import dev.antigravity.fluidtransit.routing.DelayModel
 import dev.antigravity.fluidtransit.routing.DepartureBoard
 import dev.antigravity.fluidtransit.routing.DepartureText
@@ -69,6 +72,7 @@ import dev.antigravity.fluidtransit.ui.theme.TransitBrand
 import java.time.Instant
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -130,12 +134,14 @@ private fun PastigliaLinea(
     line: String,
     colorRgb: Int,
     layout: EngineWidgetLayout,
+    fontScale: Float,
     onClick: Action?,
 ) {
-    val larghezza = larghezzaPastiglia(line, layout.compact)
+    val larghezza = larghezzaPastiglia(line, layout.compact, fontScale)
+    val pillRgb = dev.antigravity.fluidtransit.ui.common.RoutePillColor.forWhiteText(colorRgb)
     Box(
         modifier = GlanceModifier
-            .background(ColorProvider(Color(0xFF000000 or colorRgb.toLong())))
+            .background(ColorProvider(Color(0xFF000000 or pillRgb.toLong())))
             .cornerRadius(EngineWidgetShape.Tile)
             .let { if (larghezza != null) it.width(larghezza) else it }
             // Un solo `padding`: i modificatori di Glance sono un insieme di
@@ -143,7 +149,7 @@ private fun PastigliaLinea(
             // sovrascrivono invece di sommarsi.
             .padding(
                 horizontal = if (larghezza != null) 0.dp else 7.dp,
-                vertical = if (layout.compact) 3.dp else 4.dp,
+                vertical = if (layout.stacked) 1.dp else if (layout.compact) 3.dp else 4.dp,
             )
             .let { if (onClick != null) it.clickable(onClick) else it },
         contentAlignment = Alignment.Center,
@@ -167,11 +173,21 @@ private fun PastigliaLinea(
  * colonna invece di ballare di qualche pixel a seconda che la linea si
  * chiami "6" o "131" — in app lo fa `widthIn(min = 44.dp)`, che in Glance non
  * esiste. Ma una larghezza fissa taglia i nomi lunghi, e una linea tagliata
- * e' un'altra linea: sopra i tre caratteri la pastiglia torna a stringersi
- * sul testo, perche' meglio una colonna storta di un "301A" scritto "301…".
+ * e' un'altra linea: sopra i tre caratteri — oppure con il carattere di sistema
+ * ingrandito (`fontScale > 1.05f`, es. 200%, dove "131" non sta piu' in 34 dp) —
+ * la pastiglia torna a stringersi sul testo, perche' meglio una colonna storta
+ * di un "301A" scritto "301…" o di un "131" scritto "13…".
  */
-internal fun larghezzaPastiglia(line: String, compact: Boolean): Dp? =
-    if (line.length <= 3) (if (compact) 34.dp else 40.dp) else null
+internal fun larghezzaPastiglia(
+    line: String,
+    compact: Boolean,
+    fontScale: Float = 1f,
+): Dp? {
+    if (line.length > 3) return null
+    val scale = if (fontScale.isFinite() && fontScale > 1f) fontScale else 1f
+    if (scale > 1.05f) return null
+    return if (compact) 34.dp else 40.dp
+}
 
 /**
  * Una partenza sulla home: pastiglia, destinazione, provenienza, numero.
@@ -190,11 +206,82 @@ private fun RigaPartenza(
     palette: EngineWidgetPalette,
     layout: EngineWidgetLayout,
     larghezza: Dp,
+    fontScale: Float,
     onLineClick: Action?,
 ) {
     val phrase = DepartureText.phrase(row, nowEpoch)
-    // Un numero vecchio si presenta con la sua eta', dove c'e' posto.
-    val vecchio = notaEtaSulWidget(row, layout.showSubtitle, larghezza)
+    // Un numero vecchio si presenta con la sua eta', dove c'e' posto (e sul
+    // formato impilato 2x2 F8.25c ha una seconda riga dedicata in forma corta
+    // "15 min fa" cosi' anche a 130 dp non perde mai l'unita').
+    val vecchio = notaEtaSulWidget(row, layout.showSubtitle, larghezza, layout.stacked)
+    // Sul formato compatto intermedio (3x2 / 170..269 dp) la nota orizzontale
+    // accanto ai minuti li spingerebbe fuori dal bordo: la mettiamo invece su
+    // una seconda riga sotto la destinazione, dentro la colonna pesata, cosi'
+    // non toglie neanche un dp ai minuti e l'eta' del dato resta leggibile.
+    val vecchioSottoDest = if (!layout.showSubtitle && !layout.stacked && vecchio == null) {
+        DepartureText.oldAgeNote(row)
+    } else {
+        null
+    }
+    val colore = colorePartenza(phrase.tone, palette)
+    if (layout.stacked) {
+        // Taglia piccola (< 170 dp, F8.25c): pastiglia + destinazione su tutta
+        // la prima riga, e stato live + minuti (+ eventuale eta' "15 min fa")
+        // sotto, cosi' ne' il nome ne' i minuti vengono schiacciati.
+        Column(
+            modifier = GlanceModifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 5.dp)
+                .semantics { contentDescription = DepartureText.spoken(row, nowEpoch) },
+        ) {
+            Row(
+                modifier = GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PastigliaLinea(row.line, row.colorRgb, layout, fontScale, onLineClick)
+                Spacer(GlanceModifier.width(6.dp))
+                Text(
+                    text = row.destination,
+                    modifier = GlanceModifier.defaultWeight(),
+                    style = engineWidgetTextStyle(
+                        color = palette.onSurface,
+                        size = 13.sp,
+                        weight = FontWeight.Medium,
+                    ),
+                    maxLines = 1,
+                )
+            }
+            Spacer(GlanceModifier.height(2.dp))
+            Row(
+                modifier = GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (phrase.pulse) {
+                    Box(modifier = GlanceModifier.size(6.dp).background(colore).cornerRadius(3.dp)) {}
+                    Spacer(GlanceModifier.width(4.dp))
+                }
+                Text(
+                    text = phrase.headline,
+                    style = engineWidgetTextStyle(
+                        color = colore,
+                        size = 11.sp,
+                        weight = FontWeight.Bold,
+                    ),
+                    maxLines = 1,
+                )
+                if (vecchio != null) {
+                    Spacer(GlanceModifier.width(5.dp))
+                    Text(
+                        text = vecchio,
+                        modifier = GlanceModifier.defaultWeight(),
+                        style = engineWidgetTextStyle(color = palette.onSurfaceVariant, size = 11.sp),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        return
+    }
     Row(
         modifier = GlanceModifier
             .fillMaxWidth()
@@ -212,7 +299,7 @@ private fun RigaPartenza(
             .semantics { contentDescription = DepartureText.spoken(row, nowEpoch) },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PastigliaLinea(row.line, row.colorRgb, layout, onLineClick)
+        PastigliaLinea(row.line, row.colorRgb, layout, fontScale, onLineClick)
         Spacer(GlanceModifier.width(if (layout.compact) 8.dp else 10.dp))
         Column(modifier = GlanceModifier.defaultWeight()) {
             Text(
@@ -230,10 +317,15 @@ private fun RigaPartenza(
                     style = engineWidgetTextStyle(color = palette.onSurfaceVariant, size = 12.sp),
                     maxLines = 1,
                 )
+            } else if (vecchioSottoDest != null) {
+                Text(
+                    text = vecchioSottoDest,
+                    style = engineWidgetTextStyle(color = palette.onSurfaceVariant, size = 11.sp),
+                    maxLines = 1,
+                )
             }
         }
         Spacer(GlanceModifier.width(8.dp))
-        val colore = colorePartenza(phrase.tone, palette)
         // Il pallino, l'unica provenienza che sopravvive al widget piccolo.
         //
         // Sotto una certa misura il kit nasconde i sottotitoli — quelli
@@ -292,15 +384,20 @@ private val LARGHEZZA_MINIMA_NOTA_ETA = 270.dp
  *
  * Solo dove il sottotitolo non si disegna ([mostraSottotitolo] falso) — dove
  * si disegna la dice gia' il sostegno della frase — e solo se la riga e'
- * larga abbastanza da portarla senza tagliare i minuti.
+ * larga abbastanza da portarla senza tagliare i minuti, oppure se [stacked]
+ * e' vero (formato 2x2 F8.25c, dove i minuti aprono la seconda riga e la nota
+ * segue in forma breve "15 min fa" cosi' anche su 130 dp conserva l'unita').
  */
 internal fun notaEtaSulWidget(
     row: NextDeparture,
     mostraSottotitolo: Boolean,
     larghezza: Dp,
+    stacked: Boolean = false,
 ): String? {
-    if (mostraSottotitolo || larghezza < LARGHEZZA_MINIMA_NOTA_ETA) return null
-    return DepartureText.oldAgeNote(row)
+    if (mostraSottotitolo) return null
+    if (!stacked && larghezza < LARGHEZZA_MINIMA_NOTA_ETA) return null
+    val note = DepartureText.oldAgeNote(row) ?: return null
+    return if (stacked) note.removePrefix("visto ") else note
 }
 
 /**
@@ -333,7 +430,7 @@ private fun colorePartenza(
  * piu' sbagliata di una fermata che non esiste piu'. Qui il motivo viaggia
  * insieme al risultato.
  */
-private sealed interface StopBoard {
+internal sealed interface StopBoard {
     /** Il widget non e' stato configurato. */
     data object NoStop : StopBoard
 
@@ -444,7 +541,10 @@ class StopWidget : GlanceAppWidget() {
             // fermata o cambiare accento entro il minuto da un disegno non
             // si vedeva: il widget restava a "Tocca per configurare" fino
             // alla sveglia seguente, anche mezz'ora dopo.
-            val settings by app.settingsStore.settings.collectAsState(initial = settingsIniziali)
+            val appearanceFlow = remember(app) {
+                app.settingsStore.settings.distinctUntilChangedBy(::widgetAppearanceKey)
+            }
+            val settings by appearanceFlow.collectAsState(initial = settingsIniziali)
             val palette = remember(settings) { engineWidgetPalette(context, settings, TransitBrand) }
             val prefs = currentState<Preferences>()
             val stopHash = prefs[KEY_STOP_HASH]
@@ -465,7 +565,6 @@ class StopWidget : GlanceAppWidget() {
                 else -> StopBoard.NoTimetable
             }
             val board = (esito as? StopBoard.Ready)?.board
-            val rows = board?.rows
             // Il nome che vale e' quello degli orari.
             //
             // Quello salvato nella configurazione e' un ripiego per quando il
@@ -476,12 +575,6 @@ class StopWidget : GlanceAppWidget() {
             // due nomi, a seconda di dove la guardi.
             val nome = board?.stopName?.ifEmpty { null } ?: stopName
 
-            val misura = LocalSize.current
-            val layout = resolveEngineWidgetLayout(misura, hasFooter = false)
-            // L'ora del disegno, dove il sottotitolo non c'e'.
-            val oraDisegno = board?.let {
-                oraDelDisegno(it.computedAtEpoch, layout.compact, misura.width)
-            }
             // Dove porta il tocco: la scelta della fermata se non ce n'e'
             // una o se quella salvata non esiste piu' negli orari di oggi,
             // la fermata stessa altrimenti.
@@ -495,10 +588,15 @@ class StopWidget : GlanceAppWidget() {
             // promette la scelta sarebbe falsa.
             val widgetValido = widgetId != android.appwidget.AppWidgetManager
                 .INVALID_APPWIDGET_ID
-            EngineWidgetSurface(
+            val links = (esito as? StopBoard.Ready)?.lineLinks.orEmpty()
+            StopWidgetBody(
+                context = context,
                 palette = palette,
-                layout = layout,
-                onClick = actionStartActivity(
+                stopHash = stopHash,
+                stopName = nome,
+                esito = esito,
+                canReconfigure = widgetValido,
+                onSurfaceClick = actionStartActivity(
                     if (daScegliere && widgetValido) {
                         android.content.Intent(context, StopWidgetConfigActivity::class.java)
                             .putExtra(
@@ -510,95 +608,13 @@ class StopWidget : GlanceAppWidget() {
                         openLink(context, stopHash?.let { Deeplink.stop(it, nome) })
                     },
                 ),
-            ) {
-                EngineWidgetHeader(
-                    title = nome.ifEmpty { "Fluid Transit" },
-                    palette = palette,
-                    layout = layout,
-                    subtitle = when {
-                        stopHash == null -> "Tocca per configurare"
-                        // Non "tocca per...": quella frase e' della riga sotto,
-                        // e scritta due volte a meta' schermo non dice di piu'.
-                        esito is StopBoard.UnknownStop ->
-                            DepartureText.empty(DepartureText.Trouble.FERMATA_SCONOSCIUTA).short
-                        board == null -> "Orari in arrivo…"
-                        // Di quando sono questi numeri.
-                        //
-                        // Qui c'era la provenienza del tabellone — "Prossimi
-                        // passaggi · orari da tabella" — che da quando ogni
-                        // riga porta la sua diceva la stessa cosa due
-                        // centimetri piu' in alto, tre volte sulla stessa
-                        // scheda. L'ora del calcolo invece nessuna riga la
-                        // sa, ed e' la cosa che su una home screen manca di
-                        // piu': un widget disegnato alle sette resta li' a
-                        // mostrare le sette fino a quando il sistema decide
-                        // di ridisegnarlo, e niente lo dice.
-                        else -> "Aggiornato alle " + Times.hhmm(board.computedAtEpoch)
-                    },
-                    // Sul widget piccolo il kit nasconde il sottotitolo, e con
-                    // lui l'unica cosa che diceva di quando sono i numeri:
-                    // restavano minuti fermi all'istante del disegno — un "4
-                    // min" scritto alle 07:35 e ancora li' alle 07:40, con il
-                    // bus alla fermata — e un ritardo di dodici minuti che si
-                    // vedeva solo dal colore. Il kit lo lascia invece
-                    // disegnare a destra del titolo.
-                    trailing = if (oraDisegno != null) {
-                        { EtichettaOraDisegno(oraDisegno, palette) }
-                    } else {
-                        null
-                    },
-                )
-                Spacer(GlanceModifier.height(if (layout.compact) 6.dp else 8.dp))
-                EngineWidgetGroup(palette) {
-                    when {
-                        // Cinque situazioni diverse finivano tutte in
-                        // "Nessun passaggio a breve": nessuna fermata scelta,
-                        // orari non aperti in tempo, fermata sparita dagli
-                        // orari di oggi, orari scaduti, e il caso vero. Le
-                        // parole sono le stesse del resto dell'app.
-                        rows.isNullOrEmpty() -> {
-                            val guaio = if (board != null) {
-                                DepartureText.trouble(board)
-                            } else {
-                                when (esito) {
-                                    is StopBoard.NoStop -> DepartureText.Trouble.NESSUNA_FERMATA
-                                    is StopBoard.UnknownStop ->
-                                        DepartureText.Trouble.FERMATA_SCONOSCIUTA
-                                    else -> DepartureText.Trouble.ORARI_NON_PRONTI
-                                }
-                            }
-                            val parole = DepartureText.emptyOnWidget(guaio, canReconfigure = widgetValido)
-                            EngineWidgetRow(
-                                title = parole.title,
-                                subtitle = parole.short,
-                                palette = palette,
-                                layout = layout,
-                            )
-                        }
-
-                        else -> {
-                            val links = (esito as? StopBoard.Ready)?.lineLinks.orEmpty()
-                            rows.take(layout.rowLimit).forEachIndexed { i, r ->
-                                if (i > 0) EngineWidgetHairline(palette, layout)
-                                RigaPartenza(
-                                    row = r,
-                                    nowEpoch = board.computedAtEpoch,
-                                    palette = palette,
-                                    layout = layout,
-                                    larghezza = misura.width,
-                                    // La pastiglia apre la linea, come in
-                                    // app: e' l'unica parte della riga che
-                                    // nomina qualcosa di diverso dalla
-                                    // fermata che il widget gia' apre.
-                                    onLineClick = links.getOrNull(i)?.let {
-                                        actionStartActivity(openLink(context, it))
-                                    },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+                onLineClickFor = { i ->
+                    // La pastiglia apre la linea, come in app: e' l'unica parte
+                    // della riga che nomina qualcosa di diverso dalla fermata
+                    // che il widget gia' apre.
+                    links.getOrNull(i)?.let { actionStartActivity(openLink(context, it)) }
+                },
+            )
         }
     }
 
@@ -741,7 +757,10 @@ class RoutineWidget : GlanceAppWidget() {
             // lasciava sulla home "Esci alle 07:25" per una routine che non
             // c'era piu', e toccarla non apriva niente. Lo stesso per un
             // consiglio appena calcolato, e per due accenti provati di fila.
-            val settings by app.settingsStore.settings.collectAsState(initial = settingsIniziali)
+            val appearanceFlow = remember(app) {
+                app.settingsStore.settings.distinctUntilChangedBy(::widgetAppearanceKey)
+            }
+            val settings by appearanceFlow.collectAsState(initial = settingsIniziali)
             val palette = remember(settings) { engineWidgetPalette(context, settings, TransitBrand) }
             val tick by WidgetTick.ticks.collectAsState()
             val cambi by dev.antigravity.fluidtransit.data.routines.Routines.changes
@@ -776,49 +795,311 @@ class RoutineWidget : GlanceAppWidget() {
                 dev.antigravity.fluidtransit.data.routines.Routines
                     .adviceStillGood(todayRoutine, adesso)
 
-            val layout = resolveEngineWidgetLayout(LocalSize.current, hasFooter = false)
-            EngineWidgetSurface(
+            RoutineWidgetBody(
+                context = context,
                 palette = palette,
-                layout = layout,
-                onClick = actionStartActivity(
+                todayRoutine = todayRoutine,
+                oggi = oggi,
+                adesso = adesso,
+                consiglioValido = consiglioValido,
+                onSurfaceClick = actionStartActivity(
                     openLink(context, todayRoutine?.let { Deeplink.journey(it.id, oggi.toEpochDay()) }),
                 ),
-            ) {
-                EngineWidgetHeader(
-                    title = "La tua routine",
-                    palette = palette,
-                    layout = layout,
-                    subtitle = todayRoutine?.label?.ifEmpty { todayRoutine.toName },
-                )
-                Spacer(GlanceModifier.height(if (layout.compact) 6.dp else 8.dp))
-                EngineWidgetGroup(palette) {
-                    when {
-                        todayRoutine == null -> EngineWidgetRow(
-                            title = "Oggi niente routine",
-                            subtitle = "Le crei dal dettaglio di un viaggio",
+            )
+        }
+    }
+}
+
+/**
+ * Il corpo Glance unico del widget fermata: usato tanto dal widget sulla Home
+ * (`StopWidget`) quanto dalle anteprime della vetrina (`StopWidgetPreviewContent`)
+ * cosi' le due superfici non possono mai divergere.
+ */
+@Composable
+internal fun StopWidgetBody(
+    context: Context,
+    palette: EngineWidgetPalette,
+    stopHash: String?,
+    stopName: String,
+    esito: StopBoard,
+    canReconfigure: Boolean,
+    onSurfaceClick: Action?,
+    onLineClickFor: (Int) -> Action?,
+) {
+    val board = (esito as? StopBoard.Ready)?.board
+    val rows = board?.rows
+    val misura = LocalSize.current
+    val fontScale = context.resources.configuration.fontScale
+    val layout = resolveEngineWidgetLayout(misura, hasFooter = false, fontScale = fontScale)
+    // L'ora del disegno, dove il sottotitolo non c'e'.
+    val oraDisegno = board?.let {
+        oraDelDisegno(it.computedAtEpoch, layout.compact, misura.width)
+    }
+
+    EngineWidgetSurface(
+        palette = palette,
+        layout = layout,
+        onClick = onSurfaceClick,
+    ) {
+        EngineWidgetHeader(
+            title = stopName.ifEmpty { "Fluid Transit" },
+            palette = palette,
+            layout = layout,
+            subtitle = when {
+                stopHash == null -> "Tocca per configurare"
+                // Non "tocca per...": quella frase e' della riga sotto,
+                // e scritta due volte a meta' schermo non dice di piu'.
+                esito is StopBoard.UnknownStop ->
+                    DepartureText.empty(DepartureText.Trouble.FERMATA_SCONOSCIUTA).short
+                board == null -> "Orari in arrivo…"
+                // Di quando sono questi numeri.
+                //
+                // Qui c'era la provenienza del tabellone — "Prossimi
+                // passaggi · orari da tabella" — che da quando ogni
+                // riga porta la sua diceva la stessa cosa due
+                // centimetri piu' in alto, tre volte sulla stessa
+                // scheda. L'ora del calcolo invece nessuna riga la
+                // sa, ed e' la cosa che su una home screen manca di
+                // piu': un widget disegnato alle sette resta li' a
+                // mostrare le sette fino a quando il sistema decide
+                // di ridisegnarlo, e niente lo dice.
+                else -> "Aggiornato alle " + Times.hhmm(board.computedAtEpoch)
+            },
+            // Sul widget piccolo il kit nasconde il sottotitolo, e con
+            // lui l'unica cosa che diceva di quando sono i numeri:
+            // restavano minuti fermi all'istante del disegno — un "4
+            // min" scritto alle 07:35 e ancora li' alle 07:40, con il
+            // bus alla fermata — e un ritardo di dodici minuti che si
+            // vedeva solo dal colore. Il kit lo lascia invece
+            // disegnare a destra del titolo.
+            trailing = if (oraDisegno != null) {
+                { EtichettaOraDisegno(oraDisegno, palette) }
+            } else {
+                null
+            },
+        )
+        Spacer(GlanceModifier.height(if (layout.compact) 6.dp else 8.dp))
+        EngineWidgetGroup(palette) {
+            when {
+                // Cinque situazioni diverse finivano tutte in
+                // "Nessun passaggio a breve": nessuna fermata scelta,
+                // orari non aperti in tempo, fermata sparita dagli
+                // orari di oggi, orari scaduti, e il caso vero. Le
+                // parole sono le stesse del resto dell'app.
+                rows.isNullOrEmpty() -> {
+                    val guaio = if (board != null) {
+                        DepartureText.trouble(board)
+                    } else {
+                        when (esito) {
+                            is StopBoard.NoStop -> DepartureText.Trouble.NESSUNA_FERMATA
+                            is StopBoard.UnknownStop ->
+                                DepartureText.Trouble.FERMATA_SCONOSCIUTA
+                            else -> DepartureText.Trouble.ORARI_NON_PRONTI
+                        }
+                    }
+                    val parole = DepartureText.emptyOnWidget(guaio, canReconfigure = canReconfigure)
+                    EngineWidgetRow(
+                        title = parole.title,
+                        subtitle = parole.short,
+                        palette = palette,
+                        layout = layout,
+                    )
+                }
+
+                else -> {
+                    rows.take(layout.rowLimit).forEachIndexed { i, r ->
+                        if (i > 0) EngineWidgetHairline(palette, layout)
+                        RigaPartenza(
+                            row = r,
+                            nowEpoch = board.computedAtEpoch,
                             palette = palette,
                             layout = layout,
+                            larghezza = misura.width,
+                            fontScale = fontScale,
+                            onLineClick = onLineClickFor(i),
                         )
-
-                        // Gli stati li decide Routines.adviceState e le parole
-                        // RoutineText: prima qui "nessun bus utile" diventava
-                        // "il consiglio arriva da solo", e un consiglio di tre
-                        // quarti d'ora prima si diceva "coi ritardi live".
-                        else -> {
-                            val riga = dev.antigravity.fluidtransit.data.routines.RoutineText
-                                .widget(todayRoutine, oggi, adesso, layout.compact)
-                            EngineWidgetRow(
-                                title = riga.title,
-                                subtitle = riga.subtitle,
-                                palette = palette,
-                                layout = layout,
-                                tone = if (consiglioValido) palette.primaryTone else palette.neutralTone,
-                                trailing = riga.trailing,
-                            )
-                        }
                     }
                 }
             }
         }
     }
+}
+
+/**
+ * Il corpo Glance unico del widget routine: usato tanto sulla Home (`RoutineWidget`)
+ * quanto nella vetrina (`RoutineWidgetPreviewContent`). Poiche' la routine ha una
+ * sola riga, su ogni formato compatto (2x2, 3x2 e 4x2 basso) impiliamo titolo e
+ * orario del bus su due righe cosi' l'ora del bus non sparisce mai.
+ */
+@Composable
+internal fun RoutineWidgetBody(
+    context: Context,
+    palette: EngineWidgetPalette,
+    todayRoutine: dev.antigravity.fluidtransit.data.routines.Routines.Routine?,
+    oggi: LocalDate,
+    adesso: Long,
+    consiglioValido: Boolean,
+    onSurfaceClick: Action?,
+) {
+    val fontScale = context.resources.configuration.fontScale
+    val layout = resolveEngineWidgetLayout(LocalSize.current, hasFooter = false, fontScale = fontScale)
+    val rowStacked = layout.stacked || layout.compact
+    val rowLayout = if (rowStacked != layout.stacked) layout.copy(stacked = rowStacked) else layout
+
+    EngineWidgetSurface(
+        palette = palette,
+        layout = layout,
+        onClick = onSurfaceClick,
+    ) {
+        EngineWidgetHeader(
+            title = "La tua routine",
+            palette = palette,
+            layout = layout,
+            subtitle = todayRoutine?.label?.ifEmpty { todayRoutine.toName },
+        )
+        Spacer(GlanceModifier.height(if (layout.compact) 6.dp else 8.dp))
+        EngineWidgetGroup(palette) {
+            when {
+                todayRoutine == null -> EngineWidgetRow(
+                    title = "Oggi niente routine",
+                    subtitle = "Le crei dal dettaglio di un viaggio",
+                    palette = palette,
+                    layout = layout,
+                )
+
+                // Gli stati li decide Routines.adviceState e le parole
+                // RoutineText: prima qui "nessun bus utile" diventava
+                // "il consiglio arriva da solo", e un consiglio di tre
+                // quarti d'ora prima si diceva "coi ritardi live".
+                else -> {
+                    val riga = dev.antigravity.fluidtransit.data.routines.RoutineText
+                        .widget(todayRoutine, oggi, adesso, layout.compact, rowStacked)
+                    EngineWidgetRow(
+                        title = riga.title,
+                        subtitle = riga.subtitle,
+                        palette = palette,
+                        layout = rowLayout,
+                        tone = if (consiglioValido) palette.primaryTone else palette.neutralTone,
+                        trailing = riga.trailing,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Contenuto Glance dimostrativo del widget fermata per [FluidWidgetShowcase]:
+ * delega direttamente a [StopWidgetBody] con la stessa tavolozza dell'app
+ * (`settings` + `TransitBrand`) senza toccare bundle o rete in sottofondo.
+ */
+@Composable
+internal fun StopWidgetPreviewContent(
+    context: Context,
+    settings: EngineSettings,
+) {
+    val palette = remember(context, settings) { engineWidgetPalette(context, settings, TransitBrand) }
+    val esito = remember {
+        StopBoard.Ready(
+            board = DepartureBoard(
+                stopIndex = 0,
+                stopName = "Santa Maria Novella",
+                computedAtEpoch = PREVIEW_NOW_EPOCH,
+                rows = previewDepartures(PREVIEW_NOW_EPOCH),
+                outsideValidity = false,
+            ),
+            lineLinks = emptyList(),
+        )
+    }
+    StopWidgetBody(
+        context = context,
+        palette = palette,
+        stopHash = "preview",
+        stopName = "Santa Maria Novella",
+        esito = esito,
+        canReconfigure = false,
+        onSurfaceClick = null,
+        onLineClickFor = { null },
+    )
+}
+
+/**
+ * Contenuto Glance dimostrativo del widget routine per [FluidWidgetShowcase]:
+ * delega direttamente a [RoutineWidgetBody] con le impostazioni correnti dell'app.
+ */
+@Composable
+internal fun RoutineWidgetPreviewContent(
+    context: Context,
+    settings: EngineSettings,
+) {
+    val palette = remember(context, settings) { engineWidgetPalette(context, settings, TransitBrand) }
+    val sample = remember { previewRoutine() }
+    RoutineWidgetBody(
+        context = context,
+        palette = palette,
+        todayRoutine = sample,
+        oggi = PREVIEW_DAY,
+        adesso = PREVIEW_ROUTINE_NOW_EPOCH,
+        consiglioValido = true,
+        onSurfaceClick = null,
+    )
+}
+
+private val PREVIEW_DAY: LocalDate = LocalDate.of(2026, 9, 30)
+private val PREVIEW_NOW_EPOCH: Long =
+    java.time.ZonedDateTime.of(2026, 9, 30, 7, 35, 0, 0, Ftb.ROME).toEpochSecond()
+private val PREVIEW_ROUTINE_NOW_EPOCH: Long =
+    java.time.ZonedDateTime.of(2026, 9, 30, 7, 10, 0, 0, Ftb.ROME).toEpochSecond()
+
+private fun previewDepartures(nowEpoch: Long): List<NextDeparture> = listOf(
+    NextDeparture(
+        tripIndex = 1, patternIndex = 0, routeIndex = 0, stopIndex = 0, positionInPattern = 0,
+        scheduledEpoch = nowEpoch + 3 * 60, delaySeconds = 0, certainty = Certainty.DECLARED,
+        ageSeconds = 35, canceled = false, skipped = false, monitored = true,
+        line = "23", destination = "Careggi", colorRgb = 0x1565C0, stopName = "Santa Maria Novella",
+    ),
+    NextDeparture(
+        tripIndex = 2, patternIndex = 1, routeIndex = 1, stopIndex = 0, positionInPattern = 0,
+        scheduledEpoch = nowEpoch + 5 * 60, delaySeconds = 3 * 60, certainty = Certainty.DECLARED,
+        ageSeconds = 40, canceled = false, skipped = false, monitored = true,
+        line = "12", destination = "Le Piagge", colorRgb = 0xAD1457, stopName = "Santa Maria Novella",
+    ),
+    NextDeparture(
+        tripIndex = 3, patternIndex = 2, routeIndex = 2, stopIndex = 0, positionInPattern = 0,
+        scheduledEpoch = nowEpoch + 12 * 60, delaySeconds = null, certainty = null,
+        ageSeconds = 0, canceled = false, skipped = false, monitored = false,
+        line = "17", destination = "Cascine", colorRgb = 0x2E7D32, stopName = "Santa Maria Novella",
+    ),
+    NextDeparture(
+        tripIndex = 4, patternIndex = 3, routeIndex = 3, stopIndex = 0, positionInPattern = 0,
+        scheduledEpoch = nowEpoch + 17 * 60, delaySeconds = 0, certainty = Certainty.DECLARED,
+        ageSeconds = 50, canceled = false, skipped = false, monitored = true,
+        line = "6", destination = "Novoli", colorRgb = 0x6A1B9A, stopName = "Santa Maria Novella",
+    ),
+)
+
+private fun previewRoutine(): dev.antigravity.fluidtransit.data.routines.Routines.Routine {
+    val leaveEpoch = java.time.ZonedDateTime.of(2026, 9, 30, 7, 25, 0, 0, Ftb.ROME).toEpochSecond()
+    val computeEpoch = java.time.ZonedDateTime.of(2026, 9, 30, 6, 55, 0, 0, Ftb.ROME).toEpochSecond()
+    return dev.antigravity.fluidtransit.data.routines.Routines.Routine(
+        id = 1L,
+        label = "Lavoro",
+        fromLat = 43.7764,
+        fromLon = 11.2479,
+        toLat = 43.7820,
+        toLon = 11.2580,
+        toName = "San Marco",
+        days = setOf(1, 2, 3, 4, 5),
+        anchor = "arrive",
+        anchorMinutes = 8 * 60,
+        enabled = true,
+        lastAdviceEpoch = leaveEpoch,
+        lastAdviceText = dev.antigravity.fluidtransit.data.routines.RoutineText.advice(
+            leaveHm = "07:25",
+            line = "23",
+            busHm = "07:28",
+            boardStop = "Soderini",
+        ),
+        lastComputeEpoch = computeEpoch,
+    )
 }

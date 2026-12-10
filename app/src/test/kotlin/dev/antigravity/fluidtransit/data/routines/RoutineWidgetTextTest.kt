@@ -100,6 +100,21 @@ class RoutineWidgetTextTest {
     }
 
     @Test
+    fun `sul widget impilato 2x2 l'ora del bus torna visibile sulla seconda riga`() {
+        val leave = mezzanotte + 7 * 3600 + 25 * 60
+        val lunga = RoutineText.advice("07:25", "LAM ROSSA", "07:28", "SODERINI")
+        val riga = RoutineText.widget(
+            routine(lunga, leave),
+            oggi,
+            leave - 10 * 60,
+            compact = true,
+            stacked = true,
+        )
+        assertEquals("Esci alle 07:25", riga.title)
+        assertEquals("bus 07:28", riga.trailing)
+    }
+
+    @Test
     fun `se il testo non torna si mostra intero, come prima`() {
         val leave = mezzanotte + 7 * 3600 + 25 * 60
         for (compact in listOf(false, true)) {

@@ -1,11 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  previewLayout (da Android 12) e previewImage (prima) sono l'anteprima che il launcher
+  mostra nel foglio «Aggiungere alla schermata Home?» e nell'elenco dei widget: senza,
+  One UI 8.5 puo' rifiutare l'aggiunta dalla vetrina in-app.
+  Altezza minima 110 dp (4x2 di serie, ridimensionabile fino a 2x2): sotto i 110 dp
+  (4x1 da 60 dp) testata e scheda del consiglio non ci stanno senza tagliare il testo.
+-->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:minWidth="250dp"
-    android:minHeight="60dp"
+    android:minHeight="110dp"
+    android:minResizeWidth="110dp"
+    android:minResizeHeight="110dp"
+    android:maxResizeWidth="530dp"
+    android:maxResizeHeight="350dp"
     android:targetCellWidth="4"
-    android:targetCellHeight="1"
+    android:targetCellHeight="2"
     android:resizeMode="horizontal|vertical"
     android:widgetCategory="home_screen"
     android:updatePeriodMillis="1800000"
     android:initialLayout="@layout/widget_loading"
-    android:description="@string/widget_routine_description" />
+    android:previewLayout="@layout/routine_widget_preview"
+    android:previewImage="@drawable/routine_widget_preview_image"
+    android:description="@string/widget_routine_description"
+    tools:targetApi="s" />

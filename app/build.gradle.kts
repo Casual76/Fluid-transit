@@ -40,8 +40,8 @@ android {
         applicationId = "dev.antigravity.fluidtransit"
         minSdk = 29
         targetSdk = 36
-        versionCode = 11
-        versionName = "1.4.2"
+        versionCode = 12
+        versionName = "2.0.0"
 
         ndk {
             // MapLibre porta le librerie native per quattro ABI. Le due x86
@@ -97,14 +97,20 @@ android {
         buildConfig = true
     }
 
-    // I test di :app girano sulla JVM, non su un device: coprono il codice
-    // che non tocca Android (il lettore dello snapshot, il match contro il
-    // bundle, la macchina a stati del client realtime). Le poche chiamate al
-    // framework che restano tornano il valore di default invece di lanciare,
-    // cosi' non serve Robolectric per verificare logica che di Android non sa
-    // niente.
+    // I test di :app girano sulla JVM, non su un device: quelli in src/test
+    // coprono la logica pura (snapshot, bundle, macchina a stati realtime)
+    // mentre quelli in src/testDebug usano Robolectric e Compose UI test per
+    // verificare schermate, tema, 200% e RTL. I tetti di memoria evitano OOM
+    // quando il lotto dei test Compose cresce.
     testOptions {
-        unitTests.isReturnDefaultValues = true
+        unitTests {
+            isReturnDefaultValues = true
+            isIncludeAndroidResources = true
+            all { test ->
+                test.maxHeapSize = "1024m"
+                test.forkEvery = 80
+            }
+        }
     }
 
     /**
@@ -135,6 +141,7 @@ dependencies {
     // Fluid Engine. engine-ui esporta Compose, Material 3 ed engine-foundation
     // come api: non vanno ridichiarati.
     implementation(project(":engine-ui"))
+    implementation(project(":engine-map")) // MapLibre 13.7.1 OpenGL ES, cartoline, GeoFormat e licenze mappa
     implementation(project(":engine-storage")) // impostazioni su DataStore
     implementation(project(":engine-config")) // feature flag remoti, kill switch
     implementation(project(":engine-net")) // HTTP minimale per il manifest
@@ -142,10 +149,17 @@ dependencies {
     // aggiornare da sola. Il modulo dichiara da se' REQUEST_INSTALL_PACKAGES e
     // il receiver dell'installazione: qui non serve toccare il manifest.
     implementation(project(":engine-update"))
+    implementation(project(":engine-notify")) // Live Update Android 16, avvisi viaggio, canali e centro notifiche
     implementation(project(":engine-widget")) // i widget Glance della Fase 6
     implementation(project(":engine-ai")) // l'assistente: stati, provider, orchestratore, tool
     implementation(project(":engine-ai-bridge")) // tool federati: gli autobus per PampAI/Aria
     implementation(project(":engine-ai-ui")) // il pannello dell'assistente e le sue impostazioni
+    implementation(project(":engine-account")) // Account Pampa, tema/luoghi comuni, icone, chiavi E2E e backup (D-03)
+    implementation(project(":engine-account-ui")) // riga Account Pampa nelle impostazioni (D-03)
+    implementation(project(":engine-sync")) // sincronizzazione offline-first cifrata E2E (D-03)
+    implementation(project(":engine-feedback")) // Segnala un problema con ZIP e GitHub issue (D-04)
+    implementation(project(":engine-ink")) // segnatura screenshot col dito per engine-feedback (D-04)
+    implementation(project(":engine-diagnostics")) // crash/ANR/JankStats opt-in e FluidLog (D-04)
 
     // Il formato .ftb e il lettore mmap.
     implementation(project(":core-routing"))
@@ -154,17 +168,17 @@ dependencies {
     // prompt, sessione. Niente Compose la dentro.
     implementation(project(":core-ai"))
 
-    // Le icone estese (sole, mappa): artefatto stabile di soli vettori,
-    // fuori dal BOM dal 2024, per questo la versione e' fissata qui.
-    implementation("androidx.compose.material:material-icons-extended:1.7.8")
-
     implementation("androidx.core:core-ktx:1.18.0")
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
+    // Stessa versione WorkManager di engine/versions.gradle per cancellare i lavori di engine-sync su onWiped.
+    implementation("androidx.work:work-runtime-ktx:2.11.2")
 
-    // La mappa. MapLibre porta gia' OkHttp; la versione esplicita serve per
-    // condividere il client (cache tile + trucchi PMTiles) con il resto.
-    implementation("org.maplibre.gl:android-sdk:11.11.0")
+    // La mappa specializzata (TransitMapHost): stesso artefatto OpenGL ES 13.7.1
+    // di :engine-map (engine/versions.gradle), cosi' nell'APK c'e' una sola versione
+    // di libmaplibre.so (allineata a 16 KB). OkHttp esplicito per condividere il client
+    // (cache tile + trucchi PMTiles) con il resto.
+    implementation("org.maplibre.gl:android-sdk-opengl:13.7.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     // Crashlytics e basta: niente Analytics. Non serve a raccogliere i
@@ -195,4 +209,13 @@ dependencies {
     // non si possono provare affatto, e sono l'unica cosa nell'app che
     // l'utente ha creato a mano.
     testImplementation("org.json:json:20240303")
+
+    // Test UI Compose su Robolectric (solo debug: ui-test-manifest entra nel
+    // manifest dell'APK di debug e mai in quello di release). Le versioni
+    // combaciano con engine/versions.gradle.
+    debugImplementation(platform("androidx.compose:compose-bom:2026.03.00"))
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
+    testDebugImplementation(platform("androidx.compose:compose-bom:2026.03.00"))
+    testDebugImplementation("androidx.compose.ui:ui-test-junit4")
+    testDebugImplementation("org.robolectric:robolectric:4.17")
 }

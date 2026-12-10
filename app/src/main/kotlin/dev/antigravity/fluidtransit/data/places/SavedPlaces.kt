@@ -3,6 +3,7 @@ package dev.antigravity.fluidtransit.data.places
 import android.content.Context
 import dev.antigravity.fluidtransit.data.store.Durable
 import java.io.File
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -27,6 +28,17 @@ class SavedPlaces(private val file: File) {
         val lon: Double,
     )
 
+    sealed interface Mutation {
+        class Added(val entry: Entry, val replacedIds: List<Long>) : Mutation
+        class Removed(val entry: Entry) : Mutation
+        class Restored(val entry: Entry) : Mutation
+    }
+
+    @Volatile
+    var onMutation: ((Mutation) -> Unit)? = null
+
+    val version = MutableStateFlow(0)
+
 
     fun load(): List<Entry> = runCatching {
         if (!file.isFile) return emptyList()
@@ -43,18 +55,55 @@ class SavedPlaces(private val file: File) {
     }.getOrElse { emptyList() }
 
     /** Un'etichetta esiste una volta sola: salvare "Casa" altrove la sposta. */
+    @Synchronized
     fun add(label: String, lat: Double, lon: Double) {
         val cleaned = label.trim().ifEmpty { "Posto salvato" }
-        val kept = load().filter { !it.label.equals(cleaned, ignoreCase = true) }
-        write(kept + Entry(System.currentTimeMillis(), cleaned, lat, lon))
+        val current = load()
+        val replacedIds = current.filter { it.label.equals(cleaned, ignoreCase = true) }.map { it.id }
+        val kept = current.filter { !it.label.equals(cleaned, ignoreCase = true) }
+        var id = System.currentTimeMillis()
+        while (current.any { it.id == id }) id++
+        val entry = Entry(id, cleaned, lat, lon)
+        if (write(kept + entry)) {
+            onMutation?.invoke(Mutation.Added(entry, replacedIds))
+        }
     }
 
+    @Synchronized
     fun remove(id: Long) {
-        write(load().filter { it.id != id })
+        val current = load()
+        val removed = current.firstOrNull { it.id == id } ?: return
+        val next = current.filter { it.id != id }
+        if (write(next)) {
+            onMutation?.invoke(Mutation.Removed(removed))
+        }
     }
 
-    private fun write(entries: List<Entry>) {
-        runCatching {
+    /**
+     * Ripristina un posto rimosso mantenendo l'id originale (idempotente, per
+     * l'Undo). Se nel frattempo l'utente ha gia' salvato un posto nuovo con la
+     * stessa etichetta, preserva il salvataggio piu' recente senza sovrascriverlo.
+     */
+    @Synchronized
+    fun restore(entry: Entry) {
+        val current = load()
+        if (current.any { it.id == entry.id || it.label.equals(entry.label, ignoreCase = true) }) return
+        if (write(current + entry)) {
+            onMutation?.invoke(Mutation.Restored(entry))
+        }
+    }
+
+    /** Sostituisce tutti i posti locali senza emettere mutazioni verso engine-sync. */
+    @Synchronized
+    fun replaceAll(entries: List<Entry>) {
+        write(entries)
+    }
+
+    @Synchronized
+    fun clear(): Boolean = write(emptyList())
+
+    private fun write(entries: List<Entry>): Boolean {
+        val scritto = runCatching {
             val array = JSONArray()
             for (e in entries) {
                 array.put(
@@ -66,6 +115,8 @@ class SavedPlaces(private val file: File) {
                 )
             }
             Durable.write(file, array.toString())
-        }
+        }.getOrDefault(false)
+        version.value++
+        return scritto
     }
 }

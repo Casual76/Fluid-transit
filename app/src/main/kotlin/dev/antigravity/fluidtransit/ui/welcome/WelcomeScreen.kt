@@ -22,7 +22,6 @@ import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbientCanvas
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
-import dev.antigravity.fluidengine.ui.fluid.FluidHeroMotif
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidProgressBar
 import dev.antigravity.fluidengine.ui.fluid.FluidSpinner
@@ -40,9 +39,25 @@ import dev.antigravity.fluidtransit.data.bundle.BundleRefreshPolicy
  */
 @Composable
 fun WelcomeScreen(manager: BundleManager, state: BundleState) {
+    WelcomeScreenContent(
+        state = state,
+        onDownloadOnMetered = manager::downloadOnMetered,
+        onWaitForWifi = manager::waitForWifi,
+        onRetry = manager::retry,
+    )
+}
+
+@Composable
+internal fun WelcomeScreenContent(
+    state: BundleState,
+    onDownloadOnMetered: () -> Unit,
+    onWaitForWifi: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    dev.antigravity.fluidengine.diagnostics.FluidDiagnosticsPage("benvenuto")
     Box(modifier = Modifier.fillMaxSize()) {
         FluidAmbientCanvas(
-            ambient = FluidAmbient(tone = FluidHeroTone.Primary, motif = FluidHeroMotif.Ripples),
+            ambient = FluidAmbient(tone = FluidHeroTone.Primary),
             modifier = Modifier.fillMaxSize(),
         )
         // Scorre, e al centro quando ci sta. Era una colonna centrata e
@@ -122,13 +137,13 @@ fun WelcomeScreen(manager: BundleManager, state: BundleState) {
                     Spacer(Modifier.height(24.dp))
                     FluidButton(
                         text = "Scarica ora",
-                        onClick = manager::downloadOnMetered,
+                        onClick = onDownloadOnMetered,
                         style = FluidButtonStyle.Filled,
                     )
                     Spacer(Modifier.height(12.dp))
                     FluidButton(
                         text = "Aspetta il Wi-Fi",
-                        onClick = manager::waitForWifi,
+                        onClick = onWaitForWifi,
                         style = FluidButtonStyle.Plain,
                     )
                 }
@@ -145,7 +160,7 @@ fun WelcomeScreen(manager: BundleManager, state: BundleState) {
                     Spacer(Modifier.height(24.dp))
                     FluidButton(
                         text = "Scarica ora sulla rete mobile",
-                        onClick = manager::downloadOnMetered,
+                        onClick = onDownloadOnMetered,
                         style = FluidButtonStyle.Plain,
                     )
                 }
@@ -176,7 +191,7 @@ fun WelcomeScreen(manager: BundleManager, state: BundleState) {
                     Spacer(Modifier.height(24.dp))
                     FluidButton(
                         text = "Riprova",
-                        onClick = manager::retry,
+                        onClick = onRetry,
                         style = FluidButtonStyle.Filled,
                     )
                 }

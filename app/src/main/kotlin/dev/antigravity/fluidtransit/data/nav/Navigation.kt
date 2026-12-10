@@ -46,6 +46,8 @@ class NavPlan(
      * e in quel caso non si controlla niente.
      */
     val buildId: Long = 0L,
+    /** Vero se la destinazione e' un posto personale (locale o Account Pampa), per oscurarla ad Aria. */
+    val destIsPersonal: Boolean = false,
 )
 
 sealed class NavLeg {
@@ -153,7 +155,13 @@ fun NavPlan.reboundTo(
             else -> return null
         }
     }
-    return NavPlan(kind = kind, destName = destName, legs = nuove, buildId = reader.buildId)
+    return NavPlan(
+        kind = kind,
+        destName = destName,
+        legs = nuove,
+        buildId = reader.buildId,
+        destIsPersonal = destIsPersonal,
+    )
 }
 
 /** Cosa mostrare ADESSO: lo stato vivo che mini e notifica leggono. */
@@ -293,6 +301,21 @@ class NavigationHolder {
     private val _plan = MutableStateFlow<NavPlan?>(null)
     val plan: StateFlow<NavPlan?> = _plan
 
+    /**
+     * Se la conferma a tutto schermo dell'arrivo e' gia' stata mostrata per
+     * la sessione di navigazione corrente. Vive qui (sull'Application) e non
+     * in un `remember` di Compose: cosi' ruotare lo schermo o cambiare scheda
+     * a viaggio arrivato non rilancia l'animazione e l'aptica.
+     */
+    private var arrivalConfirmed = false
+
+    @Synchronized
+    fun consumeArrivalConfirmation(): Boolean {
+        if (arrivalConfirmed) return false
+        arrivalConfirmed = true
+        return true
+    }
+
     internal fun publish(s: NavState?) {
         _state.value = s
     }
@@ -302,17 +325,49 @@ class NavigationHolder {
     }
 
     internal fun publishPlan(p: NavPlan?) {
+        if (p !== _plan.value) {
+            synchronized(this) { arrivalConfirmed = false }
+        }
         _plan.value = p
     }
 
+    /**
+     * Segnale di arresto esplicito chiesto dall'app (`stop()`): letto da
+     * `NavigationService.onDestroy` per evitare che un giro di sfondo arrivato
+     * a `arrived`/`lost` nei millisecondi fra `stopService` e `onDestroy`
+     * conservi lo stato finale dopo che l'utente ha gia' toccato Termina.
+     */
+    @Volatile
+    internal var stopRequested = false
+
     fun start(context: Context, plan: NavPlan) {
+        synchronized(this) { arrivalConfirmed = false }
+        stopRequested = false
         pendingPlan = plan
         _plan.value = plan
         context.startForegroundService(Intent(context, NavigationService::class.java))
     }
 
     fun stop(context: Context) {
+        synchronized(this) { arrivalConfirmed = false }
+        stopRequested = true
         context.stopService(Intent(context, NavigationService::class.java))
+        // Pulizia esplicita anche qui: dopo `arrived`/`lost` il servizio esce
+        // dal foreground (per chiudere la Live Update Android 16) e Android
+        // puo' averlo gia' fermato in background mentre lo stato finale e
+        // l'avviso `nav-alert` restavano in attesa del tocco su Termina.
+        runCatching {
+            dev.antigravity.fluidengine.notify.FluidNotify.get(context).liveUpdates
+                .remove(dev.antigravity.fluidtransit.data.notify.TransitNotify.LIVE_NAV_ID)
+        }
+        runCatching {
+            dev.antigravity.fluidengine.notify.FluidNotify.get(context)
+                .cancel(dev.antigravity.fluidtransit.data.notify.TransitNotify.NAV_ALERT_MSG_ID)
+        }
+        runCatching {
+            context.getSystemService(android.app.NotificationManager::class.java)
+                ?.cancel(NavigationService.ALERT_ID)
+        }
         _state.value = null
         _focus.value = null
         _plan.value = null

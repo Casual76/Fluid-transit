@@ -18,11 +18,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.MyLocation
-import androidx.compose.material.icons.rounded.Schedule
+import dev.antigravity.fluidengine.ui.fluid.icons.Close
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.MyLocation
+import dev.antigravity.fluidengine.ui.fluid.icons.Schedule
+import dev.antigravity.fluidtransit.ui.icons.DirectionsWalk
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -45,13 +45,24 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.antigravity.fluidengine.ui.fluid.FluidLiveDot
+import dev.antigravity.fluidengine.ui.fluid.FluidButton
+import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleAction
-import dev.antigravity.fluidengine.ui.fluid.FluidGlassButton
+import dev.antigravity.fluidengine.ui.fluid.FluidCheckbox
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassButtonStyle
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassTabs
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassTabsSize
 import dev.antigravity.fluidengine.ui.fluid.FluidHairline
+import dev.antigravity.fluidengine.ui.fluid.FluidLiveDot
 import dev.antigravity.fluidengine.ui.fluid.FluidSpinner
 import dev.antigravity.fluidengine.ui.fluid.GlassBackdropState
+import dev.antigravity.fluidengine.ui.fluid.action.FluidActionState
+import dev.antigravity.fluidengine.ui.fluid.action.FluidDropletActionButton
+import dev.antigravity.fluidengine.ui.fluid.fluidSweepOrigin
+import dev.antigravity.fluidengine.ui.fluid.icons.Check
 import dev.antigravity.fluidengine.ui.theme.FluidEmptyState
+import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
+import dev.antigravity.fluidengine.ui.theme.FluidTone
 import dev.antigravity.fluidtransit.routing.BundleReader
 import dev.antigravity.fluidtransit.routing.DepartureText
 import dev.antigravity.fluidtransit.routing.Ftb
@@ -227,10 +238,10 @@ sealed class UiLeg {
 private fun UseLocationButton(onUseLocation: (() -> Unit)?, backdrop: GlassBackdropState) {
     if (onUseLocation == null) return
     Row(modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
-        FluidGlassButton(
+        FluidButton(
             text = dev.antigravity.fluidtransit.routing.OriginText.USE_LOCATION,
-            leading = { Icon(Icons.Rounded.MyLocation, contentDescription = null) },
-            backdrop = backdrop,
+            style = FluidButtonStyle.Tinted,
+            leading = { Icon(FluidIcons.MyLocation, contentDescription = null) },
             onClick = onUseLocation,
         )
     }
@@ -299,7 +310,7 @@ fun JourneysContent(
             )
         }
         FluidCapsuleAction(
-            icon = Icons.Rounded.Close,
+            icon = FluidIcons.Close,
             contentDescription = "Chiudi",
             onClick = onDismiss,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -308,10 +319,10 @@ fun JourneysContent(
     }
 
     Row(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
-        FluidGlassButton(
+        FluidButton(
             text = timeLabel,
-            leading = { Icon(Icons.Rounded.Schedule, contentDescription = null) },
-            backdrop = backdrop,
+            style = FluidButtonStyle.Tinted,
+            leading = { Icon(FluidIcons.Schedule, contentDescription = null) },
             onClick = onTimeTap,
         )
     }
@@ -549,7 +560,7 @@ fun JourneyDetailContent(
             )
         }
         FluidCapsuleAction(
-            icon = Icons.Rounded.Close,
+            icon = FluidIcons.Close,
             contentDescription = "Chiudi",
             onClick = onDismiss,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -642,7 +653,7 @@ fun JourneyDetailContent(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.DirectionsWalk,
+                        imageVector = FluidIcons.DirectionsWalk,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp),
@@ -677,7 +688,7 @@ fun JourneyDetailContent(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Schedule,
+                                imageVector = FluidIcons.Schedule,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp),
@@ -790,13 +801,16 @@ fun JourneyDetailContent(
     // --- "Avvia": la navigazione a bordo (Fase 7) -------------------------
     if (backdrop != null && onStart != null && !j.walkOnly) {
         Row(modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) {
-            FluidGlassButton(
-                text = "Avvia il viaggio",
-                leading = { Icon(Icons.AutoMirrored.Rounded.DirectionsWalk, contentDescription = null) },
+            FluidDropletActionButton(
+                label = "Avvia il viaggio",
+                state = FluidActionState.Idle,
+                icon = FluidIcons.DirectionsWalk,
+                style = FluidGlassButtonStyle.Filled(fill = MaterialTheme.colorScheme.primary),
                 backdrop = backdrop,
-                selected = true,
                 onClick = onStart,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fluidSweepOrigin(),
             )
         }
     }
@@ -805,19 +819,19 @@ fun JourneyDetailContent(
 }
 
 @Composable
-private fun RoutineForm(
+internal fun RoutineForm(
     j: UiJourney,
     backdrop: GlassBackdropState,
     onCreateRoutine: (Set<Int>, String, Int) -> Unit,
     /** Il margine ai lati: zero dentro la lista, che ha gia' il suo. */
     inset: androidx.compose.ui.unit.Dp = 20.dp,
 ) {
-    var open by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-    var created by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-    var days by androidx.compose.runtime.remember {
+    var open by remember { androidx.compose.runtime.mutableStateOf(false) }
+    var created by remember { androidx.compose.runtime.mutableStateOf(false) }
+    var days by remember {
         androidx.compose.runtime.mutableStateOf(setOf(1, 2, 3, 4, 5))
     }
-    var anchor by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("arrive") }
+    var anchor by remember { androidx.compose.runtime.mutableStateOf("arrive") }
 
     if (created) {
         // La promessa dipende da Android, non da noi: si fa solo se l'avviso
@@ -849,100 +863,81 @@ private fun RoutineForm(
 
     if (!open) {
         Row(modifier = Modifier.padding(horizontal = inset, vertical = 10.dp)) {
-            FluidGlassButton(
+            FluidButton(
                 text = "Fanne una routine",
-                leading = { Icon(Icons.Rounded.Schedule, contentDescription = null) },
-                backdrop = backdrop,
+                style = FluidButtonStyle.Tinted,
+                leading = { Icon(FluidIcons.Schedule, contentDescription = null) },
                 onClick = { open = true },
+                fillWidth = true,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
         return
     }
 
-    // I giorni: sette lettere, tocco per accendere.
-    Row(
+    // I giorni con `FluidCheckbox` in `FlowRow`: bersaglio tattile garantito
+    // >= 48 dp, contrasto automatico su chiaro/scuro/accento dinamico e nessun
+    // taglio neppure al 200% di scala del testo. Il nome intero resta in
+    // `contentDescription` per TalkBack (due "M" di fila altrimenti non
+    // distinguono martedi' e mercoledi').
+    FlowRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = inset, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        val letters = listOf("L", "M", "M", "G", "V", "S", "D")
-        // Il nome intero per chi ascolta: due "M" di fila sono martedi' e
-        // mercoledi' solo per chi le vede in fila, e se un giorno fosse acceso
-        // lo diceva solo il colore.
+        val shortLabels = listOf("Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom")
         val nomi = listOf(
             "lunedi'", "martedi'", "mercoledi'", "giovedi'", "venerdi'", "sabato", "domenica",
         )
         for (d in 1..7) {
             val on = d in days
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .toggleable(
-                        value = on,
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        role = Role.Checkbox,
-                        onValueChange = { days = if (on) days - d else days + d },
-                    )
-                    .semantics { contentDescription = nomi[d - 1] }
-                    .background(
-                        color = if (on) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-                        },
-                        shape = CircleShape,
-                    )
-                    .padding(vertical = 8.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = letters[d - 1],
-                    style = MaterialTheme.typography.labelLarge,
-                    // La coppia del riempimento, non un bianco fisso: con "Colori
-                    // dal telefono" in tema scuro `primary` e' un pastello chiaro,
-                    // e le lettere dei giorni ACCESI — proprio quelle da leggere —
-                    // uscivano bianche su lilla, circa 1,7 a 1. Anche con
-                    // l'accento di serie, in scuro, il contenuto giusto e'
-                    // scuro: `onPrimary` sceglie il lato con piu' contrasto.
-                    color = if (on) {
-                        MaterialTheme.colorScheme.onPrimary
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                )
-            }
+            FluidCheckbox(
+                checked = on,
+                onCheckedChange = { checked ->
+                    days = if (checked) days + d else days - d
+                },
+                label = shortLabels[d - 1],
+                contentDescription = nomi[d - 1],
+            )
         }
     }
 
-    dev.antigravity.fluidengine.ui.fluid.FluidSegmentedControl(
+    FluidGlassTabs(
         options = listOf("arrive", "depart"),
         selected = anchor,
         onSelect = { anchor = it },
+        size = FluidGlassTabsSize.Compact,
         label = { if (it == "arrive") "Arriva entro ${j.arrTime}" else "Parti alle ${j.depTime}" },
         modifier = Modifier
-            .fillMaxWidth()
             .padding(horizontal = inset, vertical = 4.dp),
     )
 
     if (days.isEmpty()) {
-        Text(
-            text = "Scegli almeno un giorno: la routine vale nei giorni accesi.",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = inset),
+        // Messaggio tonale opaco (`glass = false`) dentro `BottomGlassPanel`:
+        // evita di sovrapporre una seconda superficie AGSL rifrattiva al vetro
+        // del pannello.
+        FluidInlineMessage(
+            message = "Scegli almeno un giorno: la routine vale nei giorni accesi.",
+            tone = FluidTone.Danger,
+            glass = false,
+            modifier = Modifier.padding(horizontal = inset, vertical = 4.dp),
         )
     }
+
     Row(modifier = Modifier.padding(horizontal = inset, vertical = 8.dp)) {
-        FluidGlassButton(
-            text = "Crea la routine",
+        FluidDropletActionButton(
+            label = "Crea la routine",
+            successLabel = "Routine creata",
+            state = FluidActionState.Idle,
+            icon = FluidIcons.Check,
+            style = FluidGlassButtonStyle.Filled(fill = MaterialTheme.colorScheme.primary),
             backdrop = backdrop,
-            selected = true,
-            enabled = days.isNotEmpty(),
             onClick = {
-                if (days.isEmpty()) return@FluidGlassButton
+                if (days.isEmpty()) {
+                    return@FluidDropletActionButton
+                }
                 val time = if (anchor == "arrive") j.arrTime else j.depTime
                 val minutes = time.split(':').let { it[0].toInt() * 60 + it[1].toInt() }
                 // "Arriva entro" si arrotonda in su ai 5 minuti: un margine
@@ -951,7 +946,9 @@ private fun RoutineForm(
                 onCreateRoutine(days, anchor, anchorMinutes)
                 created = true
             },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .fluidSweepOrigin(),
         )
     }
 }
@@ -1045,6 +1042,7 @@ fun buildNavPlan(
     reader: BundleReader,
     j: Raptor.Journey,
     destName: String,
+    destIsPersonal: Boolean = false,
 ): dev.antigravity.fluidtransit.data.nav.NavPlan {
     val legs = j.legs.map { leg ->
         when (leg) {
@@ -1095,6 +1093,7 @@ fun buildNavPlan(
         destName = destName,
         legs = legs,
         buildId = reader.buildId,
+        destIsPersonal = destIsPersonal,
     )
 }
 
@@ -1212,7 +1211,7 @@ private fun StrisciaTappe(j: UiJourney) {
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Icon(
-                imageVector = Icons.AutoMirrored.Rounded.DirectionsWalk,
+                imageVector = FluidIcons.DirectionsWalk,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(15.dp),
@@ -1256,7 +1255,7 @@ private fun StrisciaTappe(j: UiJourney) {
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.DirectionsWalk,
+                            imageVector = FluidIcons.DirectionsWalk,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(15.dp),

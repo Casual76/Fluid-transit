@@ -36,4 +36,11 @@ class PastigliaLineaTest {
         assertNull(larghezzaPastiglia("301A", compact = false))
         assertNull(larghezzaPastiglia("BLUBUS", compact = true))
     }
+
+    @Test
+    fun `a carattere ingrandito la pastiglia si adatta al testo per non troncare 131`() {
+        assertNull(larghezzaPastiglia("131", compact = true, fontScale = 2f))
+        assertNull(larghezzaPastiglia("131", compact = false, fontScale = 1.5f))
+        assertEquals(34.dp, larghezzaPastiglia("131", compact = true, fontScale = 1f))
+    }
 }

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Pastiglia linea secondaria nelle anteprime dei widget: angolo 9 dp come EngineWidgetShape.Tile. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/widget_preview_pill_secondary" />
+    <corners android:radius="9dp" />
+</shape>

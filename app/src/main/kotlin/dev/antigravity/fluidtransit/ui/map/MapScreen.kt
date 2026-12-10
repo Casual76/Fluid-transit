@@ -27,14 +27,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material.icons.Icons
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material.icons.rounded.Explore
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.LocationSearching
-import androidx.compose.material.icons.rounded.MyLocation
-import androidx.compose.material.icons.rounded.NearMe
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.Info
+import dev.antigravity.fluidengine.ui.fluid.icons.Layers
+import dev.antigravity.fluidengine.ui.fluid.icons.LocationSearching
+import dev.antigravity.fluidengine.ui.fluid.icons.MyLocation
+import dev.antigravity.fluidtransit.ui.icons.Explore
+import dev.antigravity.fluidengine.map.icons.NearMe
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -59,12 +59,30 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistConsent
+import dev.antigravity.fluidengine.aiui.aria.FluidAskAria
+import dev.antigravity.fluidengine.aiui.aria.FluidAskAriaHome
+import dev.antigravity.fluidengine.aiui.aria.FluidAskAriaStrings
+import dev.antigravity.fluidengine.aiui.aria.fluidAskAriaPage
+import dev.antigravity.fluidengine.aiui.aria.rememberFluidAskAriaState
+import dev.antigravity.fluidengine.aiui.chat.FluidComposerPagePill
+import dev.antigravity.fluidengine.aiui.chat.FluidPageContextStrings
+import dev.antigravity.fluidengine.aiui.chat.fluidCopyToClipboard
+import dev.antigravity.fluidengine.foundation.FluidLanguage
+import dev.antigravity.fluidengine.ui.fluid.FluidConfirmationPreset
+import dev.antigravity.fluidengine.ui.fluid.FluidFloatingTabBarDefaults
+import dev.antigravity.fluidengine.ui.fluid.FluidFullScreenConfirmation
 import dev.antigravity.fluidengine.ui.fluid.FluidNotification
 import dev.antigravity.fluidengine.ui.fluid.FluidNotificationTone
-import dev.antigravity.fluidengine.ui.fluid.FluidFloatingTabBarDefaults
+import dev.antigravity.fluidengine.ui.fluid.FluidSweepHost
 import dev.antigravity.fluidengine.ui.fluid.GlassBackdropState
 import dev.antigravity.fluidengine.ui.fluid.glassBackdropSource
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidSweepController
 import dev.antigravity.fluidtransit.FluidTransitApp
+import dev.antigravity.fluidtransit.data.account.mergePlacesWithShared
+import dev.antigravity.fluidtransit.ui.assistant.WhatAriaSeesDialog
+import dev.antigravity.fluidtransit.ui.assistant.ariaSuggestionsFor
+import dev.antigravity.fluidtransit.ui.assistant.buildTransitAriaPage
 import dev.antigravity.fluidtransit.ui.nav.NavOverlay
 import dev.antigravity.fluidtransit.data.bundle.BundleManager.BundleState
 import kotlinx.coroutines.Dispatchers
@@ -96,7 +114,7 @@ private const val STALE_HIDE_SECONDS =
  * li fa a piedi senza chiederlo a un'app, e un viaggio da qui a qui e' la
  * risposta giusta a una domanda che nessuno ha fatto.
  */
-private const val SAME_PLACE_M = 60.0
+internal const val SAME_PLACE_M = 60.0
 
 @androidx.compose.runtime.Composable
 @kotlin.OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -198,6 +216,7 @@ fun MapScreen(
         if (adesso != locationGranted) locationGranted = adesso
         val acceso = posizioneDiSistemaAccesa(context)
         if (acceso != serviceOn) serviceOn = acceso
+        app.ariaController.refreshStatus()
     }
 
     val controller = remember { TransitMapController(context) }
@@ -355,61 +374,98 @@ fun MapScreen(
         }
     }
 
+    // «Chiedi ad Aria» tramite PampAI (D-01): la goccia vive sulla mappa e la risposta
+    // resta in `app.ariaController` (scope Application) cosi' rotazioni e cambi scheda
+    // non la perdono mai.
+    val ariaState = rememberFluidAskAriaState()
+    val ariaStatus by app.ariaController.status.collectAsStateWithLifecycle()
+    val ariaTurn by app.ariaController.turn.collectAsStateWithLifecycle()
+    val ariaPendingConsent by app.ariaController.pendingConsent.collectAsStateWithLifecycle()
+    val ariaLastChatId by app.ariaController.lastChatId.collectAsStateWithLifecycle()
+    var includeAriaPage by rememberSaveable { mutableStateOf(true) }
+    var showWhatAriaSees by remember { mutableStateOf(false) }
+    var activeConsentId by rememberSaveable { mutableStateOf<String?>(null) }
+    var hasConsentResendPage by remember { mutableStateOf(false) }
+    var consentResendPage by remember { mutableStateOf<dev.antigravity.fluidengine.ai.bridge.assist.AiAssistPage?>(null) }
+    val ariaUnavailable = remember(ariaStatus) {
+        app.ariaController.unavailableFor(
+            status = ariaStatus,
+            onStartActivity = { intent -> runCatching { context.startActivity(intent) }.isSuccess },
+            onMissingStore = { hint ->
+                mostra(
+                    id = "aria-store-assente",
+                    titolo = "Pampa Store non c'è",
+                    messaggio = hint,
+                )
+            },
+        )
+    }
+
+    var micForAria by remember { mutableStateOf(false) }
     val micLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
+        val perAria = micForAria
+        micForAria = false
         if (result.resultCode == Activity.RESULT_OK) {
             val spoken = result.data
                 ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
                 ?.firstOrNull()
             if (!spoken.isNullOrBlank()) {
-                query = spoken
-                searchOpen = true
+                if (perAria && ariaUnavailable == null) {
+                    ariaState.openField()
+                    ariaState.draft = spoken
+                    ariaState.submit()
+                } else {
+                    query = spoken
+                    searchOpen = true
+                }
             }
         }
     }
 
-    // Il mic di sistema: il ripiego di sempre, quando il proxy vocale non puo'.
-    fun launchSystemMic(permessoNegato: Boolean = false) {
+    // Il mic di sistema: funziona sia per la barra di ricerca sia per dettare una
+    // domanda ad Aria, senza richiedere il permesso RECORD_AUDIO all'app (F8.40).
+    fun launchSystemMic(forAria: Boolean = false) {
+        micForAria = forAria
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(
                 RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
             )
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "it-IT")
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Che fermata, linea o posto cerchi?")
+            putExtra(
+                RecognizerIntent.EXTRA_PROMPT,
+                if (forAria) "Chiedi ad Aria…" else "Che fermata, linea o posto cerchi?",
+            )
         }
         // Un telefono senza un servizio di riconoscimento vocale — senza
         // Google, LineageOS, certi Huawei: proprio quelli a cui l'app pensa
         // quando evita i Play Services — non ha nessuno che risponda a questo
         // intent, e il lancio lancia ActivityNotFoundException. Il runCatching
         // di prima la inghiottiva: il tasto piu' vistoso della barra non
-        // faceva niente, ne' una tastiera ne' una parola. Lo stesso valeva
-        // per il permesso audio negato, che finisce in questa funzione.
+        // faceva niente, ne' una tastiera ne' una parola.
         //
         // Niente resolveActivity ne' isRecognitionAvailable: il manifest non
         // ha <queries>, e da Android 11 direbbero "no" anche a un telefono
         // che il riconoscimento ce l'ha. Si prova, e si cade in piedi.
         fun senzaRiconoscimentoVocale() {
-            // Si apre la barra: la tastiera sale da sola e si scrive a mano.
-            searchOpen = true
-            if (permessoNegato) {
-                // Con l'assistente acceso la voce dell'app funzionerebbe: manca
-                // solo il permesso. Dire "il riconoscimento non c'e'" era la
-                // frase del caso opposto, e chi la leggeva non riprovava.
-                avvisa(
-                    id = "mic-negato",
-                    titolo = "Il microfono e' spento per l'app",
-                    messaggio = "Consenti il microfono dalle impostazioni dell'app per " +
-                        "parlare all'assistente, oppure scrivi nella barra.",
-                )
+            micForAria = false
+            if (forAria && ariaUnavailable == null) {
+                ariaState.openField()
             } else {
-                avvisa(
-                    id = "mic-assente",
-                    titolo = "Il riconoscimento vocale non c'e' su questo telefono",
-                    messaggio = "Scrivi il nome della fermata, della linea o del posto nella barra.",
-                )
+                // Si apre la barra: la tastiera sale da sola e si scrive a mano.
+                searchOpen = true
             }
+            avvisa(
+                id = "mic-assente",
+                titolo = "Il riconoscimento vocale non c'e' su questo telefono",
+                messaggio = if (forAria) {
+                    "Scrivi la domanda nel campo di Aria."
+                } else {
+                    "Scrivi il nome della fermata, della linea o del posto nella barra."
+                },
+            )
         }
         try {
             micLauncher.launch(intent)
@@ -422,48 +478,70 @@ fun MapScreen(
         }
     }
 
-    // L'assistente esiste solo se c'e' una chiave verificata e l'interruttore
-    // e' acceso: senza, il microfono resta quello di sistema, che trascrive e
-    // basta — cioe' com'era prima della Fase 8.
-    val assistantEnabled by app.assistant.enabled.collectAsStateWithLifecycle(initialValue = false)
-    var assistantOpen by remember { mutableStateOf(false) }
+    val ariaConsentLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val launchedId = activeConsentId
+        activeConsentId = null
+        val resolution = app.ariaController.handleConsentAnswer(
+            consentId = launchedId,
+            answer = AiAssistConsent.resultOf(result.resultCode, result.data),
+        )
+        resolution.includePageOverride?.let { includeAriaPage = it }
+        val resend = resolution.resendText
+        if (resend != null) {
+            // Il reinvio usa esattamente la pagina catturata nell'invio originale (o null se
+            // l'utente ha scelto «Senza la pagina»), non una pagina cambiata nel frattempo.
+            consentResendPage = resolution.resendPage
+            hasConsentResendPage = true
+            ariaState.openField()
+            ariaState.draft = resend
+            if (ariaState.submit() == null) {
+                hasConsentResendPage = false
+                consentResendPage = null
+            }
+        }
+    }
+
+    val ariaChatLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { }
+
+    LaunchedEffect(ariaPendingConsent?.id) {
+        val pending = ariaPendingConsent ?: return@LaunchedEffect
+        ariaState.release(pending.request.id, restoreDraft = true)
+        if (ariaState.draft.isEmpty()) ariaState.draft = pending.request.text
+        // Idempotente su `pending.id`: una ricreazione dell'Activity mentre il foglio di PampAI
+        // e' gia' aperto non rilancia mai una seconda Activity.
+        val intent = app.ariaController.claimConsentLaunch(pending.id) ?: return@LaunchedEffect
+        activeConsentId = pending.id
+        runCatching { ariaConsentLauncher.launch(intent) }.onFailure {
+            activeConsentId = null
+            app.ariaController.clearPendingConsent(pending.id)
+            mostra(
+                id = "aria-consenso-errore",
+                titolo = "Impossibile aprire PampAI",
+                messaggio = "Apri PampAI per consentire le domande da Fluid Transit.",
+            )
+        }
+    }
+
     /** Si sta scrivendo il nome di un posto: il pannello sale sopra la tastiera. */
     var placeEditing by remember { mutableStateOf(false) }
-    // La tab bar si toglie di mezzo anche per l'assistente. Si apre nello
-    // stesso posto in fondo, e la barra — disegnata dopo, sopra — gli copriva
-    // la riga di scrittura e il tasto per fermarlo: con la tastiera chiusa
-    // (sempre, a voce) i tocchi su "Stop" finivano su Mappa o Oggi.
-    LaunchedEffect(panel, navActive, assistantOpen) {
+    // Stato della conferma a tutto schermo R35 (creazione routine e arrivo
+    // navigazione): tenuto prima del controllo della tab bar cosi' questa si
+    // nasconde finche' la conferma e' davanti.
+    var confirmationTitle by remember { mutableStateOf<String?>(null) }
+    var confirmationSubtitle by remember { mutableStateOf<String?>(null) }
+    // La tab bar si toglie di mezzo anche per Aria (campo aperto o avviso della
+    // goccia spenta). Si apre nello stesso posto in fondo, e la barra — disegnata
+    // dopo, sopra — le coprirebbe la riga di scrittura e i tasti.
+    LaunchedEffect(panel, navActive, ariaState.isOpen, ariaState.showsWhy, confirmationTitle) {
         onTabBarHidden(
-            navActive || assistantOpen ||
+            navActive || ariaState.isOpen || ariaState.showsWhy || confirmationTitle != null ||
                 panel is Panel.RouteMini || panel is Panel.RouteFull ||
                 panel is Panel.TripMini || panel is Panel.TripFull,
         )
-    }
-    var assistantMode by remember {
-        mutableStateOf(dev.antigravity.fluidengine.ai.orchestrator.AskMode.VOICE)
-    }
-    var assistantQuestion by remember { mutableStateOf("") }
-
-    fun openAssistant(
-        mode: dev.antigravity.fluidengine.ai.orchestrator.AskMode,
-        question: String = "",
-    ) {
-        assistantMode = mode
-        assistantQuestion = question
-        assistantOpen = true
-        searchOpen = false
-        query = ""
-    }
-
-    val audioPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        if (granted && assistantEnabled) {
-            openAssistant(dev.antigravity.fluidengine.ai.orchestrator.AskMode.VOICE)
-        } else {
-            launchSystemMic(permessoNegato = !granted && assistantEnabled)
-        }
     }
 
     // Il permesso notifiche (Android 13+): si chiede quando nasce la prima
@@ -1128,19 +1206,33 @@ fun MapScreen(
 
     // --- itinerari: origine, orario, calcolo -------------------------------
     val placesState by app.placesManager.state.collectAsStateWithLifecycle()
-    var savedVersion by remember { mutableStateOf(0) }
-    val savedSuggestions = remember(savedVersion) {
-        app.savedPlaces.load().map {
-            Suggestion("saved", it.id.toString(), it.label, "Il tuo posto", 0, it.lat, it.lon)
+    val placesStoreVersion by app.savedPlaces.version.collectAsStateWithLifecycle()
+    val sharedAccountPlaces by app.sharedPlaces.places.collectAsStateWithLifecycle()
+    var assistantSavedTick by remember { mutableStateOf(0) }
+    val savedVersion = placesStoreVersion + assistantSavedTick
+    val mergedSavedPlaces = remember(savedVersion, sharedAccountPlaces) {
+        mergePlacesWithShared(app.savedPlaces.load(), sharedAccountPlaces)
+    }
+    val savedSuggestions = remember(mergedSavedPlaces) {
+        mergedSavedPlaces.map {
+            Suggestion(
+                kind = "saved",
+                key = it.id.toString(),
+                title = it.label,
+                subtitle = if (it.fromAccount) "Da Account Pampa" else "Il tuo posto",
+                colorRgb = 0,
+                lat = it.lat,
+                lon = it.lon,
+            )
         }
     }
 
     // I posti salvati sulla mappa, con l'icona che dice cosa sono. Fino alla
     // Fase 8 si salvavano e sparivano: restavano nella lista dei Preferiti,
     // ma sulla mappa non c'era proprio niente.
-    LaunchedEffect(savedVersion, accentArgb) {
+    LaunchedEffect(mergedSavedPlaces, accentArgb) {
         controller.setSavedPlaces(
-            app.savedPlaces.load().map { SavedRender(it.id, it.label, it.lat, it.lon) },
+            mergedSavedPlaces.map { SavedRender(it.id, it.label, it.lat, it.lon) },
             accentArgb and 0xFFFFFF,
         )
     }
@@ -1284,7 +1376,10 @@ fun MapScreen(
                 val hash = i.idHashHex.toULongOrNull(16)?.toLong()
                 val stop = hash?.let { reader.findStopByIdHash(it) } ?: -1
                 if (stop >= 0) controller.flyTo(reader.stopLat(stop), reader.stopLon(stop), 16.2)
-                panel = Panel.Stop(StopTap(i.idHashHex, i.name))
+                // I deep link canonici F8.12 / Tool Card (`fluidtransit://stop/<hash>`)
+                // non portano `?name=`: risolviamo sempre il nome reale dal bundle.
+                val resolvedName = i.name.ifBlank { if (stop >= 0) reader.stopName(stop) else "" }
+                panel = Panel.Stop(StopTap(i.idHashHex, resolvedName))
             }
 
             is MapIntent.Route -> {
@@ -1294,7 +1389,16 @@ fun MapScreen(
             }
 
             is MapIntent.Place -> {
-                showPlace(PlaceRef(i.name, "", i.lat, i.lon, i.savedId))
+                showPlace(
+                    PlaceRef(
+                        name = i.name,
+                        context = "",
+                        lat = i.lat,
+                        lon = i.lon,
+                        savedId = i.savedId,
+                        isPersonal = i.isPersonal || i.savedId != null,
+                    ),
+                )
             }
 
             is MapIntent.Journey -> {
@@ -1335,18 +1439,22 @@ fun MapScreen(
         // diceva "fatto" appena l'azione era in coda, anche quando qui non partiva niente.
         when (action) {
             is dev.antigravity.fluidtransit.ai.tools.AssistantAction.ShowPlace -> {
-                assistantOpen = false
+                ariaState.onPageInteraction()
+                val personal = action.point.context == "Da Account Pampa" || action.point.context == "Il tuo posto"
                 showPlace(
                     PlaceRef(
-                        action.point.name, action.point.context,
-                        action.point.lat, action.point.lon,
+                        name = action.point.name,
+                        context = action.point.context,
+                        lat = action.point.lat,
+                        lon = action.point.lon,
+                        isPersonal = personal,
                     ),
                 )
                 dev.antigravity.fluidtransit.ai.tools.ActionOutcome.DONE
             }
 
             is dev.antigravity.fluidtransit.ai.tools.AssistantAction.ShowStop -> {
-                assistantOpen = false
+                ariaState.onPageInteraction()
                 panel = Panel.Stop(StopTap(action.idHashHex, action.name))
                 val hash = action.idHashHex.toULongOrNull(16)?.toLong()
                 val s = if (reader != null && hash != null) reader.findStopByIdHash(hash) else -1
@@ -1357,17 +1465,28 @@ fun MapScreen(
             }
 
             is dev.antigravity.fluidtransit.ai.tools.AssistantAction.ShowRoute -> {
-                assistantOpen = false
+                ariaState.onPageInteraction()
                 showRoute(action.routeIndex)
                 dev.antigravity.fluidtransit.ai.tools.ActionOutcome.DONE
             }
 
             is dev.antigravity.fluidtransit.ai.tools.AssistantAction.ShowJourneys -> {
+                ariaState.onPageInteraction()
                 originRef = action.from?.let {
-                    PlaceRef(it.name, it.context, it.lat, it.lon)
+                    PlaceRef(
+                        name = it.name,
+                        context = it.context,
+                        lat = it.lat,
+                        lon = it.lon,
+                        isPersonal = it.context == "Da Account Pampa" || it.context == "Il tuo posto",
+                    )
                 }
                 destRef = PlaceRef(
-                    action.to.name, action.to.context, action.to.lat, action.to.lon,
+                    name = action.to.name,
+                    context = action.to.context,
+                    lat = action.to.lat,
+                    lon = action.to.lon,
+                    isPersonal = action.to.context == "Da Account Pampa" || action.to.context == "Il tuo posto",
                 )
                 journeyTimeMode = when {
                     action.arriveByEpoch != null -> "arrive"
@@ -1399,8 +1518,9 @@ fun MapScreen(
                             // navigazione parte, e il "navigazione avviata" non si deve dire.
                             dev.antigravity.fluidtransit.ai.tools.ActionOutcome.NO_ITINERARY
                         } else {
-                            assistantOpen = false
-                            avviaNavigazione(buildNavPlan(reader, j, action.to.name))
+                            ariaState.onPageInteraction()
+                            val personal = action.to.context == "Da Account Pampa" || action.to.context == "Il tuo posto"
+                            avviaNavigazione(buildNavPlan(reader, j, action.to.name, destIsPersonal = personal))
                             dev.antigravity.fluidtransit.ai.tools.ActionOutcome.DONE
                         }
                     }
@@ -1415,6 +1535,12 @@ fun MapScreen(
     }
     LaunchedEffect(Unit) {
         app.assistantBridge.requests.collect { request ->
+            // Se chi chiamava ha gia' superato il timeout, non eseguire tardi l'azione
+            // (per esempio avviare la navigazione dopo che il chiamante ha chiuso per timeout).
+            if (request.cancelled.get()) {
+                request.result.complete(dev.antigravity.fluidtransit.ai.tools.ActionOutcome.TIMEOUT)
+                return@collect
+            }
             // La risposta va sempre data, anche se l'azione si rompe o la mappa esce di scena a
             // meta': chi aspetta non deve restare appeso fino al timeout.
             val outcome = try {
@@ -1438,7 +1564,7 @@ fun MapScreen(
         }
     }
     LaunchedEffect(Unit) {
-        app.assistantBridge.dataChanged.collect { savedVersion++ }
+        app.assistantBridge.dataChanged.collect { assistantSavedTick++ }
     }
 
     val journeysTarget = when (val p = panel) {
@@ -1843,7 +1969,7 @@ fun MapScreen(
                     )
         }
     }
-    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     LaunchedEffect(vehiclesActive) {
         if (!vehiclesActive) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
@@ -2012,7 +2138,11 @@ fun MapScreen(
                         ?: "",
                     lat = s.lat,
                     lon = s.lon,
-                    savedId = if (s.kind == "saved") s.key.toLongOrNull() else null,
+                    // Solo i posti locali (id > 0) sono rimovibili dall'app; quelli dell'Account Pampa
+                    // hanno id negativo ma restano marcati `isPersonal = true` cosi' restano oscurati
+                    // in «Cosa vede Aria» anche se il permesso Luoghi viene revocato a scheda aperta.
+                    savedId = if (s.kind == "saved") s.key.toLongOrNull()?.takeIf { it > 0L } else null,
+                    isPersonal = s.kind == "saved",
                 ),
             )
         }
@@ -2081,76 +2211,128 @@ fun MapScreen(
         }
     }
 
-    // Il selettore d'orario: "Parti alle / Arriva entro" col TimePicker.
-    // Un orario gia' passato si legge come "domani a quest'ora".
-    if (showTimeDialog) {
-        val zone = dev.antigravity.fluidtransit.routing.Ftb.ROME
-        val base = if (journeyTimeEpoch > 0) Instant.ofEpochSecond(journeyTimeEpoch) else Instant.now()
-        val zdt = java.time.ZonedDateTime.ofInstant(base, zone)
-        val timeState = androidx.compose.material3.rememberTimePickerState(
-            initialHour = zdt.hour,
-            initialMinute = zdt.minute,
-            is24Hour = true,
-        )
-        var timeMode by remember { mutableStateOf(if (journeyTimeMode == "arrive") 1 else 0) }
-        // L'avviso dell'engine, nell'host dei modali alla radice: il vetro vero al posto del
-        // dialogo di Material. Il selettore d'orario e' ancora quello di Material (l'engine non
-        // ne ha uno), dentro il corpo dell'avviso.
-        dev.antigravity.fluidengine.ui.fluid.FluidAlert(
-            onDismissRequest = { showTimeDialog = false },
-            title = "Quando?",
-            actions = listOf(
-                dev.antigravity.fluidengine.ui.fluid.FluidAlertAction(
-                    label = "Adesso",
-                    onClick = {
-                        journeyTimeMode = "now"
-                        showTimeDialog = false
-                    },
-                ),
-                dev.antigravity.fluidengine.ui.fluid.FluidAlertAction(
-                    label = "Fatto",
-                    emphasis = dev.antigravity.fluidengine.ui.fluid.FluidAlertAction.Emphasis.Preferred,
-                    onClick = {
-                        val chosen = java.time.ZonedDateTime.now(zone)
-                            .withHour(timeState.hour)
-                            .withMinute(timeState.minute)
-                            .withSecond(0)
-                        val instant = if (chosen.toInstant().isBefore(Instant.now().minusSeconds(60))) {
-                            chosen.plusDays(1).toInstant()
-                        } else {
-                            chosen.toInstant()
-                        }
-                        journeyTimeEpoch = instant.epochSecond
-                        journeyTimeMode = if (timeMode == 1) "arrive" else "depart"
-                        showTimeDialog = false
-                    },
-                ),
-            ),
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(vertical = 8.dp),
-            ) {
-                dev.antigravity.fluidengine.ui.fluid.FluidSegmentedControl(
-                    options = listOf(0, 1),
-                    selected = timeMode,
-                    onSelect = { timeMode = it },
-                    label = { if (it == 0) "Parti alle" else "Arriva entro" },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(14.dp))
-                // Il quadrante di Material e' un quadrato da 256 dp e non si adatta: in un
-                // avviso piu' stretto diventava un ovale. Misura sua, anche se sborda dal margine
-                // del corpo (l'avviso ha il suo, dentro).
-                androidx.compose.material3.TimePicker(
-                    state = timeState,
-                    modifier = Modifier.requiredWidth(256.dp),
-                )
-            }
+    // Il selettore d'orario: "Parti alle / Arriva entro" col TimePicker
+    // dentro FluidAlert concentrico R35 con icona e FluidGlassTabs.
+    MapTimeDialog(
+        visible = showTimeDialog,
+        journeyTimeMode = journeyTimeMode,
+        journeyTimeEpoch = journeyTimeEpoch,
+        onNow = {
+            journeyTimeMode = "now"
+            showTimeDialog = false
+        },
+        onChoose = { modeChosen, epoch ->
+            journeyTimeMode = modeChosen
+            journeyTimeEpoch = epoch
+            showTimeDialog = false
+        },
+        onDismiss = { showTimeDialog = false },
+    )
+
+    // Conferma a tutto schermo R35 (FluidSweepHost + FluidFullScreenConfirmation)
+    // su creazione routine e arrivo a destinazione in navigazione. Il consumo
+    // dell'evento di arrivo vive in NavigationHolder (non in remember) per non
+    // ri-scattare alla rotazione o al cambio di scheda finche' il viaggio resta
+    // fermo su "arrived".
+    val sweepController = rememberFluidSweepController()
+    LaunchedEffect(navState?.phase) {
+        if (navState?.phase == "arrived" && app.navigation.consumeArrivalConfirmation()) {
+            confirmationTitle = "Sei arrivato"
+            confirmationSubtitle = app.navigation.plan.value?.destName
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    // Contesto «Cosa vede Aria» (`AiAssistPage`): il tabellone della fermata
+    // corrente viene raccolto dallo stesso flusso condiviso solo mentre Aria e'
+    // aperta o l'utente sta guardando il foglio «Cosa vede Aria».
+    val navPlan by app.navigation.plan.collectAsStateWithLifecycle()
+    val stopPanelForAria = panel as? Panel.Stop
+    val stopBoardForAria = if (stopPanelForAria != null && ready != null && (ariaState.isOpen || showWhatAriaSees)) {
+        val stopIdx = remember(stopPanelForAria.tap.idHashHex, ready.buildId) {
+            stopPanelForAria.tap.idHashHex.toULongOrNull(16)?.toLong()
+                ?.let { ready.reader.findStopByIdHash(it) } ?: -1
+        }
+        if (stopIdx >= 0) {
+            app.departureBoards.board(stopIdx, limit = 10).collectAsStateWithLifecycle().value
+        } else {
+            null
+        }
+    } else {
+        null
+    }
+    val routeHashHexForAria = remember(panel, ready?.buildId) {
+        val r = ready?.reader ?: return@remember null
+        val routeIdx = when (val p = panel) {
+            is Panel.RouteMini -> p.routeIndex
+            is Panel.RouteFull -> p.routeIndex
+            is Panel.TripMini -> p.ref.routeIndex
+            is Panel.TripFull -> p.ref.routeIndex
+            else -> -1
+        }
+        if (routeIdx in 0 until r.routeCount) {
+            java.lang.Long.toHexString(r.routeIdHash(routeIdx))
+        } else {
+            null
+        }
+    }
+    val savedPlaceLabelsForAria = remember(savedSuggestions) {
+        savedSuggestions.map { it.title }.toSet()
+    }
+    val ariaPage = remember(
+        panel,
+        navState,
+        navPlan,
+        stopBoardForAria,
+        routeInfo,
+        routeDirection,
+        routeHashHexForAria,
+        tripInfo,
+        journeys,
+        journeyFrom,
+        originRef?.isPersonal,
+        nearbyBoard,
+        savedPlaceLabelsForAria,
+    ) {
+        buildTransitAriaPage(
+            panel = panel,
+            navState = navState,
+            navPlan = navPlan,
+            stopBoard = stopBoardForAria,
+            routeInfo = routeInfo,
+            routeDirection = routeDirection,
+            routeHashHex = routeHashHexForAria,
+            tripInfo = tripInfo,
+            journeys = journeys,
+            journeyFrom = journeyFrom,
+            journeyFromIsPersonal = originRef?.isPersonal == true,
+            navDestIsPersonal = navPlan?.destIsPersonal == true,
+            nearbyBoard = nearbyBoard,
+            savedPlaceLabels = savedPlaceLabelsForAria,
+        )
+    }
+    val currentAriaPage by rememberUpdatedState(ariaPage)
+    val ariaStrings = remember { FluidAskAriaStrings.of(FluidLanguage.Italian) }
+    val pageContextStrings = remember { FluidPageContextStrings.of(FluidLanguage.Italian) }
+    val ariaSuggestions = remember(panel, navState?.phase) { ariaSuggestionsFor(panel, navState) }
+
+    if (showWhatAriaSees) {
+        val page = ariaPage
+        if (page != null) {
+            WhatAriaSeesDialog(
+                page = page,
+                included = includeAriaPage,
+                onIncludedChange = { includeAriaPage = it },
+                onDismiss = { showWhatAriaSees = false },
+            )
+        } else {
+            showWhatAriaSees = false
+        }
+    }
+
+    FluidSweepHost(
+        controller = sweepController,
+        modifier = Modifier.fillMaxSize(),
+    ) {
         // La mappa e' la sorgente del vetro: tutto il chrome la rifrange.
         // La camera sopravvive a rotazione e ritorno dall'ultima schermata.
         val savedCamera = rememberSaveable { mutableStateOf<DoubleArray?>(null) }
@@ -2176,7 +2358,9 @@ fun MapScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .glassBackdropSource(backdrop),
+                .glassBackdropSource(backdrop)
+                // Tocco sulla mappa rimpicciolisce Aria; scorrimento/pan no (F9.16d).
+                .fluidAskAriaPage(ariaState),
         ) {
             TransitMap(
                 controller = controller,
@@ -2185,335 +2369,195 @@ fun MapScreen(
             )
         }
 
-        // --- chrome in alto: la barra che diventa pannello, e i filtri ---
-        Column(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .widthIn(max = PanelMaxWidth)
-                .padding(horizontal = 14.dp)
-                .padding(top = 8.dp),
-        ) {
-            if (searchOpen) {
-                BackHandler {
+        // --- chrome in alto: barra espandibile, pianificatore, filtri, capsule ---
+        val risultati = rememberSearchResults(
+            query = query,
+            searchIndex = searchIndex,
+            places = placesState,
+            reader = ready?.reader,
+            // Da dove si pesa la vicinanza: la regola sta in `Reference`, ed e'
+            // la stessa dei recenti, delle fermate vicine e dell'assistente.
+            reference = {
+                dev.antigravity.fluidtransit.routing.Reference.point(
+                    controller.lastLocation(), controller.cameraCenter(),
+                )
+            },
+        )
+        val update by app.updates.available.collectAsStateWithLifecycle()
+        val updateHidden by app.updates.capsuleDismissed.collectAsStateWithLifecycle()
+        MapTopChrome(
+            backdrop = backdrop,
+            searchOpen = searchOpen,
+            plannerOpen = plannerOpen,
+            plannerField = plannerField,
+            navActive = navActive,
+            query = query,
+            results = risultati.items,
+            searching = risultati.searching,
+            savedSuggestions = savedSuggestions,
+            recentSuggestions = recentSuggestions,
+            nearbySuggestions = nearby,
+            placesState = placesState,
+            transitSearch = when {
+                searchIndex != null -> TransitSearch.READY
+                searchIndexFailed -> TransitSearch.FAILED
+                else -> TransitSearch.BUILDING
+            },
+            originRef = originRef,
+            destRef = destRef,
+            locationGranted = locationGranted,
+            serviceOn = serviceOn,
+            hasLastLocation = controller.lastLocation() != null,
+            journeyTimeMode = journeyTimeMode,
+            journeyTimeEpoch = journeyTimeEpoch,
+            filter = filter,
+            vehiclesActive = vehiclesActive,
+            rtStatus = rtStatus,
+            online = online,
+            update = update,
+            updateHidden = updateHidden,
+            onCloseSearch = {
+                searchOpen = false
+                query = ""
+                // Chiudere la ricerca mentre si compilava una riga del
+                // pianificatore torna al pianificatore, non lo abbandona.
+                plannerField = null
+            },
+            onClosePlanner = {
+                plannerOpen = false
+                plannerField = null
+                destRef = null
+                originRef = null
+                panel = null
+                controller.clearJourney()
+                controller.clearPlaceMarker()
+            },
+            onPickFrom = {
+                plannerField = "from"
+                query = ""
+                searchOpen = true
+            },
+            onPickTo = {
+                plannerField = "to"
+                query = ""
+                searchOpen = true
+            },
+            onSwap = {
+                // Scambiare con "la tua posizione" ha senso solo se quella
+                // posizione diventa un punto vero.
+                val here = originRef ?: controller.lastLocation()?.let {
+                    PlaceRef("La tua posizione", "", it.first, it.second)
+                }
+                originRef = destRef
+                destRef = here
+                runPlanner()
+            },
+            onTimeClick = { showTimeDialog = true },
+            onOpenSearch = { searchOpen = true },
+            onQueryChange = { query = it },
+            onMic = { launchSystemMic(forAria = false) },
+            onAsk = {
+                val typed = query.trim()
+                searchOpen = false
+                query = ""
+                if (ariaUnavailable != null) {
+                    if (!ariaState.showsWhy) ariaState.onHome()
+                } else if (typed.isNotEmpty()) {
+                    ariaState.openField()
+                    ariaState.draft = typed
+                    ariaState.submit()
+                }
+            },
+            onPickSuggestion = { s ->
+                val field = plannerField
+                if (field == null) {
+                    pick(s)
+                } else if (s.isPlannerPoint()) {
+                    // La ricerca sta compilando una riga del pianificatore,
+                    // non portando da qualche parte. Il posto scelto entra lo
+                    // stesso nei recenti: era l'unico modo di sceglierne uno
+                    // senza che l'app se lo ricordasse.
+                    if (s.kind != "saved") {
+                        recentStore.add(
+                            RecentSearches.Entry(
+                                s.kind, s.key, s.title, s.subtitle,
+                                s.colorRgb, s.lat, s.lon,
+                            ),
+                        )
+                        recentsVersion++
+                    }
+                    val ref = PlaceRef(
+                        name = s.title,
+                        context = s.subtitle,
+                        lat = s.lat,
+                        lon = s.lon,
+                        savedId = if (s.kind == "saved") s.key.toLongOrNull()?.takeIf { it > 0L } else null,
+                        isPersonal = s.kind == "saved",
+                    )
+                    if (field == "from") originRef = ref else destRef = ref
+                    plannerField = null
                     searchOpen = false
                     query = ""
-                    plannerField = null
+                    plannerOpen = true
+                    runPlanner()
                 }
-            } else if (plannerOpen) {
-                BackHandler {
-                    plannerOpen = false
-                    plannerField = null
-                    destRef = null
-                    originRef = null
-                    panel = null
-                    controller.clearJourney()
-                    controller.clearPlaceMarker()
-                }
-            }
-            // I risultati della ricerca. Il come sta in SearchResults.kt.
-            val risultati = rememberSearchResults(
-                query = query,
-                searchIndex = searchIndex,
-                places = placesState,
-                reader = ready?.reader,
-                // Da dove si pesa la vicinanza: la regola sta in
-                // `Reference`, ed e' la stessa dei recenti, delle fermate
-                // vicine e dell'assistente.
-                reference = {
-                    dev.antigravity.fluidtransit.routing.Reference.point(
-                        controller.lastLocation(), controller.cameraCenter(),
-                    )
-                },
-            )
-
-            // In navigazione la testata sparisce.
-            //
-            // Restavano la scheda del pianificatore — tre righe con partenza,
-            // arrivo e orario — e i tre chip delle categorie, sopra una
-            // schermata il cui unico scopo e' dire "scendi alla prossima".
-            // Sono i comandi con cui si e' arrivati fin li', non quelli che
-            // servono adesso: la stessa ragione per cui spariscono anche i
-            // due cerchi in fondo.
-            if (plannerOpen && !searchOpen && !navActive) {
-                PlannerGlass(
-                    backdrop = backdrop,
-                    from = originRef,
-                    to = destRef,
-                    defaultFrom = if (locationGranted && controller.lastLocation() != null) {
-                        dev.antigravity.fluidtransit.routing.OriginText.ROW_HERE
-                    } else {
-                        dev.antigravity.fluidtransit.routing.OriginText.rowMapCenter(
-                            locationGranted, serviceOn,
-                        )
-                    },
-                    // Una frase sola per le due righe che la mostrano, e col
-                    // giorno quando non e' oggi. Il "domani" si decide quando
-                    // si sceglie l'orario, che e' quando lo si legge.
-                    timeLabel = remember(journeyTimeMode, journeyTimeEpoch) {
-                        dev.antigravity.fluidtransit.routing.Times.journeyTimeLabel(
-                            journeyTimeMode, journeyTimeEpoch, Instant.now().epochSecond,
-                        )
-                    },
-                    onPickFrom = {
-                        plannerField = "from"
-                        query = ""
-                        searchOpen = true
-                    },
-                    onPickTo = {
-                        plannerField = "to"
-                        query = ""
-                        searchOpen = true
-                    },
-                    onSwap = {
-                        // Scambiare con "la tua posizione" ha senso solo se
-                        // quella posizione diventa un punto vero.
-                        val here = originRef ?: controller.lastLocation()?.let {
-                            PlaceRef("La tua posizione", "", it.first, it.second)
-                        }
-                        originRef = destRef
-                        destRef = here
-                        runPlanner()
-                    },
-                    onTime = { showTimeDialog = true },
-                    onClose = {
-                        plannerOpen = false
-                        plannerField = null
-                        destRef = null
-                        originRef = null
-                        panel = null
-                        controller.clearJourney()
-                        controller.clearPlaceMarker()
-                    },
-                )
-            } else if (!navActive) {
-            SearchGlass(
-                backdrop = backdrop,
-                open = searchOpen,
-                query = query,
-                placesReady = placesState is
-                    dev.antigravity.fluidtransit.data.places.PlacesManager.State.Ready,
-                placesWait = placesWaitOf(placesState),
-                transitSearch = when {
-                    searchIndex != null -> TransitSearch.READY
-                    searchIndexFailed -> TransitSearch.FAILED
-                    else -> TransitSearch.BUILDING
-                },
-                // I civici arrivano dopo, ma entrano nella stessa lista e si
-                // ordinano insieme agli altri: stessa scala di pertinenza.
-                // Riempiendo una riga del pianificatore le linee non si
-                // offrono: non sono posti (vedi `isPlannerPoint`).
-                results = if (plannerField != null) {
-                    risultati.items.filter { it.isPlannerPoint() }
-                } else {
-                    risultati.items
-                },
-                searching = risultati.searching,
-                saved = savedSuggestions,
-                // Tutto tranne le linee, che hanno la loro fila.
-                //
-                // Il filtro nominava "stop" e "place", quindi i civici — che
-                // si salvavano regolarmente fra i recenti — non si vedevano
-                // MAI: cercare "via Bolognese 12" e ricercarla il giorno dopo
-                // erano due ricerche identiche e complete.
-                recents = recentSuggestions.filter { it.kind != "route" },
-                plannerMode = plannerField != null,
-                nearby = nearby,
-                recentLines = if (plannerField != null) {
-                    emptyList()
-                } else {
-                    recentSuggestions.filter { it.kind == "route" }
-                },
-                onOpen = { searchOpen = true },
-                onClose = {
-                    searchOpen = false
-                    query = ""
-                    // Chiudere la ricerca mentre si compilava una riga del
-                    // pianificatore torna al pianificatore, non lo abbandona.
-                    plannerField = null
-                },
-                onQueryChange = { query = it },
-                onMic = {
-                    // Col microfono si entra in modalita' vocale
-                    // dell'assistente, se c'e' una chiave; altrimenti resta
-                    // il riconoscimento di sistema di sempre, che trascrive
-                    // nella barra e basta.
-                    val granted = ContextCompat.checkSelfPermission(
-                        context, Manifest.permission.RECORD_AUDIO,
-                    ) == PackageManager.PERMISSION_GRANTED
-                    when {
-                        !assistantEnabled -> launchSystemMic()
-                        !granted -> audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        else ->
-                            openAssistant(dev.antigravity.fluidengine.ai.orchestrator.AskMode.VOICE)
-                    }
-                },
-                // Scrivendo, il tasto del mic diventa "chiedi all'IA": e' la
-                // scelta dell'utente, e regge perche' una frase scritta e'
-                // quasi sempre una domanda, non il nome di una fermata.
-                onAsk = if (assistantEnabled) {
-                    {
-                        openAssistant(
-                            dev.antigravity.fluidengine.ai.orchestrator.AskMode.TEXT,
-                            query,
-                        )
-                    }
-                } else {
-                    null
-                },
-                onPick = { s ->
-                    val field = plannerField
-                    if (field == null) {
-                        pick(s)
-                    } else if (s.isPlannerPoint()) {
-                        // La ricerca sta compilando una riga del
-                        // pianificatore, non portando da qualche parte.
-                        //
-                        // Ma il posto scelto entra lo stesso nei recenti: era
-                        // l'unico modo di sceglierne uno senza che l'app se lo
-                        // ricordasse, e cosi' il viaggio di ieri andava
-                        // ricercato per intero anche se era lo stesso di oggi.
-                        if (s.kind != "saved") {
-                            recentStore.add(
-                                RecentSearches.Entry(
-                                    s.kind, s.key, s.title, s.subtitle,
-                                    s.colorRgb, s.lat, s.lon,
-                                ),
-                            )
-                            recentsVersion++
-                        }
-                        val ref = PlaceRef(s.title, s.subtitle, s.lat, s.lon)
-                        if (field == "from") originRef = ref else destRef = ref
-                        plannerField = null
-                        searchOpen = false
-                        query = ""
-                        plannerOpen = true
-                        runPlanner()
-                    }
-                },
-                // Mentre si compila una riga del pianificatore, l'ingresso al
-                // pianificatore non ha piu' senso: ci siamo dentro.
-                onPlanRoute = if (plannerField == null) ({ openPlanner() }) else null,
-                onClearRecents = {
-                    recentStore.clear()
-                    recentsVersion++
-                },
-                hint = when (plannerField) {
-                    "to" -> "Dove vuoi andare?"
-                    "from" -> "Da dove parti?"
-                    else -> "Fermata, linea o luogo…"
-                },
-            )
-            }
-            androidx.compose.animation.AnimatedVisibility(visible = !searchOpen && !navActive) {
-                Column {
-                    Spacer(Modifier.height(10.dp))
-                    CategoryChipsRow(
+            },
+            onPlanRoute = if (plannerField == null) ({ openPlanner() }) else null,
+            onClearRecents = {
+                recentStore.clear()
+                recentsVersion++
+            },
+            onSelectFilter = {
+                filter = it
+                mapPrefs.filter = it
+            },
+            onOpenDataStatus = onOpenDataStatus,
+            onInstallUpdate = { app.updates.install() },
+            onDismissUpdate = { app.updates.dismissCapsule() },
+            ariaHome = if (!navActive && !searchOpen) {
+                {
+                    FluidAskAriaHome(
+                        state = ariaState,
                         backdrop = backdrop,
-                        selected = filter,
-                        onSelect = {
-                            filter = it
-                            mapPrefs.filter = it
-                        },
+                        strings = ariaStrings,
+                        unavailable = ariaUnavailable,
                     )
                 }
-            }
+            } else {
+                null
+            },
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
 
-            // Il live degradato: silenzio finche' funziona, capsula discreta
-            // quando manca davvero qualcosa — come deciso.
-            //
-            // Adesso comprende anche la strada diretta, che prima taceva: li'
-            // i bus si muovono ma i ritardi non si scaricano, quindi OGNI
-            // riga dell'app dice "orario da tabella". Sembrava che i mezzi
-            // fossero tutti puntuali; invece non ne sapevamo niente.
-            //
-            // E non si accusa nessuno prima di aver provato: appena nato, il
-            // tempo reale dichiara "solo orari" perche' non ha ancora
-            // chiesto niente, e quello stato, mostrato, diventa "non risponde
-            // ne' il nostro proxy ne' la Regione" — un'accusa a due servizi
-            // che stanno benissimo, scritta mentre la prima richiesta e'
-            // ancora in volo. Sull'emulatore non si vede, perche' il primo
-            // giro vince la corsa col disegno; basta una rete lenta perche'
-            // la vinca il disegno.
-            val maiProvato = rtStatus.lastSuccessAt == null && rtStatus.lastError == null
-            val liveDegraded = vehiclesActive && !searchOpen && !maiProvato && (
-                rtStatus.source != dev.antigravity.fluidtransit.data.rt.RealtimeClient.Source.PROXY ||
-                    (rtStatus.feedAgeSeconds ?: 0) >
-                    dev.antigravity.fluidtransit.data.rt.RealtimeClient.STALE_SECONDS
-                )
-            androidx.compose.animation.AnimatedVisibility(visible = liveDegraded) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Spacer(Modifier.height(10.dp))
-                    LiveDownCapsule(
-                        backdrop = backdrop,
-                        status = rtStatus,
-                        onOpenDataStatus = onOpenDataStatus,
-                        offline = !online,
-                    )
-                }
-            }
-
-            // L'aggiornamento disponibile, nella stessa forma dell'avviso del
-            // live: e' un'app che non passa da uno store che aggiorna da solo,
-            // quindi se non lo dice qui non lo dice nessuno.
-            val update by app.updates.available.collectAsStateWithLifecycle()
-            val updateHidden by app.updates.capsuleDismissed.collectAsStateWithLifecycle()
-            androidx.compose.animation.AnimatedVisibility(visible = update != null && !updateHidden) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Spacer(Modifier.height(10.dp))
-                    update?.let { u ->
-                        UpdateCapsule(
-                            backdrop = backdrop,
-                            version = u.version,
-                            onInstall = { app.updates.install() },
-                            onDismiss = { app.updates.dismissCapsule() },
-                        )
-                    }
-                }
-            }
-        }
-
-        // --- lo stack in fondo: i due comandi d'angolo, poi "qui intorno" --
-        //
-        // In una colonna sola, e non piu' liberi di sovrapporsi.
-        //
-        // Erano tre cose ancorate in fondo che non si conoscevano: i due
-        // cerchi agli angoli a 14 punti dal fondo e la capsula "qui intorno"
-        // a 10, cioe' praticamente alla stessa altezza. La capsula e' larga
-        // quanto lo schermo, quindi li copriva: sulla mappa si vedevano due
-        // mezzelune spuntare da sotto un vetro, e toccarle non si poteva.
-        // Impilati, ognuno sa quanto spazio prende l'altro.
+        // --- lo stack in fondo: gruppo comandi di vetro + avvisi + "qui intorno" ---
         val reader = ready?.reader
         // I comandi della mappa servono quando si guarda la MAPPA.
         //
         // Sparivano gia' sotto i pannelli grandi, perche' si vedevano in
         // trasparenza dentro il vetro; ma la stessa cosa succedeva con la
-        // capsula di una linea, con la ricerca aperta e in navigazione — e
-        // in nessuno di quei momenti si cambia vista satellite.
-        val comandiVisibili = panel == null && !searchOpen && !plannerOpen && !navActive
+        // capsula di una linea, con la ricerca aperta, in navigazione e con
+        // Aria aperta — e in nessuno di quei momenti si cambia vista satellite.
+        val comandiVisibili = panel == null && !searchOpen && !plannerOpen && !navActive &&
+            !ariaState.isOpen && !ariaState.showsWhy
         // Dove si sta guardando, dentro o fuori dalla zona coperta.
         //
         // Cinque chilometri di perdono: il confine di una regione non e' un
         // rettangolo, e chi sta appena oltre merita la risposta normale — che
         // per una fermata a due passi dal confine e' anche quella giusta.
-        val fuoriArea by produceState(false, reader) {
+        val fuoriArea by produceState(false, reader, lifecycleOwner) {
             val r = reader
             if (r == null) {
                 value = false
                 return@produceState
             }
-            while (true) {
-                val p = dev.antigravity.fluidtransit.routing.Reference.point(
-                    controller.lastLocation(), controller.cameraCenter(),
-                )
-                value = p != null && !r.bounds.contains(p.first, p.second, 5_000.0)
-                kotlinx.coroutines.delay(2_000)
+            lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                while (true) {
+                    val p = dev.antigravity.fluidtransit.routing.Reference.point(
+                        controller.lastLocation(), controller.cameraCenter(),
+                    )
+                    value = p != null && !r.bounds.contains(p.first, p.second, 5_000.0)
+                    kotlinx.coroutines.delay(2_000)
+                }
             }
         }
         // In bussola l'icona del tasto GIRA col nord: e' l'unica bussola
@@ -2526,735 +2570,108 @@ fun MapScreen(
         } else {
             null
         }
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                // Prima di `navigationBarsPadding`, cosi' la misura comprende
-                // anche l'inserto di sistema: e' l'altezza vera di cio' che
-                // copre la mappa, ed e' quella che serve al logo.
-                .onSizeChanged { altezzaFondo = it.height }
-                .navigationBarsPadding(),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = comandiVisibili,
-                    enter = androidx.compose.animation.fadeIn(),
-                    exit = androidx.compose.animation.fadeOut(),
-                ) {
-                    MapCornerButton(
-                        icon = Icons.Rounded.Layers,
-                        contentDescription = if (mode == MapCatalog.MapMode.STREETS) {
-                            "Passa alla vista ibrida"
-                        } else {
-                            "Passa alla vista stradale"
-                        },
-                        backdrop = backdrop,
-                        onClick = {
-                            mode = if (mode == MapCatalog.MapMode.STREETS) {
-                                MapCatalog.MapMode.HYBRID
-                            } else {
-                                MapCatalog.MapMode.STREETS
-                            }
-                            mapPrefs.mode = mode
-                        },
-                        modifier = Modifier.padding(start = 14.dp),
-                    )
-                }
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = comandiVisibili,
-                    enter = androidx.compose.animation.fadeIn(),
-                    exit = androidx.compose.animation.fadeOut(),
-                ) {
-                    MapCornerButton(
-                        icon = when (follow) {
-                            FollowMode.FREE -> Icons.Rounded.LocationSearching
-                            FollowMode.FOLLOW -> Icons.Rounded.MyLocation
-                            FollowMode.COMPASS, FollowMode.NAV_CAMMINO -> Icons.Rounded.Explore
-                        },
-                        contentDescription = when (follow) {
-                            FollowMode.FREE -> "Centrati sulla mia posizione"
-                            FollowMode.FOLLOW -> "Passa alla bussola"
-                            FollowMode.COMPASS, FollowMode.NAV_CAMMINO ->
-                                "Torna alla vista normale"
-                        },
-                        backdrop = backdrop,
-                        iconRotation = { if (follow == FollowMode.COMPASS) -bearing else 0f },
-                        // Tre rami, non due: il permesso dell'app, la Posizione
-                        // di Android, e solo se ci sono tutt'e due il giro
-                        // delle inquadrature. Vedi `toccaPosizione`.
-                        onClick = { toccaPosizione(follow) },
-                        modifier = Modifier.padding(end = 14.dp),
-                    )
-                }
-            }
-            // Il primo avvio: la posizione spenta e la mappa su tutta la
-            // regione. Finche' non si e' abbastanza vicini perche' "qui
-            // intorno" voglia dire qualcosa, l'unica cosa utile da dire e'
-            // come farglielo sapere.
-            //
-            // Vale anche col permesso gia' dato e la Posizione di Android
-            // spenta: e' lo stesso schermo vuoto, e il mirino da solo non
-            // spiegava perche'. Cambia cosa si dice e dove porta il tocco.
-            androidx.compose.animation.AnimatedVisibility(
-                visible = comandiVisibili && !fuoriArea &&
-                    (!locationGranted || !serviceOn) &&
-                    cameraZoom < MapCatalog.NEARBY_MIN_ZOOM,
-                enter = androidx.compose.animation.fadeIn(),
-                exit = androidx.compose.animation.fadeOut(),
-            ) {
-                MapNoticeCapsule(
-                    icon = Icons.Rounded.NearMe,
-                    title = "Vedi cosa passa qui intorno",
-                    detail = if (!locationGranted) {
-                        "Tocca per attivare la posizione"
-                    } else {
-                        "Tocca per accendere la posizione del telefono"
-                    },
-                    iconTint = MaterialTheme.colorScheme.primary,
-                    backdrop = backdrop,
-                    // Da libero: se nel frattempo la Posizione si e' accesa
-                    // il tocco comincia a seguire, non cicla oltre.
-                    onClick = { toccaPosizione(FollowMode.FREE) },
-                    modifier = Modifier
-                        .padding(top = 10.dp)
-                        .padding(horizontal = FluidFloatingTabBarDefaults.HorizontalMargin),
-                )
-            }
-            // Fuori dalla Toscana non c'e' niente da dire sui bus.
-            //
-            // "Qui intorno non passa niente a breve" e' la frase di una notte
-            // tranquilla, e la si leggeva identica a mille chilometri dalla
-            // zona coperta: succede a chi installa l'app in vacanza, a chi
-            // scende dal treno fuori regione, e a chiunque apra l'emulatore,
-            // che nasce a Mountain View. Una mappa vuota che dice che non
-            // passa niente fa pensare che l'app sia rotta, invece di dire una
-            // cosa semplicissima.
-            androidx.compose.animation.AnimatedVisibility(
-                visible = comandiVisibili && fuoriArea,
-                enter = androidx.compose.animation.fadeIn(),
-                exit = androidx.compose.animation.fadeOut(),
-            ) {
-                MapNoticeCapsule(
-                    icon = Icons.Rounded.Info,
-                    title = "Qui non ci sono i nostri orari",
-                    detail = "Fluid Transit copre la Toscana",
-                    backdrop = backdrop,
-                    modifier = Modifier
-                        .padding(top = 10.dp)
-                        .padding(horizontal = FluidFloatingTabBarDefaults.HorizontalMargin),
-                )
-            }
-            // Ci sono orari nuovi e siamo sui dati mobili: l'app chiede prima di
-            // scaricarli, e la domanda stava solo in Stato dei dati, dove non
-            // la cerca nessuno. Qui la si vede, e toccandola ci si arriva.
-            val offertaOrari by app.bundleManager.updateOffer.collectAsStateWithLifecycle()
-            androidx.compose.animation.AnimatedVisibility(
-                visible = comandiVisibili && panel == null &&
-                    offertaOrari is dev.antigravity.fluidtransit.data.bundle.BundleManager.UpdateOffer.Offered,
-                enter = androidx.compose.animation.fadeIn(),
-                exit = androidx.compose.animation.fadeOut(),
-            ) {
-                MapNoticeCapsule(
-                    icon = Icons.Rounded.Info,
-                    title = "Ci sono orari nuovi da scaricare",
-                    detail = "Tocca per aggiornarli, anche sui dati mobili",
-                    backdrop = backdrop,
-                    onClick = onOpenDataStatus,
-                    modifier = Modifier
-                        .padding(top = 10.dp)
-                        .padding(horizontal = FluidFloatingTabBarDefaults.HorizontalMargin),
-                )
-            }
-            // Cosa passa qui intorno, dove la tab bar lascia spazio: si legge
-            // senza toccare niente, e toccandola si apre tutto.
-            androidx.compose.animation.AnimatedVisibility(
-                // Da lontano "qui intorno" non vuol dire niente.
-                //
-                // Al primo avvio, senza permesso della posizione, la mappa si
-                // apre su tutta la Toscana: il centro cade in campagna fra
-                // Siena e Colle, e la capsula mostrava le partenze di un paese
-                // a caso come se fossero le tue. Sotto lo zoom in cui si
-                // distinguono le strade, l'unica risposta onesta e' non
-                // rispondere: c'e' il mirino, ed e' li' accanto.
-                visible = comandiVisibili && !fuoriArea && reader != null &&
-                    nearbyBoard.computedAtEpoch != 0L &&
-                    cameraZoom >= MapCatalog.NEARBY_MIN_ZOOM,
-                enter = androidx.compose.animation.slideInVertically(initialOffsetY = { it / 3 }) +
-                    androidx.compose.animation.fadeIn(),
-                exit = androidx.compose.animation.slideOutVertically(targetOffsetY = { it / 3 }) +
-                    androidx.compose.animation.fadeOut(),
-            ) {
-                NearbyCapsule(
-                    board = nearbyBoard,
-                    backdrop = backdrop,
-                    onClick = { panel = Panel.Nearby },
-                    modifier = Modifier
-                        .padding(top = 10.dp)
-                        .padding(horizontal = FluidFloatingTabBarDefaults.HorizontalMargin),
-                )
-            }
-            Spacer(Modifier.height(FluidFloatingTabBarDefaults.ContentInset + 10.dp))
-        }
-
-        // --- l'unico pannello dal basso: fermata, linea, o linea ridotta ---
-        // Il passaggio fra i tre e' un morphing della stessa superficie di
-        // vetro; in modalita' linea il pannello prende il posto della tab bar.
-        val inRoutePanel = panel is Panel.RouteMini || panel is Panel.RouteFull ||
-            panel is Panel.TripMini || panel is Panel.TripFull
-        // In modalita' linea il pannello siede ESATTAMENTE dove sedeva la
-        // tab bar: stessi margini, e il mini anche la stessa altezza — cosi'
-        // il rimbalzo del congedo si legge come la capsula che ritorna.
-        val bottomPad by androidx.compose.animation.core.animateDpAsState(
-            targetValue = if (inRoutePanel) {
-                FluidFloatingTabBarDefaults.BottomMargin
-            } else {
-                FluidFloatingTabBarDefaults.ContentInset + 10.dp
-            },
-            label = "panelBottomPad",
-        )
-        // "Perche' questo numero", dichiarato qui e disegnato alla radice: si
-        // apre SUL numero toccato, non al centro dello schermo.
-        dev.antigravity.fluidtransit.ui.common.WhyThisNumberPortal(
-            link = app.realtime.link(),
-            row = whyRow,
-            nowEpoch = whyAt,
-            origin = { whyOrigin },
-            onDismiss = { whyRow = null },
-            onOpenDataStatus = onOpenDataStatus,
-            coverage = {
-                val r = ready?.reader
-                if (r == null) {
-                    null
+        val offertaOrari by app.bundleManager.updateOffer.collectAsStateWithLifecycle()
+        MapBottomChrome(
+            backdrop = backdrop,
+            comandiVisibili = comandiVisibili,
+            fuoriArea = fuoriArea,
+            locationGranted = locationGranted,
+            serviceOn = serviceOn,
+            cameraZoom = cameraZoom,
+            hasReader = reader != null,
+            showBundleOffer = panel == null &&
+                offertaOrari is dev.antigravity.fluidtransit.data.bundle.BundleManager.UpdateOffer.Offered,
+            mode = mode,
+            follow = follow,
+            iconRotation = { if (follow == FollowMode.COMPASS) -bearing else 0f },
+            nearbyBoard = nearbyBoard,
+            onToggleMode = {
+                mode = if (mode == MapCatalog.MapMode.STREETS) {
+                    MapCatalog.MapMode.HYBRID
                 } else {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                        dev.antigravity.fluidtransit.routing.Coverage
-                            .now(r, java.time.Instant.now(), app.departureBoards.live())
-                    }
+                    MapCatalog.MapMode.STREETS
                 }
+                mapPrefs.mode = mode
             },
+            // Tre rami, non due: il permesso dell'app, la Posizione di Android,
+            // e solo se ci sono tutt'e due il giro delle inquadrature.
+            onLocationClick = { toccaPosizione(follow) },
+            onRequestLocationFromNotice = { toccaPosizione(FollowMode.FREE) },
+            onOpenDataStatus = onOpenDataStatus,
+            onOpenNearby = { panel = Panel.Nearby },
+            onHeightChanged = { altezzaFondo = it },
+            modifier = Modifier.align(Alignment.BottomCenter),
         )
 
-        androidx.compose.animation.AnimatedVisibility(
-            visible = panel != null && reader != null,
-            enter = androidx.compose.animation.slideInVertically(initialOffsetY = { it / 3 }) +
-                androidx.compose.animation.fadeIn(),
-            exit = androidx.compose.animation.slideOutVertically(targetOffsetY = { it / 3 }) +
-                androidx.compose.animation.fadeOut(),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                // Quanto alto arriva il vetro: serve al logo di MapLibre, che
-                // altrimenti resta sotto e si legge in trasparenza dentro il
-                // pannello. Nella scheda "Qui intorno" finiva esattamente
-                // sopra la riga della provenienza: due scritte sovrapposte,
-                // una dell'app e una della mappa.
-                .onSizeChanged { altezzaPannello = it.height }
-                .navigationBarsPadding(),
-        ) {
-            val p = panel
-            if (p != null && reader != null) {
-                BackHandler {
-                    when (p) {
-                        is Panel.RouteFull -> panel = Panel.RouteMini(p.routeIndex)
-                        is Panel.TripFull -> panel = Panel.TripMini(p.ref)
-                        is Panel.JourneyDetail -> panel = Panel.Journeys(p.to)
-                        is Panel.Journeys -> panel = Panel.Place(p.to)
-                        else -> exitRouteMode()
-                    }
-                }
-                val isMini = p is Panel.RouteMini || p is Panel.TripMini
-                val imeInsets = WindowInsets.ime
-                val navInsets = WindowInsets.navigationBars
-                BottomGlassPanel(
-                    backdrop = backdrop,
-                    paneTitle = when (val p = panel) {
-                        is Panel.Stop -> "Fermata ${p.tap.name}"
-                        is Panel.RouteMini, is Panel.RouteFull -> "Linea"
-                        is Panel.TripMini, is Panel.TripFull -> "Corsa"
-                        is Panel.Place -> p.ref.name.ifEmpty { "Luogo" }
-                        Panel.Nearby -> "Qui intorno"
-                        is Panel.Journeys -> "Come arrivare a ${p.to.name}"
-                        is Panel.JourneyDetail -> "Il viaggio per ${p.to.name}"
-                        null -> null
-                    },
-                    shape = if (isMini) {
-                        dev.antigravity.fluidengine.ui.fluid.FluidCapsuleShape
-                    } else {
-                        dev.antigravity.fluidengine.ui.fluid.ContinuousCornerShape(
-                            dev.antigravity.fluidengine.ui.fluid.FluidRadius.Sheet,
-                        )
-                    },
-                    wholeSurfaceDrag = isMini,
-                    showGrabber = !isMini,
-                    // L'esteso si RIDUCE nel mini e il mini TORNA tab bar:
-                    // rimbalzo sul posto piu' trasformazione, mai lo
-                    // scivola-via-e-riappari segnalato come "roba strana".
-                    transformOnDismiss = p !is Panel.Stop && p !is Panel.Place,
-                    onDragExpand = when (p) {
-                        is Panel.RouteMini -> ({ panel = Panel.RouteFull(p.routeIndex) })
-                        is Panel.TripMini -> ({ panel = Panel.TripFull(p.ref) })
-                        else -> null
-                    },
-                    onDragDismiss = {
-                        when (p) {
-                            is Panel.RouteFull -> panel = Panel.RouteMini(p.routeIndex)
-                            is Panel.TripFull -> panel = Panel.TripMini(p.ref)
-                            is Panel.JourneyDetail -> panel = Panel.Journeys(p.to)
-                            is Panel.Journeys -> panel = Panel.Place(p.to)
-                            else -> exitRouteMode()
-                        }
-                    },
-                    modifier = Modifier
-                        .widthIn(max = PanelMaxWidth)
-                        .padding(horizontal = FluidFloatingTabBarDefaults.HorizontalMargin)
-                        .padding(bottom = bottomPad)
-                        // Mentre si scrive il nome di un posto il pannello
-                        // sale sopra la tastiera, tutto, senza cambiare le
-                        // sue misure: vedi PlacePanelContent.onEditing.
-                        .offset {
-                            if (p is Panel.Place && placeEditing) {
-                                val tastiera = imeInsets.getBottom(this)
-                                val barra = navInsets.getBottom(this)
-                                val sale = keyboardLift(
-                                    tastiera.toDp(), barra.toDp(), PLACE_PANEL_RESTING_MARGIN,
-                                )
-                                androidx.compose.ui.unit.IntOffset(0, -sale.roundToPx())
-                            } else {
-                                androidx.compose.ui.unit.IntOffset.Zero
-                            }
-                        },
-                ) {
-                    androidx.compose.animation.AnimatedContent(
-                        targetState = p,
-                        transitionSpec = {
-                            androidx.compose.animation.fadeIn() togetherWith
-                                androidx.compose.animation.fadeOut()
-                        },
-                        contentKey = { state ->
-                            when (state) {
-                                is Panel.Stop -> "stop-${state.tap.idHashHex}"
-                                is Panel.RouteMini -> "mini-${state.routeIndex}"
-                                is Panel.RouteFull -> "full-${state.routeIndex}"
-                                is Panel.TripMini -> "tmini-${state.ref.vehKey}"
-                                is Panel.TripFull -> "tfull-${state.ref.vehKey}"
-                                is Panel.Place -> "place-${state.ref.lat}-${state.ref.lon}"
-                                is Panel.Nearby -> "nearby"
-                                is Panel.Journeys -> "journeys-${state.to.lat}"
-                                is Panel.JourneyDetail -> "jdetail-${state.index}"
-                            }
-                        },
-                        label = "panelContent",
-                    ) { state ->
-                        when (state) {
-                            is Panel.Stop -> Column {
-                                val favVersion by app.favorites.version.collectAsStateWithLifecycle()
-                                val isFav = remember(favVersion, state.tap.idHashHex) {
-                                    app.favorites.isStopFavorite(state.tap.idHashHex)
-                                }
-                                StopPanelContent(
-                                    app = app,
-                                    reader = reader,
-                                    stopIdHashHex = state.tap.idHashHex,
-                                    fallbackName = state.tap.name,
-                                    onStartHere = {
-                                        val hash = state.tap.idHashHex.toULongOrNull(16)?.toLong()
-                                        val s = hash?.let { reader.findStopByIdHash(it) } ?: -1
-                                        if (s >= 0) {
-                                            originRef = PlaceRef(
-                                                reader.stopName(s), "Fermata",
-                                                reader.stopLat(s), reader.stopLon(s),
-                                            )
-                                            openPlanner()
-                                            if (destRef != null) runPlanner()
-                                        }
-                                    },
-                                    onDismiss = { panel = null },
-                                    onRouteTap = ::showRoute,
-                                    alerts = avvisiDiFermata.rows,
-                                    alertsNote = avvisiDiFermata.staleNote,
-                                    onOpenAlerts = onOpenAlerts,
-                                    onWhyTap = { r, rect ->
-                                        whyRow = r
-                                        whyOrigin = rect
-                                        whyAt = java.time.Instant.now().epochSecond
-                                    },
-                                    backdrop = backdrop,
-                                    isFavorite = isFav,
-                                    onToggleFavorite = {
-                                        app.favorites.toggleStop(state.tap.idHashHex, state.tap.name)
-                                    },
-                                    onFlyToBus = { tripIdx ->
-                                        val meta = resolved?.vehicleByTrip?.get(tripIdx)
-                                            ?.let { vk -> resolved?.busMetaByKey?.get(vk) }
-                                        if (meta != null) {
-                                            showTrip(
-                                                TripRef(
-                                                    meta.vehKey, meta.tripHash, meta.routeHash,
-                                                    meta.tripIndex, meta.routeIndex,
-                                                ),
-                                                focus = meta.lat to meta.lon,
-                                            )
-                                        }
-                                    },
-                                )
-                            }
-
-                            is Panel.RouteMini -> Column(
-                                modifier = Modifier.clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClickLabel = "Espandi la scheda della linea",
-                                    onClick = { panel = Panel.RouteFull(state.routeIndex) },
-                                ),
-                            ) {
-                                val info = routeInfo
-                                if (info != null && info.routeIndex == state.routeIndex) {
-                                    RouteMiniContent(info, routeDirection)
-                                } else if (routeFailedFor == state.routeIndex) {
-                                    PanelFailed("Non sono riuscito a leggere questa linea.") {
-                                        routeRetry++
-                                    }
-                                } else {
-                                    PanelLoading("Leggo la linea\u2026", compact = true)
-                                }
-                            }
-
-                            is Panel.RouteFull -> Column {
-                                val info = routeInfo
-                                if (info != null && info.routeIndex == state.routeIndex) {
-                                    val routeHashHex = remember(state.routeIndex) {
-                                        java.lang.Long.toHexString(reader.routeIdHash(state.routeIndex))
-                                    }
-                                    val favVersion by app.favorites.version.collectAsStateWithLifecycle()
-                                    val isFav = remember(favVersion, routeHashHex) {
-                                        app.favorites.isRouteFavorite(routeHashHex)
-                                    }
-                                    RouteFullContent(
-                                        info = info,
-                                        direction = routeDirection,
-                                        onDirectionChange = { routeDirection = it },
-                                        onStopTap = { stopRef ->
-                                            controller.exitRouteMode()
-                                            controller.flyTo(stopRef.lat, stopRef.lon, 16.2)
-                                            panel = Panel.Stop(
-                                                StopTap(stopRef.idHashHex, stopRef.name),
-                                            )
-                                        },
-                                        isFavorite = isFav,
-                                        onToggleFavorite = {
-                                            app.favorites.toggleRoute(
-                                                routeHashHex, info.shortName, info.colorRgb,
-                                            )
-                                        },
-                                        onDismiss = ::exitRouteMode,
-                                        alerts = avvisiDiLinea.rows,
-                                        alertsNote = avvisiDiLinea.staleNote,
-                                        onOpenAlerts = onOpenAlerts,
-                                    )
-                                } else if (routeFailedFor == state.routeIndex) {
-                                    PanelFailed("Non sono riuscito a leggere questa linea.") {
-                                        routeRetry++
-                                    }
-                                } else {
-                                    PanelLoading("Leggo la linea\u2026")
-                                }
-                            }
-
-                            is Panel.TripMini -> Column(
-                                modifier = Modifier.clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClickLabel = "Espandi la scheda della corsa",
-                                    onClick = { panel = Panel.TripFull(state.ref) },
-                                ),
-                            ) {
-                                val info = tripInfo
-                                if (info != null && info.ref.vehKey == state.ref.vehKey) {
-                                    TripMiniContent(info)
-                                } else if (tripFailedFor == state.ref.vehKey) {
-                                    PanelFailed("Non sono riuscito a leggere questa corsa.") {
-                                        tripRetry++
-                                    }
-                                } else {
-                                    PanelLoading("Leggo la corsa\u2026", compact = true)
-                                }
-                            }
-
-                            is Panel.TripFull -> Column {
-                                val info = tripInfo
-                                // Il battito comune, per far invecchiare l'eta'
-                                // della posizione fra un poll e l'altro.
-                                val battito = remember {
-                                    dev.antigravity.fluidtransit.data.time.UiClock.ticks()
-                                }
-                                val adesso by battito.collectAsStateWithLifecycle(
-                                    initialValue = Instant.now().epochSecond,
-                                )
-                                if (info != null && info.ref.vehKey == state.ref.vehKey) {
-                                    val meta = resolved?.busMetaByKey?.get(state.ref.vehKey)
-                                    // La guardia GPS decisa in Fase 2: pulsante solo se la
-                                    // posizione e' coerente col mezzo; GPS spento = via libera.
-                                    val guard = if (meta == null || info.ref.tripIndex < 0) {
-                                        null
-                                    } else {
-                                        val loc = controller.lastLocation()
-                                        when {
-                                            loc == null -> "ok"
-                                            dev.antigravity.fluidtransit.routing.BundleReader.haversine(
-                                                loc.first, loc.second, meta.lat, meta.lon,
-                                            ) <= 300.0 -> "ok"
-
-                                            else -> "far"
-                                        }
-                                    }
-                                    TripFullContent(
-                                        info = info,
-                                        // L'eta' del rilevamento ADESSO, non
-                                        // quella dell'ultimo snapshot: da
-                                        // quando e' stato risolto e' passato
-                                        // altro tempo, e se il feed si e'
-                                        // fermato la scheda diceva "40 s fa"
-                                        // per venti minuti. -1 resta ignota.
-                                        fixAgeSec = meta?.fixAgeSec
-                                            ?.takeIf { it >= 0 }
-                                            ?.let { alRisolvere ->
-                                                val passati = if (resolvedAtSec > 0L) {
-                                                    (adesso - resolvedAtSec).coerceAtLeast(0L)
-                                                } else {
-                                                    0L
-                                                }
-                                                (alRisolvere + passati)
-                                                    .coerceAtMost(Int.MAX_VALUE.toLong())
-                                                    .toInt()
-                                            } ?: meta?.fixAgeSec,
-                                        onStopTap = { stop ->
-                                            exitRouteMode()
-                                            controller.flyTo(stop.lat, stop.lon, 16.2)
-                                            panel = Panel.Stop(
-                                                StopTap(stop.idHashHex, stop.name),
-                                            )
-                                        },
-                                        backdrop = backdrop,
-                                        boardGuard = guard,
-                                        onBoardBus = {
-                                            val delay = resolved?.delayByTrip
-                                                ?.get(info.ref.tripIndex) ?: 0
-                                            val plan = buildBusNavPlan(
-                                                reader, info.ref.tripIndex, delay,
-                                                app.departureBoards.live(),
-                                            )
-                                            if (plan != null) {
-                                                avviaNavigazione(plan)
-                                                panel = null
-                                            } else {
-                                                // Il piano non si costruisce quando la
-                                                // corsa non ha piu' un "dopo" dove
-                                                // scendere. Il tasto pero' c'era lo
-                                                // stesso, e il tocco non faceva niente
-                                                // — lo stesso difetto del mirino della
-                                                // posizione, sullo stesso schermo.
-                                                scope.launch {
-                                                    notifications?.show(
-                                                        dev.antigravity.fluidengine.ui.fluid
-                                                            .FluidNotification(
-                                                                id = "corsa-finita",
-                                                                title = "Questa corsa e' finita",
-                                                                message = "L'ultima fermata e' gia' " +
-                                                                    "passata: non c'e' piu' un pezzo " +
-                                                                    "di viaggio da seguire.",
-                                                                tone = dev.antigravity.fluidengine
-                                                                    .ui.fluid
-                                                                    .FluidNotificationTone.Info,
-                                                            ),
-                                                    )
-                                                }
-                                            }
-                                        },
-                                        onDismiss = ::exitRouteMode,
-                                        alerts = avvisiDiCorsa.rows,
-                                        alertsNote = avvisiDiCorsa.staleNote,
-                                        onOpenAlerts = onOpenAlerts,
-                                    )
-                                } else if (tripFailedFor == state.ref.vehKey) {
-                                    PanelFailed("Non sono riuscito a leggere questa corsa.") {
-                                        tripRetry++
-                                    }
-                                } else {
-                                    PanelLoading("Leggo la corsa\u2026")
-                                }
-                            }
-
-                            is Panel.Nearby -> Column {
-                                NearbyPanelContent(
-                                    board = nearbyBoard,
-                                    onDismiss = { panel = null },
-                                    onRouteTap = ::showRoute,
-                                    // Da dove si guarda: dov'e' la persona,
-                                    // o il centro della mappa se il GPS e'
-                                    // spento. La stessa regola della ricerca.
-                                    distanceOf = { stop ->
-                                        val r = ready?.reader
-                                        val da = controller.lastLocation()
-                                            ?: controller.cameraCenter()
-                                        if (r == null || da == null || stop < 0) {
-                                            null
-                                        } else {
-                                            dev.antigravity.fluidtransit.routing.BundleReader
-                                                .haversine(
-                                                    da.first, da.second,
-                                                    r.stopLat(stop), r.stopLon(stop),
-                                                )
-                                        }
-                                    },
-                                    onWhyTap = { r, rect ->
-                                        whyRow = r
-                                        whyOrigin = rect
-                                        whyAt = java.time.Instant.now().epochSecond
-                                    },
-                                    onStopTap = { stopIndex ->
-                                        // Dalla riga si va alla fermata: e' la
-                                        // continuazione naturale di "cosa passa
-                                        // qui intorno" quando una delle risposte
-                                        // interessa davvero.
-                                        panel = Panel.Stop(
-                                            StopTap(
-                                                java.lang.Long.toHexString(
-                                                    reader.stopIdHash(stopIndex),
-                                                ),
-                                                reader.stopName(stopIndex),
-                                            ),
-                                        )
-                                        controller.flyTo(
-                                            reader.stopLat(stopIndex),
-                                            reader.stopLon(stopIndex),
-                                            16.0,
-                                        )
-                                    },
-                                )
-                            }
-
-                            is Panel.Place -> Column {
-                                PlacePanelContent(
-                                    ref = state.ref,
-                                    backdrop = backdrop,
-                                    onEditing = { placeEditing = it },
-                                    onDismiss = { exitRouteMode() },
-                                    onGo = { goToPlace(state.ref) },
-                                    onStartHere = {
-                                        // Questo punto diventa la partenza:
-                                        // dal tieni-premuto, da un posto
-                                        // salvato o da un risultato di
-                                        // ricerca, indifferentemente.
-                                        originRef = state.ref
-                                        controller.clearPlaceMarker()
-                                        openPlanner()
-                                        if (destRef != null) runPlanner()
-                                    },
-                                    onSave = { label ->
-                                        app.savedPlaces.add(label, state.ref.lat, state.ref.lon)
-                                        savedVersion++
-                                        val id = app.savedPlaces.load()
-                                            .firstOrNull { it.label.equals(label.trim(), true) }?.id
-                                        panel = Panel.Place(
-                                            PlaceRef(label.trim(), state.ref.name, state.ref.lat, state.ref.lon, id),
-                                        )
-                                    },
-                                    onRemoveSaved = state.ref.savedId?.let { id ->
-                                        {
-                                            app.savedPlaces.remove(id)
-                                            savedVersion++
-                                            exitRouteMode()
-                                        }
-                                    },
-                                )
-                            }
-
-                            is Panel.Journeys -> Column {
-                                JourneysContent(
-                                    toName = state.to.name,
-                                    journeys = journeys,
-                                    failed = journeysFailed,
-                                    searching = journeysSearching,
-                                    samePlace = journeyOrigin?.let { (lat, lon) ->
-                                        dev.antigravity.fluidtransit.routing.BundleReader
-                                            .haversine(lat, lon, state.to.lat, state.to.lon) <
-                                            SAME_PLACE_M
-                                    } ?: false,
-                                    fromLabel = journeyFrom,
-                                    fromMapCenter = partenzaDalCentro,
-                                    onUseLocation = if (partenzaDalCentro) {
-                                        { toccaPosizione(FollowMode.FREE) }
-                                    } else {
-                                        null
-                                    },
-                                    timeLabel = remember(journeyTimeMode, journeyTimeEpoch) {
-                                        dev.antigravity.fluidtransit.routing.Times.journeyTimeLabel(
-                                            journeyTimeMode, journeyTimeEpoch,
-                                            Instant.now().epochSecond,
-                                        )
-                                    },
-                                    backdrop = backdrop,
-                                    onTimeTap = { showTimeDialog = true },
-                                    onPick = { i -> panel = Panel.JourneyDetail(state.to, i) },
-                                    onDismiss = { panel = Panel.Place(state.to) },
-                                )
-                            }
-
-                            is Panel.JourneyDetail -> Column {
-                                val j = journeys?.getOrNull(state.index)
-                                if (j != null) {
-                                    JourneyDetailContent(
-                                        j = j,
-                                        toName = state.to.name,
-                                        onDismiss = { panel = Panel.Journeys(state.to) },
-                                        backdrop = backdrop,
-                                        alerts = avvisiDiViaggio.rows,
-                                        alertsNote = avvisiDiViaggio.staleNote,
-                                        onOpenAlerts = onOpenAlerts,
-                                        onStart = {
-                                            val plan = buildNavPlan(reader, j.raw, state.to.name)
-                                            avviaNavigazione(plan)
-                                            panel = null
-                                        },
-                                        // Una routine salva la partenza per sempre: il centro
-                                        // della mappa, al primo avvio, e' la campagna fra
-                                        // Siena e Colle, e la routine "Esci alle 8" partirebbe
-                                        // da li'. Senza una partenza vera il modulo non c'e'.
-                                        onCreateRoutine = { days: Set<Int>, anchor: String, minutes: Int ->
-                                            val from = journeyOrigin
-                                            if (from != null) {
-                                                val routine =
-                                                    dev.antigravity.fluidtransit.data.routines.Routines.Routine(
-                                                        id = System.currentTimeMillis(),
-                                                        label = "→ ${state.to.name}",
-                                                        fromLat = from.first,
-                                                        fromLon = from.second,
-                                                        toLat = state.to.lat,
-                                                        toLon = state.to.lon,
-                                                        toName = state.to.name,
-                                                        days = days,
-                                                        anchor = anchor,
-                                                        anchorMinutes = minutes,
-                                                        enabled = true,
-                                                    )
-                                                app.routines.add(routine)
-                                                dev.antigravity.fluidtransit.data.routines.RoutineScheduler
-                                                    .scheduleNextCompute(context, routine)
-                                                chiediNotifiche(NotifMotivo.ROUTINE)
-                                            }
-                                        }.takeIf { !partenzaDalCentro },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        // --- l'unico pannello dal basso e il pop-up "Perche' questo numero" ---
+        MapBottomPanels(
+            app = app,
+            backdrop = backdrop,
+            controller = controller,
+            reader = reader,
+            panel = panel,
+            placeEditing = placeEditing,
+            routeInfo = routeInfo,
+            routeDirection = routeDirection,
+            routeFailedFor = routeFailedFor,
+            tripInfo = tripInfo,
+            tripFailedFor = tripFailedFor,
+            resolved = resolved,
+            resolvedAtSec = resolvedAtSec,
+            nearbyBoard = nearbyBoard,
+            journeys = journeys,
+            journeysFailed = journeysFailed,
+            journeysSearching = journeysSearching,
+            journeyOrigin = journeyOrigin,
+            journeyFrom = journeyFrom,
+            partenzaDalCentro = partenzaDalCentro,
+            journeyTimeMode = journeyTimeMode,
+            journeyTimeEpoch = journeyTimeEpoch,
+            avvisiDiFermata = avvisiDiFermata,
+            avvisiDiLinea = avvisiDiLinea,
+            avvisiDiCorsa = avvisiDiCorsa,
+            avvisiDiViaggio = avvisiDiViaggio,
+            whyRow = whyRow,
+            whyAt = whyAt,
+            whyOrigin = whyOrigin,
+            scope = scope,
+            notifications = notifications,
+            onSetPanel = { panel = it },
+            onExitRouteMode = ::exitRouteMode,
+            onPlaceEditingChange = { placeEditing = it },
+            onPanelHeightChanged = { altezzaPannello = it },
+            onRouteDirectionChange = { routeDirection = it },
+            onRouteRetry = { routeRetry++ },
+            onTripRetry = { tripRetry++ },
+            onShowRoute = ::showRoute,
+            onShowTrip = ::showTrip,
+            onStartFromPlace = { ref ->
+                originRef = ref
+                openPlanner()
+                if (destRef != null) runPlanner()
+            },
+            onGoToPlace = ::goToPlace,
+            onUseLocation = { toccaPosizione(FollowMode.FREE) },
+            onOpenTimeDialog = { showTimeDialog = true },
+            onStartNav = ::avviaNavigazione,
+            onCreateRoutine = { routine, summary ->
+                app.routines.add(routine)
+                dev.antigravity.fluidtransit.data.routines.RoutineScheduler
+                    .scheduleNextCompute(context, routine)
+                chiediNotifiche(NotifMotivo.ROUTINE)
+                confirmationTitle = "Routine creata"
+                confirmationSubtitle = summary
+            },
+            onWhyTap = { r, rect ->
+                whyRow = r
+                whyOrigin = rect
+                whyAt = Instant.now().epochSecond
+            },
+            onDismissWhy = { whyRow = null },
+            onOpenAlerts = onOpenAlerts,
+            onOpenDataStatus = onOpenDataStatus,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
 
         // --- la navigazione: si prende lo schermo mentre viaggi ------------
         //
@@ -3263,7 +2680,6 @@ fun MapScreen(
         // arrivo — non li leggeva nessun composable: finivano solo nella
         // notifica. Adesso la card nasce aperta e si riduce a capsula
         // quando si vuole guardare la mappa.
-        val navPlan by app.navigation.plan.collectAsStateWithLifecycle()
         if (panel == null) {
             NavOverlay(
                 state = navState,
@@ -3291,69 +2707,131 @@ fun MapScreen(
             )
         }
 
-        // Torna a seguire il viaggio.
+        // In navigazione la testata di ricerca sparisce: la goccia di Aria e
+        // il tasto «Torna a seguire il viaggio» siedono insieme in alto a destra.
         //
         // In navigazione il mirino sparisce insieme al resto dei comandi, e
         // finche' non c'e' stato questo tasto l'unico modo di guardare
         // avanti sul percorso era terminare il viaggio: la mappa si poteva
         // spanare, ma il tracking se la riprendeva subito.
-        androidx.compose.animation.AnimatedVisibility(
-            // Solo mentre c'e' qualcosa da seguire: arrivati, o persi, il
-            // tasto compariva e non faceva niente.
-            visible = navActive && navManuale &&
-                navState?.phase.let { it == "walk" || it == "wait" || it == "ride" },
-            enter = androidx.compose.animation.fadeIn(),
-            exit = androidx.compose.animation.fadeOut(),
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .statusBarsPadding()
-                .padding(14.dp),
-        ) {
-            MapCornerButton(
-                icon = Icons.Rounded.Explore,
-                contentDescription = "Torna a seguire il viaggio",
-                backdrop = backdrop,
-                onClick = { navManuale = false },
-            )
-        }
-
-        // --- l'assistente: un pannello appoggiato in basso, non un dialogo.
-        // La mappa resta viva sopra e sotto, e mentre lui cerca una linea si
-        // vedono i bus muoversi — che e' il momento in cui uno vuole
-        // guardarli.
-        if (assistantOpen) {
-            Box(
+        if (navActive) {
+            Row(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(horizontal = FluidFloatingTabBarDefaults.HorizontalMargin)
-                    .padding(bottom = FluidFloatingTabBarDefaults.BottomMargin),
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                dev.antigravity.fluidtransit.ui.assistant.AssistantOverlay(
-                    app = app,
+                androidx.compose.animation.AnimatedVisibility(
+                    // Solo mentre c'e' qualcosa da seguire: arrivati, o persi, il
+                    // tasto compariva e non faceva niente.
+                    visible = navManuale &&
+                        navState?.phase.let { it == "walk" || it == "wait" || it == "ride" },
+                    enter = androidx.compose.animation.fadeIn(),
+                    exit = androidx.compose.animation.fadeOut(),
+                ) {
+                    MapCornerButton(
+                        icon = FluidIcons.Explore,
+                        contentDescription = "Torna a seguire il viaggio",
+                        backdrop = backdrop,
+                        onClick = { navManuale = false },
+                    )
+                }
+                FluidAskAriaHome(
+                    state = ariaState,
                     backdrop = backdrop,
-                    startMode = assistantMode,
-                    initialQuestion = assistantQuestion,
-                    onPlace = { name ->
-                        // Il chip apre il posto con la stessa ricerca della
-                        // barra: un solo criterio, una sola risposta.
-                        val hit = app.assistantBridge.findStops(name, 1).firstOrNull()
-                        if (hit != null) {
-                            assistantOpen = false
-                            panel = Panel.Stop(StopTap(hit.idHashHex, hit.name))
-                            controller.flyTo(hit.lat, hit.lon, 16.0)
-                        } else {
-                            query = name
-                            assistantOpen = false
-                            searchOpen = true
-                        }
-                    },
-                    onClose = { assistantOpen = false },
+                    strings = ariaStrings,
+                    unavailable = ariaUnavailable,
                 )
             }
-            BackHandler { assistantOpen = false }
         }
 
+        // --- «Chiedi ad Aria» (FluidAskAria, sempre montata anche a goccia spenta
+        // cosi' puo' disegnare la riga del perche' e il tasto di PampAI). La mappa
+        // resta viva sopra e sotto mentre Aria consulta gli strumenti di Fluid Transit.
+        FluidAskAria(
+            state = ariaState,
+            turn = ariaTurn,
+            backdrop = backdrop,
+            onSend = { request ->
+                val pageToSend = if (hasConsentResendPage) {
+                    val preserved = consentResendPage
+                    hasConsentResendPage = false
+                    consentResendPage = null
+                    preserved
+                } else {
+                    currentAriaPage.takeIf { includeAriaPage }
+                }
+                app.ariaController.ask(
+                    request = request,
+                    page = pageToSend,
+                )
+            },
+            onStop = { app.ariaController.stop() },
+            onRetry = if (ariaTurn?.retryable == true) {
+                {
+                    app.ariaController.retry(
+                        includePage = includeAriaPage,
+                        fallbackPage = currentAriaPage,
+                    )
+                }
+            } else {
+                null
+            },
+            onClose = { app.ariaController.forget() },
+            onNewChat = { app.ariaController.forget() },
+            suggestions = ariaSuggestions,
+            onAdd = ariaPage?.let { { showWhatAriaSees = true } },
+            onVoice = { launchSystemMic(forAria = true) },
+            tray = ariaPage?.let { page ->
+                {
+                    FluidComposerPagePill(
+                        title = page.title,
+                        included = includeAriaPage,
+                        onIncludedChange = { includeAriaPage = it },
+                        onShowContents = { showWhatAriaSees = true },
+                        strings = pageContextStrings,
+                    )
+                }
+            },
+            onCopy = ariaTurn?.answer?.takeIf { it.isNotBlank() }?.let { answer ->
+                {
+                    fluidCopyToClipboard(
+                        context = context,
+                        text = answer,
+                        label = "Aria",
+                        confirmation = "Risposta copiata",
+                    )
+                }
+            },
+            onContinue = if (ariaLastChatId != null && ariaTurn?.finished == true && ariaTurn?.error == null) {
+                {
+                    app.ariaController.openContinue(
+                        onStartActivityForResult = { intent ->
+                            runCatching { ariaChatLauncher.launch(intent) }.isSuccess
+                        },
+                    )
+                }
+            } else {
+                null
+            },
+            strings = ariaStrings,
+        )
+
+        // Conferma a tutto schermo R35 sopra la mappa (ultimo figlio del FluidSweepHost).
+        FluidFullScreenConfirmation(
+            visible = confirmationTitle != null,
+            title = confirmationTitle.orEmpty(),
+            subtitle = confirmationSubtitle,
+            preset = FluidConfirmationPreset.Success,
+            onDismiss = {
+                confirmationTitle = null
+                confirmationSubtitle = null
+            },
+            sweepController = sweepController,
+            backdrop = backdrop,
+        )
     }
 }
 

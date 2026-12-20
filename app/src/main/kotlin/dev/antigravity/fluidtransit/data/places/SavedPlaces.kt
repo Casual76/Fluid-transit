@@ -93,14 +93,19 @@ class SavedPlaces(private val file: File) {
         }
     }
 
-    /** Sostituisce tutti i posti locali senza emettere mutazioni verso engine-sync. */
+    /** Sostituisce tutti i posti locali senza emettere mutazioni verso engine-sync. Falso se non si e' salvato. */
     @Synchronized
-    fun replaceAll(entries: List<Entry>) {
-        write(entries)
-    }
+    fun replaceAll(entries: List<Entry>): Boolean = write(entries)
 
     @Synchronized
     fun clear(): Boolean = write(emptyList())
+
+    /**
+     * Come [clear], ma se il disco e' pieno e il file vuoto non si scrive toglie il file: cancellare
+     * riesce anche li'. Per l'uscita da remoto, che non ha un secondo tentativo.
+     */
+    @Synchronized
+    fun wipe(): Boolean = clear() || (file.delete() || !file.exists()).also { version.value++ }
 
     private fun write(entries: List<Entry>): Boolean {
         val scritto = runCatching {

@@ -118,15 +118,20 @@ class Favorites(private val file: File) {
     /**
      * Sostituisce l'intero elenco senza generare mutazioni verso la sincronizzazione
      * (usato per applicare lo stato remoto di engine-sync, ripristinare un backup o
-     * pulire le copie locali su uscita da remoto `onWiped`).
+     * pulire le copie locali su uscita da remoto `onWiped`). Falso se non si e' salvato.
      */
     @Synchronized
-    fun replaceAll(stops: List<Stop>, routes: List<Route>) {
-        write(stops, routes)
-    }
+    fun replaceAll(stops: List<Stop>, routes: List<Route>): Boolean = write(stops, routes)
 
     @Synchronized
     fun clear(): Boolean = write(emptyList(), emptyList())
+
+    /**
+     * Come [clear], ma se il disco e' pieno e il file vuoto non si scrive toglie il file: cancellare
+     * riesce anche li'. Per l'uscita da remoto, che non ha un secondo tentativo.
+     */
+    @Synchronized
+    fun wipe(): Boolean = clear() || (file.delete() || !file.exists()).also { cache = null; version.value++ }
 
     private fun load(): Pair<List<Stop>, List<Route>> =
         cache ?: synchronized(this) {

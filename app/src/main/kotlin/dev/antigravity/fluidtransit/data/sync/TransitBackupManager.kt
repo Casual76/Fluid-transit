@@ -7,7 +7,6 @@ import dev.antigravity.fluidengine.account.KeyPurpose
 import dev.antigravity.fluidengine.account.TokenResult
 import dev.antigravity.fluidengine.account.backup.BackupPackage
 import dev.antigravity.fluidengine.account.backup.PampaBackupFormat
-import dev.antigravity.fluidengine.account.backup.PampaBackupSource
 import dev.antigravity.fluidengine.account.crypto.PampaBase64
 import dev.antigravity.fluidengine.account.crypto.PampaCryptoException
 import dev.antigravity.fluidengine.sync.SyncFailure
@@ -44,7 +43,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
  */
 class TransitBackupManager(
     private val gateway: TransitAccountGateway,
-    private val source: PampaBackupSource,
+    private val source: TransitBackupSource,
     private val syncCoordinator: TransitSyncCoordinator,
     private val appVersion: String,
     private val fingerprintFile: File,
@@ -294,8 +293,11 @@ class TransitBackupManager(
             // accoda le rimozioni anche per gli elementi arrivati dal relay.
             val applied = syncCoordinator.restoreUnderLock(
                 expectedAccountId = accountId,
-                applyBackup = { source.restore(opened) },
-                afterRestore = afterRestore,
+                applyBackup = { source.restoreStores(opened) },
+                afterRestore = {
+                    source.restorePreferences(opened)
+                    afterRestore()
+                },
             )
             if (!applied) return@withContext RestoreOutcome.SignedOut
             val fp = "$accountId|${keys.current}|" + PampaBase64.encode(PampaBackupFormat.fingerprint(opened))
@@ -306,6 +308,8 @@ class TransitBackupManager(
         } catch (e: SyncRelayException) {
             if (e.failure == SyncFailure.Offline) RestoreOutcome.Offline
             else RestoreOutcome.Failed("errore_sincronizzazione")
+        } catch (_: LocalStoreWriteException) {
+            RestoreOutcome.Failed("archivio_non_salvato")
         } catch (_: IOException) {
             RestoreOutcome.Offline
         } catch (_: Exception) {

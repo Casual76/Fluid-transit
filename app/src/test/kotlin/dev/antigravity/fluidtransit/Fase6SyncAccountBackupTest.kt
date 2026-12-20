@@ -10,6 +10,7 @@ import dev.antigravity.fluidengine.account.Place
 import dev.antigravity.fluidengine.account.PlacesAccess
 import dev.antigravity.fluidengine.account.PlacesResult
 import dev.antigravity.fluidengine.account.TokenResult
+import dev.antigravity.fluidengine.account.backup.BackupFile
 import dev.antigravity.fluidengine.account.backup.BackupPackage
 import dev.antigravity.fluidengine.account.backup.PampaBackupFormat
 import dev.antigravity.fluidengine.foundation.SyncState
@@ -40,6 +41,7 @@ import dev.antigravity.fluidtransit.data.favorites.Favorites
 import dev.antigravity.fluidtransit.data.nav.TravelMode
 import dev.antigravity.fluidtransit.data.places.SavedPlaces
 import dev.antigravity.fluidtransit.data.routines.Routines
+import dev.antigravity.fluidtransit.data.sync.LocalStoreWriteException
 import dev.antigravity.fluidtransit.data.sync.PampaAppSyncRelay
 import dev.antigravity.fluidtransit.data.sync.PampaAppSyncSealer
 import dev.antigravity.fluidtransit.data.sync.TransitBackupManager
@@ -1238,6 +1240,233 @@ class Fase6SyncAccountBackupTest {
             assertTrue(dev.periodicWorkScheduled.value)
         } finally {
             dev.close()
+        }
+    }
+
+    /** Il processo che muore: un `Error` non lo raccoglie nessuno dei rimedi del coordinatore. */
+    private class ProcessDeath : Error("processo ucciso")
+
+    private fun backupWith(stopName: String, placeLabel: String): BackupPackage = BackupPackage(
+        app = "dev.antigravity.fluidtransit",
+        appVersion = "2.0.0",
+        schema = TransitBackupSource.SCHEMA_VERSION,
+        createdAt = 1_700_000_000_000L,
+        files = listOf(
+            BackupFile(
+                TransitBackupSource.FILE_FAVORITES,
+                """{"stops":[{"h":"bb02","n":"$stopName"}],"routes":[]}""".toByteArray(),
+            ),
+            BackupFile(
+                TransitBackupSource.FILE_PLACES,
+                """[{"id":7,"label":"$placeLabel","lat":43.1,"lon":11.1}]""".toByteArray(),
+            ),
+        ),
+    )
+
+    private fun sourceOf(dev: DeviceRig) = TransitBackupSource(
+        favorites = dev.favorites,
+        savedPlaces = dev.savedPlaces,
+        routines = dev.routines,
+        readTravelMode = { TravelMode.BILANCIATO },
+        writeTravelMode = {},
+    )
+
+    @Test
+    fun `un ripristino che non si salva fallisce e lascia tutto come prima`() = runBlocking {
+        val dir = tempDir("ft-restore-full")
+        val relay = MemorySyncRelay()
+        val store = InMemorySyncStore()
+        val gw = FakeAccountGateway(
+            initialState = AccountState.SignedIn(profileA),
+            appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyEpoch1)),
+        )
+        val ownerFile = File(dir, TransitSyncCoordinator.SYNC_OWNER_FILE)
+        val dev = DeviceRig(dir, "full", gw, FakeSyncRelay(relay), CoroutineScope(SupervisorJob() + Dispatchers.IO), store)
+        try {
+            dev.favorites.toggleStop("aa01", "Prima")
+            dev.savedPlaces.add("Casa", 43.7, 11.2)
+            assertNull(dev.coordinator.syncNow()!!.failure)
+
+            // Prima i posti, poi il segno del proprietario: i preferiti si sono gia' salvati in tutti e due.
+            for (blockedName in listOf("saved-places.json", TransitSyncCoordinator.SYNC_OWNER_FILE)) {
+                val blocked = File(dir, "$blockedName.part").apply { mkdir() }
+                File(blocked, "occupato").writeText("x")
+                var afterRestore = false
+                val result = runCatching {
+                    dev.coordinator.restoreUnderLock(
+                        expectedAccountId = profileA.id,
+                        applyBackup = { sourceOf(dev).restore(backupWith("Dal backup", "Nonna")) },
+                        afterRestore = { afterRestore = true },
+                    )
+                }
+                assertTrue("$blockedName: ${result.exceptionOrNull()}", result.exceptionOrNull() is LocalStoreWriteException)
+                assertFalse(afterRestore)
+                assertEquals("annullato subito, non al giro dopo", listOf("Prima"), dev.favorites.stops().map { it.name })
+                assertEquals(listOf("Casa"), dev.savedPlaces.load().map { it.label })
+                assertTrue(blocked.deleteRecursively())
+                assertFalse(JSONObject(ownerFile.readText()).optBoolean("localDirty"))
+
+                assertNull(dev.coordinator.syncNow()!!.failure)
+                assertEquals(listOf("Prima"), dev.favorites.stops().map { it.name })
+                assertEquals(listOf("Casa"), dev.savedPlaces.load().map { it.label })
+                assertEquals(1, relay.rows(TransitSyncSchema.SpaceStops).size)
+            }
+
+            assertTrue(
+                dev.coordinator.restoreUnderLock(
+                    expectedAccountId = profileA.id,
+                    applyBackup = { sourceOf(dev).restore(backupWith("Dal backup", "Nonna")) },
+                ),
+            )
+            assertEquals(listOf("Dal backup"), dev.favorites.stops().map { it.name })
+            assertEquals(listOf("Nonna"), dev.savedPlaces.load().map { it.label })
+            assertFalse(JSONObject(ownerFile.readText()).optBoolean("localDirty"))
+        } finally {
+            dev.close()
+        }
+    }
+
+    @Test
+    fun `una stella data mentre il ripristino aspetta la rete resta, e un errore passeggero non lo ferma`() = runBlocking {
+        val relay = MemorySyncRelay()
+        val gw = FakeAccountGateway(
+            initialState = AccountState.SignedIn(profileA),
+            appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyEpoch1)),
+        )
+        val failOnce = java.util.concurrent.atomic.AtomicBoolean(false)
+        val store = ObservedSyncStore(InMemorySyncStore()) { space, _ ->
+            if (space == TransitSyncSchema.SpacePlaces.value && failOnce.compareAndSet(true, false)) {
+                throw IllegalStateException("registro occupato")
+            }
+        }
+        val dir = tempDir("ft-restore-concurrent")
+        val onPull = java.util.concurrent.atomic.AtomicReference<(() -> Unit)?>(null)
+        val net = FakeSyncRelay(relay)
+        val hooked = object : SyncRelay by net {
+            override suspend fun pull(space: SyncSpaceId, since: Long, limit: Int): SyncPullResult {
+                onPull.getAndSet(null)?.invoke()
+                return net.pull(space, since, limit)
+            }
+        }
+        val dev = DeviceRig(dir, "concurrent", gw, hooked, CoroutineScope(SupervisorJob() + Dispatchers.IO), store)
+        try {
+            dev.coordinator.start()
+            dev.favorites.toggleStop("aa01", "Prima")
+            assertNull(dev.coordinator.syncNow()!!.failure)
+
+            onPull.set { dev.favorites.toggleStop("cc03", "Durante") }
+            assertTrue(
+                dev.coordinator.restoreUnderLock(
+                    expectedAccountId = profileA.id,
+                    applyBackup = { sourceOf(dev).restore(backupWith("Dal backup", "Nonna")) },
+                ),
+            )
+            assertNull("La stella va data durante lo scarico", onPull.get())
+            assertEquals(setOf("Dal backup", "Durante"), dev.favorites.stops().map { it.name }.toSet())
+            assertEquals(listOf("Nonna"), dev.savedPlaces.load().map { it.label })
+
+            val restored = dev.coordinator.restoreUnderLock(
+                expectedAccountId = profileA.id,
+                applyBackup = {
+                    sourceOf(dev).restore(backupWith("Altro backup", "Zia"))
+                    failOnce.set(true)
+                },
+            )
+            assertTrue("Il ripristino deciso si completa col giro dopo", restored)
+            assertFalse(failOnce.get())
+            assertEquals(listOf("Altro backup"), dev.favorites.stops().map { it.name })
+            assertEquals(listOf("Zia"), dev.savedPlaces.load().map { it.label })
+            assertFalse(
+                JSONObject(File(dir, TransitSyncCoordinator.SYNC_OWNER_FILE).readText()).optBoolean("localDirty"),
+            )
+        } finally {
+            dev.close()
+        }
+    }
+
+    @Test
+    fun `l'uscita da remoto svuota gli archivi anche a disco pieno`() = runBlocking {
+        val dir = tempDir("ft-wipe-full")
+        val gw = FakeAccountGateway(
+            initialState = AccountState.SignedIn(profileA),
+            appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyEpoch1)),
+        )
+        val dev = DeviceRig(dir, "wipe_full", gw, MemorySyncRelay(), CoroutineScope(SupervisorJob() + Dispatchers.IO))
+        try {
+            dev.favorites.toggleStop("aa01", "Di A")
+            dev.savedPlaces.add("Casa di A", 43.7, 11.2)
+            dev.routines.add(newRoutine(5L, "Routine di A"))
+            assertNull(dev.coordinator.syncNow()!!.failure)
+            for (name in listOf("favorites.json", "saved-places.json", "routines.json")) {
+                File(File(dir, "$name.part").apply { mkdir() }, "occupato").writeText("x")
+            }
+            gw.state.value = AccountState.SignedOut
+            dev.coordinator.handleRemoteWipe()
+
+            assertTrue(dev.favorites.stops().isEmpty())
+            assertTrue(dev.savedPlaces.load().isEmpty())
+            assertTrue(dev.routines.list().isEmpty())
+            assertFalse(File(dir, "favorites.json").exists())
+            assertFalse(File(dir, TransitSyncCoordinator.SYNC_OWNER_FILE).exists())
+        } finally {
+            dev.close()
+        }
+    }
+
+    @Test
+    fun `un ripristino interrotto dalla morte del processo o si annulla intero o si completa`() = runBlocking {
+        // Morte fra un archivio e l'altro: il ripristino non era deciso e si torna a prima.
+        // Morte mentre si riversano gli spazi: i file sono gia' tutti nuovi e il riavvio finisce.
+        for (duringSpaces in listOf(false, true)) {
+            val dir = tempDir("ft-restore-death")
+            val relay = MemorySyncRelay()
+            val backing = InMemorySyncStore()
+            val gw = FakeAccountGateway(
+                initialState = AccountState.SignedIn(profileA),
+                appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyEpoch1)),
+            )
+            val armed = java.util.concurrent.atomic.AtomicBoolean(false)
+            val dyingStore = ObservedSyncStore(backing) { space, _ ->
+                // I preferiti entrano, i posti no: il registro resta a meta'.
+                if (armed.get() && space == TransitSyncSchema.SpacePlaces.value) throw ProcessDeath()
+            }
+            val ownerFile = File(dir, TransitSyncCoordinator.SYNC_OWNER_FILE)
+            val first = DeviceRig(dir, "death", gw, FakeSyncRelay(relay), CoroutineScope(SupervisorJob() + Dispatchers.IO), dyingStore)
+            try {
+                first.favorites.toggleStop("aa01", "Prima")
+                first.savedPlaces.add("Casa", 43.7, 11.2)
+                assertNull(first.coordinator.syncNow()!!.failure)
+                val death = runCatching {
+                    first.coordinator.restoreUnderLock(
+                        expectedAccountId = profileA.id,
+                        applyBackup = {
+                            if (duringSpaces) {
+                                sourceOf(first).restore(backupWith("Dal backup", "Nonna"))
+                                armed.set(true)
+                            } else {
+                                first.favorites.replaceAll(listOf(Favorites.Stop("bb02", "Dal backup")), emptyList())
+                                throw ProcessDeath()
+                            }
+                        },
+                    )
+                }.exceptionOrNull()
+                assertTrue("Atteso il processo morto, ottenuto $death", death is ProcessDeath || death?.cause is ProcessDeath)
+                assertEquals(duringSpaces, JSONObject(ownerFile.readText()).optBoolean("localDirty"))
+            } finally {
+                first.close(deleteDir = false)
+            }
+
+            val restarted = DeviceRig(dir, "death", gw, FakeSyncRelay(relay), CoroutineScope(SupervisorJob() + Dispatchers.IO), backing)
+            try {
+                assertNull(restarted.coordinator.syncNow()!!.failure)
+                val stop = if (duringSpaces) "Dal backup" else "Prima"
+                val place = if (duringSpaces) "Nonna" else "Casa"
+                assertEquals(listOf(stop), restarted.favorites.stops().map { it.name })
+                assertEquals(listOf(place), restarted.savedPlaces.load().map { it.label })
+                assertFalse(JSONObject(ownerFile.readText()).optBoolean("localDirty"))
+            } finally {
+                restarted.close()
+            }
         }
     }
 

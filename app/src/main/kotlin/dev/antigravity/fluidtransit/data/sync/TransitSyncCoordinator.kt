@@ -115,6 +115,8 @@ class TransitSyncCoordinator internal constructor(
         val routesChanged: Boolean = false,
         val placesChanged: Boolean = false,
         val routinesChanged: Boolean = false,
+        /** Falso se un archivio locale non si e' salvato e mostra ancora lo stato di prima. */
+        val saved: Boolean = true,
     ) {
         val anyChanged: Boolean get() = stopsChanged || routesChanged || placesChanged || routinesChanged
     }
@@ -263,13 +265,12 @@ class TransitSyncCoordinator internal constructor(
     /**
      * Mette o toglie su disco il segno [LocalOwner.localDirty]. Serve solo a semina finita:
      * prima, la semina riversa comunque negli spazi tutto quello che c'e' negli archivi locali.
+     * Falso se il segno andava cambiato e non si e' salvato.
      */
-    private fun markLocalDirty(dirty: Boolean) {
-        synchronized(ownerLock) {
-            val owner = readOwner() ?: return
-            if (!owner.seedComplete || owner.localDirty == dirty) return
-            writeOwner(owner.accountId, seedComplete = true, localDirty = dirty)
-        }
+    private fun markLocalDirty(dirty: Boolean): Boolean = synchronized(ownerLock) {
+        val owner = readOwner() ?: return true
+        if (!owner.seedComplete || owner.localDirty == dirty) return true
+        writeOwner(owner.accountId, seedComplete = true, localDirty = dirty)
     }
 
     private fun clearOwner() {
@@ -402,6 +403,11 @@ class TransitSyncCoordinator internal constructor(
             if (restoring) return@withLock null
             val holder = prepareAccountSessionLocked(accountId) ?: return@withLock null
             if (!isCurrentSession(holder) || !isOwnerReady(accountId)) return@withLock null
+            // Gli archivi devono dire quello che dicono gli spazi: un ripristino annullato a disco
+            // pieno puo' averli lasciati a meta', e un backup fatto adesso lo renderebbe definitivo.
+            val summary = reconcileSpacesToLocalLocked(holder)
+            if (summary.anyChanged) onRemoteApplied(summary)
+            if (!summary.saved) return@withLock null
             source.collect().takeIf { isCurrentSession(holder) }
         }
 
@@ -509,10 +515,19 @@ class TransitSyncCoordinator internal constructor(
             if (wiping || currentSignedInId() != expectedAccountId) return@withLock false
             restoring = true
             val restoreGeneration = generation.incrementAndGet()
+            var unfinished: Exception? = null
             val applied = try {
                 cancelInFlightJobs()
                 runCatching { cancelBackgroundWorkBlocking() }
                 runTrackedSync { restoreBackupLocked(expectedAccountId, restoreGeneration, applyBackup) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Il ripristino era gia' deciso e si e' fermato riversando gli spazi: lo finisce il giro
+                // qui sotto. Lasciarlo al prossimo avvio terrebbe ferma la sincronizzazione fino ad allora.
+                if (!recoverLocalOnStart) throw e
+                unfinished = e
+                true
             } finally {
                 restoring = false
                 schedulePeriodicWorkFor(expectedAccountId, generation.get())
@@ -520,6 +535,7 @@ class TransitSyncCoordinator internal constructor(
             if (applied != true || wiping || currentSignedInId() != expectedAccountId) return@withLock false
             syncNow()
             if (wiping || currentSignedInId() != expectedAccountId) return@withLock false
+            unfinished?.let { if (recoverLocalOnStart) throw it }
             afterRestore()
             true
         }
@@ -533,6 +549,10 @@ class TransitSyncCoordinator internal constructor(
         if (generation.get() != restoreGeneration) return@withLock false
         val holder = prepareAccountSessionLocked(accountId) ?: return@withLock false
         val engine = holder.engine
+        // Le modifiche non ancora sincronizzate entrano negli spazi: se il ripristino non riesce e'
+        // da li' che si torna indietro. Quelle fatte da qui in poi restano in coda, e si
+        // riapplicano sopra il backup.
+        drainPendingOpsLocked(engine)
         TransitSyncSchema.AllSpaces.forEach { engine.space(it) }
         val refresh = engine.syncAll()
         if (!isCurrentSession(holder)) return@withLock false
@@ -541,9 +561,30 @@ class TransitSyncCoordinator internal constructor(
             throw SyncRelayException(SyncFailure.Rejected("unreadable"))
         }
 
-        clearPendingOps()
-        applyBackup()
+        // Un segno rimasto da prima farebbe vincere i file anche a meta' ripristino: se non si toglie
+        // (la coda o il proprietario non si salvano) non si comincia nemmeno.
+        val clean = synchronized(pendingLock) { !pendingLogBroken && markLocalDirty(false) }
+        if (!clean) throw LocalStoreWriteException(SYNC_OWNER_FILE)
+        try {
+            applyBackup()
+            // Da qui il ripristino e' deciso. Prima del segno, gli spazi sono ancora quelli di prima:
+            // un processo ucciso a meta' riparte e li riproietta sui file, cioe' annulla tutto. Dopo,
+            // il prossimo avvio riporta i file negli spazi, cioe' lo finisce. Senza segno anche un
+            // ripristino completo sui file sarebbe stato cancellato in silenzio dalla riconciliazione.
+            recoverLocalOnStart = true
+            if (!markLocalDirty(true)) throw LocalStoreWriteException(SYNC_OWNER_FILE)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            recoverLocalOnStart = false
+            // Se neanche l'annullamento si salva, gli spazi restano quelli buoni e ci riprova il
+            // prossimo giro; nel frattempo nessun backup parte da archivi a meta'.
+            runCatching { reconcileSpacesToLocalLocked(holder) }.onFailure(e::addSuppressed)
+            throw e
+        }
         writeLocalStateToSpacesLocked(engine, onlyDiverging = false)
+        recoverLocalOnStart = false
+        synchronized(pendingLock) { if (!pendingLogBroken) markLocalDirty(false) }
         true
     }
 
@@ -572,13 +613,14 @@ class TransitSyncCoordinator internal constructor(
         runCatching { cancelBackgroundWorkBlocking() }
         try {
             syncMutex.withLock {
-                favorites.clear()
-                savedPlaces.clear()
-                routines.clear()
+                // Il proprietario si dimentica solo a archivi vuoti: senza, il prossimo account
+                // prenderebbe per suoi i dati rimasti. Con, li trova intestati a un altro e li svuota.
+                val emptied = listOf(favorites.wipe(), savedPlaces.wipe(), routines.wipe()).all { it }
                 clearPendingOps()
-                clearOwner()
+                if (emptied) clearOwner()
                 synchronized(engineLock) { closeEngineLocked() }
                 deleteDiskArtifacts(false)
+                if (!emptied) FluidLog.warn("sync", "archivi locali non svuotati all'uscita da remoto")
                 _overview.value = SyncOverview()
                 _syncStatus.value = null
                 FluidLog.event("sync", "pulizia completa su uscita da remoto")
@@ -1067,18 +1109,19 @@ class TransitSyncCoordinator internal constructor(
             .mapNotNull { (id, doc) -> TransitSyncSchema.readRoute(id, doc) }
             .sortedBy { it.idHashHex }
 
+        var saved = true
         val stopsChanged = !stopsEqual(currentStops, syncedStops)
         val routesChanged = !routesEqual(currentRoutes, syncedRoutes)
         if (stopsChanged || routesChanged) {
             val orderedStops = preserveOrder(currentStops, syncedStops) { it.idHashHex }
             val orderedRoutes = preserveOrder(currentRoutes, syncedRoutes) { it.idHashHex }
-            favorites.replaceAll(orderedStops, orderedRoutes)
+            saved = favorites.replaceAll(orderedStops, orderedRoutes)
         }
 
         val currentPlaces = savedPlaces.load()
         val placesChanged = !placesEqual(currentPlaces, syncedPlaces)
         if (placesChanged) {
-            savedPlaces.replaceAll(syncedPlaces)
+            saved = savedPlaces.replaceAll(syncedPlaces) && saved
         }
 
         val currentRoutines = routines.list()
@@ -1088,7 +1131,7 @@ class TransitSyncCoordinator internal constructor(
             .sortedBy { it.id }
         val routinesChanged = !routinesEqual(currentRoutines, syncedRoutines)
         if (routinesChanged) {
-            routines.replaceAll(syncedRoutines)
+            saved = routines.replaceAll(syncedRoutines) && saved
         }
 
         return RemoteApplySummary(
@@ -1096,6 +1139,7 @@ class TransitSyncCoordinator internal constructor(
             routesChanged = routesChanged,
             placesChanged = placesChanged,
             routinesChanged = routinesChanged,
+            saved = saved,
         )
     }
 
@@ -1136,7 +1180,8 @@ class TransitSyncCoordinator internal constructor(
         /**
          * Toglie dal disco tutto cio' che la sincronizzazione ci ha scritto. Con [keepVersionFloors]
          * restano solo le versioni gia' viste (`M12`), che sono divise per account: serve al cambio
-         * di account, mentre l'uscita da remoto cancella anche quelle.
+         * di account, mentre l'uscita da remoto cancella anche quelle. Il proprietario non e' qui:
+         * lo toglie o lo riscrive solo chi ha prima svuotato gli archivi.
          */
         fun deleteSyncDiskFiles(dir: File, keepVersionFloors: Boolean = false) {
             val names = listOf(
@@ -1144,7 +1189,6 @@ class TransitSyncCoordinator internal constructor(
                 "$SYNC_DB_NAME-wal",
                 "$SYNC_DB_NAME-shm",
                 SYNC_PENDING_OPS_FILE,
-                SYNC_OWNER_FILE,
                 BACKUP_FINGERPRINT_FILE,
             )
             for (name in names) {

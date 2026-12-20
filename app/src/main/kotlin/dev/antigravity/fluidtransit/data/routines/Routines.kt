@@ -129,14 +129,22 @@ class Routines(private val file: File) {
         }
     }
 
-    /** Sostituisce le routine locali senza generare mutazioni verso engine-sync. */
+    /** Sostituisce le routine locali senza generare mutazioni verso engine-sync. Falso se non si e' salvato. */
     @Synchronized
-    fun replaceAll(routines: List<Routine>) {
-        write(routines)
-    }
+    fun replaceAll(routines: List<Routine>): Boolean = write(routines)
 
     @Synchronized
     fun clear(): Boolean = write(emptyList())
+
+    /**
+     * Come [clear], ma se il disco e' pieno e il file vuoto non si scrive toglie il file: cancellare
+     * riesce anche li'. Per l'uscita da remoto, che non ha un secondo tentativo.
+     */
+    @Synchronized
+    fun wipe(): Boolean = clear() || (file.delete() || !file.exists()).also {
+        version.value++
+        changes.update { n -> n + 1 }
+    }
 
     private fun hasStructuralChange(a: Routine, b: Routine): Boolean =
         a.label != b.label ||

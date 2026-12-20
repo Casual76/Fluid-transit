@@ -10,6 +10,9 @@ import dev.antigravity.fluidtransit.data.routines.Routines
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** Un archivio locale non si e' salvato: il ripristino non e' avvenuto. */
+class LocalStoreWriteException(store: String) : RuntimeException("archivio locale non salvato: $store")
+
 /**
  * Sorgente di backup cifrato dell'app per l'Account Pampa ([PampaBackupSource], D-03).
  *
@@ -40,24 +43,40 @@ class TransitBackupSource(
         BackupFile(FILE_PREFERENCES, encodePreferences().toByteArray(Charsets.UTF_8)),
     )
 
+    /**
+     * Si ferma alla prima scrittura non riuscita (disco pieno): andare avanti vorrebbe dire dichiarare
+     * ripristinato un backup che non c'e', e mandare agli altri telefoni gli archivi rimasti indietro.
+     * Rimettere a posto quelli gia' sostituiti tocca a `TransitSyncCoordinator.restoreUnderLock`.
+     */
     override suspend fun restore(backup: BackupPackage) {
+        restoreStores(backup)
+        restorePreferences(backup)
+    }
+
+    /** I soli archivi sincronizzati, quelli che un ripristino non riuscito deve poter annullare. */
+    internal fun restoreStores(backup: BackupPackage) {
         if (backup.schema < 1) return
 
         backup.file(FILE_FAVORITES)?.let { file ->
             decodeFavorites(file.bytes.toString(Charsets.UTF_8))?.let { (stops, routes) ->
-                favorites.replaceAll(stops, routes)
+                if (!favorites.replaceAll(stops, routes)) throw LocalStoreWriteException(FILE_FAVORITES)
             }
         }
         backup.file(FILE_PLACES)?.let { file ->
             decodePlaces(file.bytes.toString(Charsets.UTF_8))?.let { entries ->
-                savedPlaces.replaceAll(entries)
+                if (!savedPlaces.replaceAll(entries)) throw LocalStoreWriteException(FILE_PLACES)
             }
         }
         backup.file(FILE_ROUTINES)?.let { file ->
             decodeRoutines(file.bytes.toString(Charsets.UTF_8))?.let { list ->
-                routines.replaceAll(list)
+                if (!routines.replaceAll(list)) throw LocalStoreWriteException(FILE_ROUTINES)
             }
         }
+    }
+
+    /** Le preferenze, che non passano dalla sincronizzazione: solo a ripristino riuscito. */
+    internal suspend fun restorePreferences(backup: BackupPackage) {
+        if (backup.schema < 1) return
         backup.file(FILE_PREFERENCES)?.let { file ->
             decodeTravelMode(file.bytes.toString(Charsets.UTF_8))?.let(writeTravelMode)
         }

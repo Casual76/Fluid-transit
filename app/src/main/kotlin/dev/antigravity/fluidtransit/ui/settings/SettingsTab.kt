@@ -210,10 +210,11 @@ fun SettingsTab(
                             TransitBackupManager.RestoreOutcome.SignedOut ->
                                 "Collega prima l'Account Pampa"
                             is TransitBackupManager.RestoreOutcome.Failed ->
-                                if (outcome.reason == "backup_illeggibile") {
-                                    "Ripristino non riuscito: il backup non è leggibile"
-                                } else {
-                                    "Ripristino non riuscito: riprova tra poco"
+                                when (outcome.reason) {
+                                    "backup_illeggibile" -> "Ripristino non riuscito: il backup non è leggibile"
+                                    "archivio_non_salvato" ->
+                                        "Ripristino non riuscito: libera un po' di spazio sul telefono e riprova"
+                                    else -> "Ripristino non riuscito: riprova tra poco"
                                 }
                         }
                         notifications?.show(

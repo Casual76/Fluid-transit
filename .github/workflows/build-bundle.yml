@@ -32,18 +32,15 @@ concurrency:
 jobs:
   bundle:
     runs-on: ubuntu-latest
-    # Novanta minuti, non sessanta.
+    # Centocinquanta minuti, e quasi sempre ne bastano dodici.
     #
-    # Il lavoro vero misurato dura circa mezz'ora, e lo scarico del feed va
-    # da cinque minuti a venti a seconda di quanto e' veloce il collegamento
-    # con la Regione quel giorno (lo zip pesa 204 MB: vedi sotto). Sessanta
-    # minuti sembravano larghi, ma il 16/09 il solo scarico se li e' mangiati
-    # tutti e il job e' stato ucciso senza aver costruito niente. Con novanta
-    # ci sta il caso lento — quaranta minuti di scarico nel peggiore dei casi
-    # piu' i trenta del lavoro — e resta un margine. L'estratto OSM per
-    # Valhalla ha un tetto suo di quindici minuti, ma quasi sempre sta nella
-    # cache della settimana e costa mezzo minuto.
-    timeout-minutes: 90
+    # Il tetto del job deve stare sopra la somma di quelli dei passi, o e' lui
+    # a buttare via una notte che sarebbe arrivata in fondo: venticinque per
+    # l'estratto OSM e Valhalla, cinquanta per lo scarico del feed, venticinque
+    # di attesa del grafo e una trentina di lavoro vero. Con sessanta, il 16/09
+    # il solo scarico se li e' mangiati tutti; con novanta, una notte lenta su
+    # tutti e tre i fronti non ci stava.
+    timeout-minutes: 150
     steps:
       # Senza submodule: al bundler servono solo :core-routing e :bundler,
       # e il settings.gradle esclude :app quando l'engine non c'e'.
@@ -206,36 +203,59 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      # Gradle si scarica da se' alla prima chiamata, e se quello scarico
+      # scade cade il job intero: e' successo l'8/11 ("Read timed out"). Qui
+      # si riprova, prima che ci sia del lavoro da perdere.
+      - name: Prepara Gradle
+        run: |
+          for tentativo in 1 2 3; do
+            if ./gradlew --no-daemon --version; then exit 0; fi
+            echo "::warning::Gradle non scaricato (tentativo $tentativo)"
+            sleep 20
+          done
+          exit 1
+
       - name: Scarica il feed GTFS
         run: |
           set -euo pipefail
-          # Il server non supporta Range (verificato in Fase 1): un download
-          # interrotto riparte da zero, quindi --retry sull'intero file.
+          # Il server non supporta Range (verificato in Fase 1 e di nuovo il
+          # 20/12: a una richiesta di mille byte risponde 200 con lo zip
+          # intero), quindi un download interrotto riparte da zero.
           #
-          # I numeri vengono da due misure, e la seconda ha corretto la prima.
-          # Lo zip degli orari pesa **204 MB** (misurato il 16/09:
-          # 204.115.368 byte), e la velocita' fra i runner di GitHub e la
-          # Regione non e' affatto costante: il 15/09 questo passo e' durato
-          # cinque minuti e ventitre' (630 kB/s), il 16/09 ne servivano
-          # diciassette perche' il collegamento dava 200 kB/s — mentre dalla
-          # rete di casa, nello stesso momento, ne dava 3,5 MB/s.
+          # Lo zip pesa **204 MB** e la velocita' fra i runner di GitHub e la
+          # Regione non e' affatto costante: cinque minuti il 15/09, diciassette
+          # il 16/09, tre il 20/12. Per questo il tetto vero e' sulla FERMATA
+          # del trasferimento (--speed-limit/--speed-time: sotto i 50 kB/s per
+          # due minuti si lascia perdere) e non sulla durata del tentativo.
           #
-          # Quindi un tetto a tempo fisso e' lo strumento sbagliato: con 900
-          # secondi il job del 16/09 ha consumato l'intera ora senza
-          # costruire niente, e con 600 e' fallito tre volte a 114, 125 e 114
-          # MB ricevuti. Qui il tetto vero e' sulla FERMATA del trasferimento
-          # (--speed-limit/--speed-time: sotto i 50 kB/s per due minuti si
-          # lascia perdere), e il tempo massimo per tentativo e' largo quanto
-          # serve a una giornata lenta. Due tentativi, quaranta minuti nel
-          # caso peggiore: ci sta dentro il resto del lavoro, che ne dura
-          # una trentina.
-          curl --fail --silent --show-error \
-               --retry 1 --retry-delay 20 --retry-all-errors \
-               --speed-limit 50000 --speed-time 120 \
-               --max-time 1200 \
-               -A "FluidTransit-Bundler/0.1 (+https://github.com/Casual76/Fluid-transit)" \
-               -o gtfs.zip \
-               "https://regionetoscana.smartregion.toscana.it/mobility/artifacts/gtfs"
+          # C'era anche un tetto di venti minuti a tentativo, e ha fatto cadere
+          # le notti del 16/10 e del 17/12: a 87 kB/s il file ne chiede quaranta,
+          # e il job ha buttato via due volte la meta' gia' scaricata, per
+          # ripartire da zero con lo stesso tetto. Adesso i tentativi si dividono
+          # cinquanta minuti in tutto: uno lento ma vivo arriva in fondo, uno
+          # che si pianta subito lascia il tempo agli altri. Il resto del lavoro
+          # dura una decina di minuti, trenta quando c'e' da rifare l'estratto
+          # OSM.
+          SECONDS=0
+          BUDGET=3000
+          scaricato=false
+          for tentativo in 1 2 3 4; do
+            resta=$((BUDGET - SECONDS))
+            [ "$resta" -gt 120 ] || break
+            if curl --fail --silent --show-error \
+                 --connect-timeout 30 --speed-limit 50000 --speed-time 120 \
+                 --max-time "$resta" \
+                 -A "FluidTransit-Bundler/0.1 (+https://github.com/Casual76/Fluid-transit)" \
+                 -o gtfs.zip \
+                 "https://regionetoscana.smartregion.toscana.it/mobility/artifacts/gtfs"; then
+              scaricato=true
+              break
+            fi
+            echo "::warning::scarico del feed GTFS non riuscito (tentativo $tentativo, $SECONDS s in tutto)"
+            sleep 20
+          done
+          [ "$scaricato" = "true" ] || {
+            echo "::error::il feed GTFS non si scarica: la Regione non risponde o e' troppo lenta"; exit 1; }
           # Gate 1, integrita': e' uno zip vero?
           head -c 4 gtfs.zip | od -An -tx1 | grep -q "50 4b 03 04" || {
             echo "::error::il feed scaricato non e' uno zip"; exit 1; }
@@ -288,15 +308,18 @@ jobs:
           IFS='|' read -ra P <<< "$PROBES"
           # Fino a venticinque minuti. Il grafo dell'intera Toscana ci mette
           # una decina di minuti a rispondere su Firenze e di piu' per il
-          # resto; il job ha un'ora, quindi c'e' margine.
-          for i in $(seq 1 150); do
+          # resto. Si conta il tempo e non i giri: una sonda che non risponde
+          # costa cinque secondi, e centocinquanta giri da cinque sonde mute
+          # sarebbero un'ora e mezza.
+          SECONDS=0
+          while [ "$SECONDS" -lt 1500 ]; do
             passed=0
             for probe in "${P[@]}"; do
               probe_ok "$probe" && passed=$((passed + 1))
             done
             if [ "$passed" -eq "${#P[@]}" ]; then
               VALHALLA_URL="http://localhost:8002"
-              echo "grafo pronto su tutti e cinque gli angoli dopo $((i * 10)) s"
+              echo "grafo pronto su tutti e cinque gli angoli dopo $SECONDS s"
               break
             fi
             sleep 10
@@ -342,7 +365,9 @@ jobs:
       # affatto. Qui ci sono le regole che il builder applica ai dati —
       # per esempio la pulizia dei nomi delle fermate.
       - name: Test del costruttore
-        run: ./gradlew --no-daemon :bundler:test --console=plain
+        run: |
+          ./gradlew --no-daemon :bundler:test --console=plain
+          node --test tools/gate/*.test.mjs
 
       # Il bundle di ieri, per i colori delle linee.
       #
@@ -454,12 +479,21 @@ jobs:
           IGNORA_GATE: ${{ inputs.ignora_gate }}
         run: |
           set -euo pipefail
-          # L'indice del build precedente. Se non esiste (primo build) i gate
-          # relativi si saltano: non c'e' baseline con cui confrontare.
-          if ! curl --fail --silent --location -o work/previous.json \
-               "https://github.com/${GITHUB_REPOSITORY}/releases/download/dati/index.json"; then
-            echo "nessun index.json precedente: primo build, gate saltati"
+          # L'indice del build precedente. Un 404 e' il primo build: non c'e'
+          # niente con cui confrontare e restano i controlli assoluti. Ogni
+          # altro errore no: pubblicare alla cieca perche' GitHub ha avuto un
+          # singhiozzo vorrebbe dire spegnere il gate proprio a caso.
+          codice=$(curl --silent --location --retry 5 --retry-delay 10 --max-time 120 \
+                        -o work/previous.json -w '%{http_code}' \
+               "https://github.com/${GITHUB_REPOSITORY}/releases/download/dati/index.json") || codice="${codice:-000}"
+          if [ "$codice" = "404" ]; then
+            rm -f work/previous.json
+            echo "nessun index.json precedente: primo build, solo controlli assoluti"
+            node tools/gate/corse-per-giorno.mjs work/fragment.json
             exit 0
+          elif [ "$codice" != "200" ]; then
+            echo "::error::index.json precedente non scaricato (HTTP $codice): senza, i gate non si possono fare"
+            exit 1
           fi
 
           new=work/fragment.json
@@ -513,7 +547,18 @@ jobs:
           # tutte le risposte rileggendo i CSV, e' passato prima di arrivare
           # qui: qui non si verifica la correttezza, si verifica la
           # plausibilita' della FONTE.
-          for field in stops:10:50 routes:10:50 trips:10:80; do
+          #
+          # Le CORSE in giu' hanno una soglia piu' larga, perche' quel numero
+          # non conta il servizio ma le varianti: la stessa partenza e' una
+          # corsa sola o venti a seconda di come l'origine raggruppa i
+          # calendari. Con i bus di ogni giorno sempre uguali e' passato da
+          # 204.378 a 278.183 in tre notti (6-9/12), e a fine settembre e'
+          # sceso da 259.958 a 225.232, -13%, in altre tre. Col 10%, due notti
+          # di scarico fallito in un periodo cosi' bastano a bloccare la
+          # terza, e da li' in poi la distanza cresce e non si sblocca piu'
+          # da solo. Se i bus spariscono davvero lo dice il gate 3, che conta il
+          # servizio giorno per giorno e nel suo insieme.
+          for field in stops:10:50 routes:10:50 trips:30:80; do
             name=${field%%:*}; rest=${field#*:}
             maxDown=${rest%%:*}; maxUp=${rest#*:}
             a=$(jq -r ".$name" $old); b=$(jq -r ".$name" $new)
@@ -533,47 +578,9 @@ jobs:
             fi
           done
 
-          # Gate 3, corse per giorno della settimana: entro +-20% rispetto
-          # allo STESSO GIORNO del build precedente. Intercetta "il feed e'
-          # valido ma lunedi' ha zero corse". Lo sfasamento fra le due
-          # finestre non si assume (il primo tentativo assumeva "un giorno" e
-          # un semplice ri-run sullo stesso feed confrontava il sabato con la
-          # domenica): si calcola dalle date di inizio dichiarate.
-          oldFrom=$(jq -r .validFrom $old)
-          newFrom=$(jq -r .validFrom $new)
-          days=$(( ( $(date -u -d "$newFrom" +%s) - $(date -u -d "$oldFrom" +%s) ) / 86400 ))
-          # `tripsActivePerDay[d]` sono le corse attive al giorno d DOPO
-          # validFrom, non di un giorno della settimana: per confrontare
-          # lunedi' con lunedi' si sfasa. E lo sfasamento si prende modulo 7,
-          # perche' sette giorni dopo e' lo stesso giorno della settimana.
-          #
-          # Senza il modulo, questo gate era spento proprio quando serviva:
-          # l'origine ripubblica il feed OGNI SETTIMANA, quindi lo sfasamento
-          # era quasi sempre 7, cioe' "fuori scala", e il controllo si
-          # saltava da se'. Nei log delle ultime sette notti c'e' sempre la
-          # stessa riga: "sfasamento fuori scala, gate settimanale saltato".
-          offset=$(( days % 7 ))
-          echo "finestre: $oldFrom -> $newFrom ($days giorni, sfasamento $offset)"
-          if [ "$days" -lt 0 ] || [ "$days" -gt 60 ]; then
-            echo "::warning::finestre troppo distanti ($days giorni): gate settimanale saltato"
-            exit $fail
-          fi
-          for d in 0 1 2 3 4 5 6; do
-            a=$(jq -r ".tripsActivePerDay[$(( (d + offset) % 7 ))] // empty" $old)
-            b=$(jq -r ".tripsActivePerDay[$d] // empty" $new)
-            if [ -n "$a" ] && [ -n "$b" ] && [ "$a" -gt 0 ]; then
-              delta=$(( (b - a) * 100 / a ))
-              echo "giorno $d: $a -> $b (${delta}%)"
-              # Stessa asimmetria del gate volumetrico, e per lo stesso
-              # motivo: un giorno che si svuota e' un guasto, un giorno che si
-              # riempie e' settembre.
-              if [ $delta -lt -20 ]; then
-                echo "::error::corse del giorno $d calate del $((-delta))%: oltre il 20% in meno"; fail=1
-              elif [ $delta -gt 80 ]; then
-                echo "::error::corse del giorno $d cresciute del ${delta}%: oltre l'80% in piu'"; fail=1
-              fi
-            fi
-          done
+          # Gate 3, le corse di ogni giorno contro la stessa data del build
+          # precedente. La regola e le feste stanno nello script, coi suoi test.
+          node tools/gate/corse-per-giorno.mjs "$old" "$new" || fail=1
 
           if [ "$fail" -ne 0 ] && [ "${IGNORA_GATE:-false}" = "true" ]; then
             echo "::warning::gate non passati, ma si pubblica lo stesso su richiesta esplicita"

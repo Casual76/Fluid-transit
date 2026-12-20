@@ -142,6 +142,15 @@ di ieri appiccicato allo stesso indice finisce su un'altra corsa. Per questo
 `DelayModel.clear()` a ogni cambio di `buildId`, e per questo i preferiti
 salvano hash e non indici.
 
+**Un giorno di festa sembra un feed rotto.** Il gate giornaliero del bundle
+confrontava con lo stesso giorno della settimana prima quando la data non
+stava nell'indice vecchio: il 19 e il 20/12/2026 ha bloccato due feed sani
+perche' a Natale le corse sono 3.094 e il venerdi' prima 28.319. E l'origine
+mette in calendario le feste anche il giorno prima (l'8 dicembre e' passato da
+27.865 a 9.121 fra il feed del 6 e quello del 7). La regola sta in
+`tools/gate/corse-per-giorno.mjs`, coi suoi test: stessa data, feste libere di
+muoversi, mai un giorno quasi vuoto.
+
 **La Cache API toglie `content-encoding` a una risposta `encodeBody:
 'manual'`.** Il Worker comprime da se' e dichiara `content-encoding: gzip`;
 rileggendo la voce dalla cache, il runtime considera il corpo gia' decodificato

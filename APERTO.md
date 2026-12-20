@@ -245,6 +245,17 @@ e portare la mappa dove serve. — visto il 15/09/2026
 
 ## Non si vede, ma conta
 
+**A giugno il bundle notturno puo' fermarsi da solo, e non ripartire.** A
+meta' settembre l'origine ha aggiunto in un colpo le corse della scuola:
+28.780 -> 33.930 fermate, 755 -> 946 linee, 187.394 -> 287.675 corse. Alla
+fine della scuola ci si aspetta il passaggio inverso, cioe' -15% di fermate,
+-20% di linee e -35% di corse: tutte e tre oltre la soglia in giu' di
+`build-bundle.yml`. Simulato il 20/12/2026, il gate blocca quella notte e
+tutte quelle dopo, perche' il confronto resta con l'ultimo bundle pubblicato.
+Non si allenta adesso senza aver visto i numeri veri: quella notte si guarda
+il log e, se i bus di ogni giorno tornano, si lancia a mano con `ignora_gate`.
+— previsto il 20/12/2026, da guardare a giugno 2027
+
 **Il proxy a volte vede l'origine una generazione indietro rispetto agli
 altri.** Il 30/09/2026 il banco di fedelta' su GitHub ha trovato il proxy
 indietro di 116 secondi per quattro giri di fila, circa tre minuti, e dieci

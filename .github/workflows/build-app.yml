@@ -62,8 +62,13 @@ jobs:
       # permesso, dentro il provider che espone gli strumenti ad altre app:
       # una SecurityException in attesa di succedere, su un percorso che sul
       # telefono di sviluppo non passa mai.
+      #
+      # Sei giga invece dei quattro di gradle.properties: il lint gira dentro il processo di Gradle e
+      # analizza piu' moduli insieme, e coi diciannove dell'engine 4.0 quattro bastavano per un pelo.
+      # Il 20/12/2026 e' morto di "Java heap space" su engine-map, con un codice sano. La macchina di
+      # GitHub ne ha sedici.
       - name: Lint
-        run: ./gradlew --no-daemon :app:lintDebug
+        run: ./gradlew --no-daemon -Dorg.gradle.jvmargs="-Xmx6g -Dfile.encoding=UTF-8" :app:lintDebug
 
       # R8 e' attivo in release su codice che usa mmap e JSON navigato a mano,
       # con un proguard-rules.pro quasi vuoto: se un giorno toglie qualcosa che

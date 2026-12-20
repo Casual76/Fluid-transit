@@ -154,8 +154,10 @@ class TransitAriaController(
             // o con ricevute/testo gia' emessi e NON deve mai scartare ricevute ne' reinviare
             // automaticamente una scrittura (regola R3).
             var admitted = false
+            var last = AiAssistProgress()
             try {
                 backend.ask(assistRequest).collect { progress ->
+                    last = progress
                     val err = progress.error
                     if (err == null) {
                         admitted = true
@@ -199,13 +201,15 @@ class TransitAriaController(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
-                _turn.value = FluidAskAriaTurn(
-                    id = request.id,
-                    question = request.text,
-                    state = FluidAriaState.Error,
-                    error = AiAssistError(AiAssistError.Failed).message(ITALIAN_TAG),
-                    retryable = true,
-                )
+                // L'errore si aggiunge a quello che era arrivato, non lo sostituisce: le ricevute dicono
+                // cosa Aria ha gia' fatto, e buttarle riaccendeva «Riprova» su una scrittura avvenuta,
+                // cioe' una seconda routine uguale (regola R3).
+                _turn.value = last.copy(
+                    done = false,
+                    status = null,
+                    awaitingConfirmation = false,
+                    error = last.error ?: AiAssistError(AiAssistError.Failed),
+                ).toAskAriaTurn(request)
             }
         }
     }

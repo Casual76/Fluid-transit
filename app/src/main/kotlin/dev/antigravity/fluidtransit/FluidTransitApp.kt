@@ -264,7 +264,7 @@ class FluidTransitApp : Application(), dev.antigravity.fluidengine.sync.FluidSyn
             onRemoteApplied = { summary ->
                 if (summary.routinesChanged) {
                     runCatching {
-                        dev.antigravity.fluidtransit.data.routines.RoutineScheduler.rescheduleAll(this)
+                        dev.antigravity.fluidtransit.data.routines.RoutineScheduler.rescheduleChanged(this)
                     }
                 }
                 if (summary.stopsChanged || summary.routinesChanged) {
@@ -317,7 +317,7 @@ class FluidTransitApp : Application(), dev.antigravity.fluidengine.sync.FluidSyn
             ),
             afterRestore = {
                 runCatching {
-                    dev.antigravity.fluidtransit.data.routines.RoutineScheduler.rescheduleAll(this)
+                    dev.antigravity.fluidtransit.data.routines.RoutineScheduler.rescheduleChanged(this)
                 }
                 runCatching {
                     dev.antigravity.fluidtransit.ui.widget.StopWidget().updateAll(this)

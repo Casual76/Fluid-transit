@@ -57,6 +57,8 @@ import dev.antigravity.fluidtransit.data.nav.NavState
 import dev.antigravity.fluidtransit.data.nav.NavigationHolder
 import dev.antigravity.fluidtransit.data.nav.NavigationService
 import dev.antigravity.fluidtransit.data.notify.TransitNotify
+import dev.antigravity.fluidtransit.data.routines.RoutineScheduler
+import dev.antigravity.fluidtransit.data.routines.Routines
 import dev.antigravity.fluidtransit.ui.RouteNotificationHealth
 import dev.antigravity.fluidtransit.ui.RouteNotifications
 import dev.antigravity.fluidtransit.ui.pageHostStack
@@ -485,6 +487,34 @@ class Fase3NotifyAndActivityTest {
      * `routineOnScreen` direbbe "non c'e'" e le rifiniture smetterebbero di
      * aggiornare: e' questa prova a dirlo, non un utente.
      */
+    @Test
+    fun `una routine cambiata da un altro telefono non fa tornare gli avvisi gia' tolti delle altre`() {
+        fun routine(id: Long, label: String, minutes: Int) = Routines.Routine(
+            id = id, label = label, fromLat = 43.7, fromLon = 11.2, toLat = 43.8, toLon = 11.3, toName = "Careggi",
+            days = setOf(1, 2, 3, 4, 5, 6, 7), anchor = "depart", anchorMinutes = minutes, enabled = true,
+        )
+        val store = Routines(context)
+        val prefs = context.getSharedPreferences("routine_alarms", Context.MODE_PRIVATE)
+        store.replaceAll(listOf(routine(1, "Scuola", 480), routine(2, "Lavoro", 540), routine(3, "Sport", 600)))
+        RoutineScheduler.rescheduleAll(context)
+        for (id in 1L..3L) prefs.edit().putLong("notified:$id", 20_000L).commit()
+        val armed = (1L..3L).associateWith { prefs.getString(it.toString(), null) }
+        assertTrue(armed.values.all { it != null })
+
+        // Da remoto: la 1 cambia solo nome, la 2 cambia ora, la 3 sparisce, la 4 e' nuova.
+        store.replaceAll(listOf(routine(1, "Universita'", 480), routine(2, "Lavoro", 555), routine(4, "Nonna", 660)))
+        RoutineScheduler.rescheduleChanged(context)
+
+        assertEquals("L'avviso gia' dato resta ricordato", 20_000L, prefs.getLong("notified:1", -1L))
+        assertEquals("La sveglia gia' armata non si tocca", armed[1L], prefs.getString("1", null))
+        assertFalse("Con un'ora nuova l'avviso va ridato", prefs.contains("notified:2"))
+        assertTrue(prefs.getString("2", null).let { it != null && it != armed[2L] })
+        assertFalse(prefs.contains("3"))
+        assertFalse(prefs.contains("notified:3"))
+        assertNotNull(prefs.getString("4", null))
+        RoutineScheduler.cancelAll(context)
+    }
+
     @Test
     fun `avviso routine pubblicato da FluidNotify si riconosce in tendina e non risuona alla rifinitura`() {
         val notify = FluidNotify.get(context)

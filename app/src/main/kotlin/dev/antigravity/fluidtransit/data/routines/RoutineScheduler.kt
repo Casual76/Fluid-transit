@@ -58,17 +58,54 @@ object RoutineScheduler {
      */
     fun rescheduleAll(context: Context) {
         val current = storeOf(context).list()
-        val currentIds = current.mapTo(HashSet()) { it.id }
-        // Disarma eventuali sveglie di routine rimosse da remoto (sync/backup) o sparite.
-        for (knownId in knownAlarmIds(context)) {
-            if (knownId !in currentIds) cancel(context, knownId)
-        }
+        cancelGone(context, current)
         for (r in current) {
             // Col riavvio la tendina e' vuota: il "gia' avvisato" ricordato
             // sarebbe falso, e la prima rifinitura non ripubblicherebbe.
             runCatching { alarmPrefs(context).edit().remove(notifiedKey(r.id)).apply() }
             if (r.enabled) scheduleNextCompute(context, r) else cancel(context, r.id)
         }
+    }
+
+    /**
+     * Riallinea le sveglie dopo che l'archivio e' stato sostituito da fuori (sincronizzazione, backup):
+     * riparte da capo solo chi ha cambiato orario, giorni o percorso.
+     *
+     * Qui si chiamava [rescheduleAll], che e' per il riavvio del telefono e dimentica gli avvisi gia'
+     * dati. Bastava che cambiasse UNA routine su un altro telefono e l'avviso tolto a mano di tutte
+     * le altre tornava in tendina cinque secondi dopo.
+     */
+    fun rescheduleChanged(context: Context) {
+        val current = storeOf(context).list()
+        cancelGone(context, current)
+        for (r in current) {
+            val armedFor = runCatching { alarmPrefs(context).getString(signatureKey(r.id), null) }.getOrNull()
+            if (r.enabled && armedFor != null && armedFor != signature(r)) {
+                // L'avviso in tendina parla dell'orario o del percorso di prima.
+                cancel(context, r.id)
+                scheduleNextCompute(context, r)
+            } else {
+                rescheduleIfMissing(context, r)
+            }
+        }
+    }
+
+    /** Disarma le sveglie delle routine che nell'archivio non ci sono piu'. */
+    private fun cancelGone(context: Context, current: List<Routines.Routine>) {
+        val currentIds = current.mapTo(HashSet()) { it.id }
+        for (knownId in knownAlarmIds(context)) {
+            if (knownId !in currentIds) cancel(context, knownId)
+        }
+    }
+
+    private fun signatureKey(id: Long) = "signature:$id"
+
+    /** Cio' da cui dipendono sveglie e consiglio. Il nome no: cambiarlo non e' una routine nuova. */
+    private fun signature(r: Routines.Routine): String =
+        listOf(r.anchor, r.anchorMinutes, r.days.sorted(), r.fromLat, r.fromLon, r.toLat, r.toLon).joinToString("|")
+
+    private fun rememberSignature(context: Context, r: Routines.Routine) {
+        runCatching { alarmPrefs(context).edit().putString(signatureKey(r.id), signature(r)).apply() }
     }
 
     /**
@@ -102,22 +139,26 @@ object RoutineScheduler {
      * dopo che l'avevi tolta. Vedi [RoutineTiming.atStart].
      */
     fun rescheduleMissing(context: Context) {
+        for (r in storeOf(context).list()) rescheduleIfMissing(context, r)
+    }
+
+    private fun rescheduleIfMissing(context: Context, r: Routines.Routine) {
+        if (!r.enabled) {
+            cancel(context, r.id)
+            return
+        }
+        // Le sveglie armate da una versione precedente non hanno la firma: la prendono qui.
+        rememberSignature(context, r)
         val now = Instant.now().epochSecond
-        for (r in storeOf(context).list()) {
-            if (!r.enabled) {
-                cancel(context, r.id)
-                continue
-            }
-            val armed = armedOf(context, r.id)
-            when (RoutineTiming.atStart(armed, now)) {
-                RoutineTiming.StartAction.LEAVE -> Unit
-                RoutineTiming.StartAction.REARM_NEXT -> scheduleNextCompute(context, r)
-                RoutineTiming.StartAction.REARM_SAME ->
-                    setAlarm(
-                        context, r.id, armed!!.phase,
-                        RoutineTiming.rearmAt(armed, now) * 1000, armed.day!!,
-                    )
-            }
+        val armed = armedOf(context, r.id)
+        when (RoutineTiming.atStart(armed, now)) {
+            RoutineTiming.StartAction.LEAVE -> Unit
+            RoutineTiming.StartAction.REARM_NEXT -> scheduleNextCompute(context, r)
+            RoutineTiming.StartAction.REARM_SAME ->
+                setAlarm(
+                    context, r.id, armed!!.phase,
+                    RoutineTiming.rearmAt(armed, now) * 1000, armed.day!!,
+                )
         }
     }
 
@@ -174,6 +215,7 @@ object RoutineScheduler {
      * @param doneDay il giorno appena chiuso, che non si riprende.
      */
     fun scheduleNextCompute(context: Context, r: Routines.Routine, doneDay: LocalDate? = null) {
+        rememberSignature(context, r)
         val alarm = RoutineTiming.next(r, Instant.now().epochSecond, doneDay)
         if (alarm == null) {
             runCatching { alarmPrefs(context).edit().remove(r.id.toString()).apply() }
@@ -206,7 +248,8 @@ object RoutineScheduler {
         am.cancel(pending(context, id, RoutineTiming.COMPUTE))
         am.cancel(pending(context, id, RoutineTiming.REFINE))
         runCatching {
-            alarmPrefs(context).edit().remove(id.toString()).remove(notifiedKey(id)).apply()
+            alarmPrefs(context).edit().remove(id.toString()).remove(notifiedKey(id))
+                .remove(signatureKey(id)).apply()
         }
         // Anche l'avviso gia' in tendina: una routine messa in pausa o
         // eliminata lasciava "Esci tra 25 min" sullo schermo, e toccarlo

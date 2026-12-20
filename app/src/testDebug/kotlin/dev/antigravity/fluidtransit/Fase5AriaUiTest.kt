@@ -230,6 +230,51 @@ class Fase5AriaUiTest {
     }
 
     @Test
+    fun `un flusso che si rompe conserva risposta e ricevute e non riprova una scrittura`() = runTest {
+        var outcome: String? = null
+        val backend = FakeBackend(
+            askHandler = {
+                flow {
+                    outcome?.let {
+                        emit(
+                            AiAssistProgress(
+                                text = "Ho creato la routine",
+                                receipts = listOf(AiAssistReceipt("Routine creata", outcome = it)),
+                            ),
+                        )
+                    }
+                    throw IllegalStateException("ponte caduto")
+                }
+            },
+        )
+        val controller = TransitAriaController(backend, TestScope(StandardTestDispatcher(testScheduler)))
+
+        for (written in listOf(AiAssistReceipt.OutcomeDone, AiAssistReceipt.OutcomeUncertain)) {
+            outcome = written
+            controller.ask(FluidAskAriaRequest("req-$written", "Crea la routine"), page = null)
+            advanceUntilIdle()
+            val turn = controller.turn.value!!
+            assertEquals(FluidAriaState.Error, turn.state)
+            assertNotNull(turn.error)
+            assertEquals("Ho creato la routine", turn.answer)
+            assertEquals(listOf("Routine creata"), turn.notes.map { it.text })
+            assertFalse(turn.retryable)
+            val sent = backend.requests.size
+            controller.retry()
+            advanceUntilIdle()
+            assertEquals("Una scrittura fatta o incerta non si rimanda", sent, backend.requests.size)
+        }
+
+        // Caduto prima di fare qualcosa: la risposta di prima non c'entra, e riprovare e' giusto.
+        outcome = null
+        controller.ask(FluidAskAriaRequest("req-vuota", "Quando passa il 12?"), page = null)
+        advanceUntilIdle()
+        assertEquals("req-vuota", controller.turn.value!!.id)
+        assertTrue(controller.turn.value!!.notes.isEmpty())
+        assertTrue(controller.turn.value!!.retryable)
+    }
+
+    @Test
     fun `revoca consenso a domanda gia ammessa conserva ricevute e non reinvia scritture`() = runTest {
         val stream = MutableSharedFlow<AiAssistProgress>(extraBufferCapacity = 8)
         val backend = FakeBackend(askHandler = { stream })

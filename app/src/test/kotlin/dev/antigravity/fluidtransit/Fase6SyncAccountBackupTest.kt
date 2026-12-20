@@ -204,13 +204,13 @@ class Fase6SyncAccountBackupTest {
                     engine = engine,
                 )
             },
-            deleteDiskArtifacts = {
+            deleteDiskArtifacts = { keepVersionFloors ->
                 store.transaction {
                     for (sp in spaces()) {
                         for (r in records(sp)) removeRecord(sp, r.recordId)
                     }
                 }
-                TransitSyncCoordinator.deleteSyncDiskFiles(dir)
+                TransitSyncCoordinator.deleteSyncDiskFiles(dir, keepVersionFloors)
             },
             schedulePeriodicWork = { periodicWorkScheduled.value = true },
             cancelBackgroundWorkBlocking = { periodicWorkScheduled.value = false },
@@ -372,6 +372,129 @@ class Fase6SyncAccountBackupTest {
             assertEquals(1, relayB.rows(TransitSyncSchema.SpaceStops).size)
         } finally {
             run2.close(deleteDir = true)
+        }
+    }
+
+    @Test
+    fun `cambio account A verso B e ritorno ad A non fa riaprire una riga vecchia di A`() = runBlocking {
+        val dir = tempDir("ft-switch-aba")
+        val gw = FakeAccountGateway(
+            initialState = AccountState.SignedIn(profileA),
+            appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyEpoch1)),
+        )
+        val dev = DeviceRig(dir, "phone", gw, MemorySyncRelay(), CoroutineScope(SupervisorJob() + Dispatchers.Unconfined))
+        val oldRow = SyncSealContext(TransitSyncSchema.SpaceStops, "ab12", version = 1L)
+        val newRow = SyncSealContext(TransitSyncSchema.SpaceStops, "ab12", version = 2L)
+        fun signIn(profile: AccountProfile, key: ByteArray) {
+            gw.appKeyResult = AppKeyResult.Ok(1, mapOf(1 to key))
+            gw.state.value = AccountState.SignedIn(profile)
+        }
+        suspend fun assertRejected(message: String, accountId: String, row: SyncSealContext, payload: SyncSealedPayload) {
+            val opened = runCatching { PampaAppSyncSealer(gw, dev.versionFile, accountId).open(row, payload) }
+            assertTrue(message, opened.exceptionOrNull() is SyncSealException)
+        }
+        try {
+            assertNull(dev.coordinator.syncNow()!!.failure)
+            val sealerA = PampaAppSyncSealer(gw, dev.versionFile, profileA.id)
+            val oldOfA = sealerA.seal(oldRow, "vecchia di A".toByteArray())
+            val newOfA = sealerA.seal(newRow, "nuova di A".toByteArray())
+            sealerA.open(newRow, newOfA)
+
+            signIn(profileB, appKeyB)
+            assertNull(dev.coordinator.syncNow()!!.failure)
+            val sealerB = PampaAppSyncSealer(gw, dev.versionFile, profileB.id)
+            val oldOfB = sealerB.seal(oldRow, "vecchia di B".toByteArray())
+            // Le versioni di A non valgono per B, che sulla stessa riga parte da capo.
+            assertEquals("vecchia di B", sealerB.open(oldRow, oldOfB).decodeToString())
+            sealerB.open(newRow, sealerB.seal(newRow, "nuova di B".toByteArray()))
+
+            signIn(profileA, appKeyEpoch1)
+            assertNull(dev.coordinator.syncNow()!!.failure)
+            assertRejected("Tornati ad A, la sua riga vecchia va rifiutata", profileA.id, oldRow, oldOfA)
+            assertEquals(
+                "nuova di A",
+                PampaAppSyncSealer(gw, dev.versionFile, profileA.id).open(newRow, newOfA).decodeToString(),
+            )
+
+            signIn(profileB, appKeyB)
+            assertNull(dev.coordinator.syncNow()!!.failure)
+            assertRejected("Anche il pavimento di B deve restare", profileB.id, oldRow, oldOfB)
+
+            gw.state.value = AccountState.SignedOut
+            dev.coordinator.handleRemoteWipe()
+            assertFalse("L'uscita da remoto cancella le versioni di tutti gli account", dev.versionFile.exists())
+        } finally {
+            dev.close()
+        }
+    }
+
+    @Test
+    fun `il pavimento salvato da una versione precedente dell'app vale ancora dopo un altro account`() = runBlocking {
+        val dir = tempDir("ft-legacy-floor")
+        val versionFile = File(dir, TransitSyncCoordinator.SYNC_VERSIONS_FILE)
+        val key = "${TransitSyncSchema.SpaceStops.value}|ab12"
+        versionFile.writeText(
+            JSONObject().put("accountId", profileA.id).put("versions", JSONObject().put(key, 2L)).toString(),
+        )
+        val gw = FakeAccountGateway(
+            initialState = AccountState.SignedIn(profileB),
+            appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyB)),
+        )
+        val oldRow = SyncSealContext(TransitSyncSchema.SpaceStops, "ab12", version = 1L)
+        try {
+            val sealerB = PampaAppSyncSealer(gw, versionFile, profileB.id)
+            sealerB.open(oldRow, sealerB.seal(oldRow, "di B".toByteArray()))
+
+            gw.appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyEpoch1))
+            gw.state.value = AccountState.SignedIn(profileA)
+            val sealerA = PampaAppSyncSealer(gw, versionFile, profileA.id)
+            val opened = runCatching { sealerA.open(oldRow, sealerA.seal(oldRow, "vecchia di A".toByteArray())) }
+            assertTrue(opened.exceptionOrNull() is SyncSealException)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `una riga aperta mentre parte l'uscita da remoto non fa rinascere le versioni`() = runBlocking {
+        val dir = tempDir("ft-wipe-open")
+        val versionFile = File(dir, TransitSyncCoordinator.SYNC_VERSIONS_FILE)
+        val gw = FakeAccountGateway(
+            initialState = AccountState.SignedIn(profileA),
+            appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyEpoch1)),
+        )
+        val valid = java.util.concurrent.atomic.AtomicBoolean(true)
+        val checks = java.util.concurrent.atomic.AtomicInteger()
+        val row = SyncSealContext(TransitSyncSchema.SpaceStops, "ab12", version = 1L)
+        try {
+            val payload = PampaAppSyncSealer(gw, versionFile, profileA.id).seal(row, "riga".toByteArray())
+            val opening = java.util.concurrent.CountDownLatch(1)
+            val wiping = java.util.concurrent.CountDownLatch(1)
+            val sealer = PampaAppSyncSealer(gw, versionFile, profileA.id, isSessionValid = {
+                val now = valid.get()
+                // Il terzo controllo e' quello appena prima di aprire: la sessione e' ancora buona,
+                // e l'uscita da remoto comincia esattamente adesso.
+                if (checks.incrementAndGet() == 3) {
+                    opening.countDown()
+                    wiping.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                    Thread.sleep(100)
+                }
+                now
+            })
+            val job = async(Dispatchers.IO) { runCatching { sealer.open(row, payload) } }
+            assertTrue(opening.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            valid.set(false)
+            wiping.countDown()
+            TransitSyncCoordinator.deleteSyncDiskFiles(dir)
+            job.await()
+            assertEquals(3, checks.get())
+            assertFalse("Il file cancellato non deve rinascere", versionFile.exists())
+
+            val half = File(versionFile.path + ".part").apply { writeText("meta'") }
+            TransitSyncCoordinator.deleteSyncDiskFiles(dir)
+            assertFalse("Nemmeno una scrittura interrotta deve restare", half.exists())
+        } finally {
+            dir.deleteRecursively()
         }
     }
 
@@ -843,6 +966,16 @@ class Fase6SyncAccountBackupTest {
             try {
                 reopened.open(ctxV1, sealedV1)
                 fail("Un rollback a versione 1 dopo versione 2 deve essere rifiutato (M12)")
+            } catch (_: SyncSealException) {
+            }
+
+            // Anche un sigillo nato prima, che aveva gia' caricato le sue versioni, vede quelle nuove
+            val ctxOldV1 = SyncSealContext(TransitSyncSchema.SpaceStops, "ef56", version = 1L)
+            val ctxOldV2 = SyncSealContext(TransitSyncSchema.SpaceStops, "ef56", version = 2L)
+            reopened.open(ctxOldV2, sealer.seal(ctxOldV2, "nuova".toByteArray()))
+            try {
+                sealer.open(ctxOldV1, sealer.seal(ctxOldV1, "vecchia".toByteArray()))
+                fail("Il pavimento alzato da un altro sigillo dello stesso account deve valere")
             } catch (_: SyncSealException) {
             }
 

@@ -58,8 +58,11 @@ import org.json.JSONObject
  * - **Legato alla sessione ([sessionAccountId] + [isSessionValid]):** se l'account cambia o la
  *   generazione viene invalidata in volo, rifiuta immediatamente senza mischiare chiavi o dati.
  * - **Persistenza M12 serializzata:** l'aggiornamento e la scrittura su disco di `lastSeen`
- *   avvengono insieme dentro `lock`; se il salvataggio fallisce, lo stato in memoria viene
+ *   avvengono insieme dentro `versionFileLock`; se il salvataggio fallisce, lo stato in memoria viene
  *   invalidato e l'apertura fallisce con [SyncSealException] invece di proseguire silenziosamente.
+ * - **Un pavimento per account:** il file tiene le versioni di ogni account passato da questo
+ *   telefono. Con un solo account alla volta bastava passare ad un altro e tornare indietro
+ *   perche' il server potesse riproporre righe vecchie al primo, e il telefono le accettasse.
  */
 class PampaAppSyncSealer(
     private val gateway: TransitAccountGateway,
@@ -68,7 +71,6 @@ class PampaAppSyncSealer(
     private val isSessionValid: () -> Boolean = { true },
 ) : SyncSealer {
 
-    private val lock = Any()
     private var cipherAccountId: String? = null
     private var cipher: PampaRecordCipher? = null
 
@@ -80,7 +82,7 @@ class PampaAppSyncSealer(
         val keyResult = rawKey as? AppKeyResult.Ok
             ?: throw SyncSealException(sealUnavailableMessage(rawKey))
         val field = try {
-            synchronized(lock) {
+            synchronized(versionFileLock) {
                 cipherFor(accountId).seal(
                     key = keyResult.currentKey,
                     epoch = keyResult.current,
@@ -105,7 +107,7 @@ class PampaAppSyncSealer(
             ?: throw SyncSealException(sealUnavailableMessage(rawKey))
         val field = PampaBase64.encode(payload.bytes)
         return try {
-            synchronized(lock) {
+            synchronized(versionFileLock) {
                 ensureSessionStillValid(accountId)
                 val c = cipherFor(accountId)
                 val id = "${context.space.value}|${context.recordId}"
@@ -134,15 +136,6 @@ class PampaAppSyncSealer(
         }
     }
 
-    /** Pulisce le versioni ricordate in memoria e su disco (uscita da remoto `onWiped` o cambio account). */
-    fun clear() {
-        synchronized(lock) {
-            cipherAccountId = null
-            cipher = null
-            runCatching { versionStoreFile.delete() }
-        }
-    }
-
     private fun requireSessionAccountId(): String {
         if (!isSessionValid()) throw SyncSealException("sessione invalidata")
         val active = (gateway.state.value as? AccountState.SignedIn)?.profile?.id
@@ -167,23 +160,27 @@ class PampaAppSyncSealer(
         }
     }
 
+    /**
+     * Il cifrario dell'account, con le versioni rilette dal file ogni volta: un altro sigillo dello
+     * stesso account puo' averle alzate dopo che questo ha caricato le sue.
+     */
     private fun cipherFor(accountId: String): PampaRecordCipher {
-        val existing = cipher
-        if (existing != null && cipherAccountId == accountId) return existing
-        val created = PampaRecordCipher(accountId, gateway.packageName)
-        val restored = loadLastSeen(accountId)
-        if (restored.isNotEmpty()) created.remember(restored)
+        val current = cipher?.takeIf { cipherAccountId == accountId }
+            ?: PampaRecordCipher(accountId, gateway.packageName)
+        current.remember(loadLastSeen(accountId))
         cipherAccountId = accountId
-        cipher = created
-        return created
+        cipher = current
+        return current
     }
 
-    private fun loadLastSeen(expectedAccountId: String): Map<String, Long> = runCatching {
-        if (!versionStoreFile.isFile) return emptyMap()
-        val root = JSONObject(versionStoreFile.readText())
-        if (root.optString("accountId") != expectedAccountId) return emptyMap()
-        val versions = root.optJSONObject("versions") ?: return emptyMap()
-        buildMap {
+    private fun loadLastSeen(expectedAccountId: String): Map<String, Long> {
+        val accounts = try {
+            readAccounts()
+        } catch (e: IOException) {
+            throw SyncSealException("versioni gia' viste non leggibili", e)
+        }
+        val versions = accounts.optJSONObject(expectedAccountId) ?: return emptyMap()
+        return buildMap {
             val keys = versions.keys()
             while (keys.hasNext()) {
                 val k = keys.next()
@@ -191,16 +188,34 @@ class PampaAppSyncSealer(
                 if (v >= 0L) put(k, v)
             }
         }
-    }.getOrDefault(emptyMap())
+    }
 
     private fun persistLastSeen(accountId: String, versions: Map<String, Long>): Boolean = runCatching {
-        val mapObj = JSONObject()
-        for ((k, v) in versions) mapObj.put(k, v)
-        val root = JSONObject()
-            .put("accountId", accountId)
-            .put("versions", mapObj)
-        Durable.write(versionStoreFile, root.toString())
+        val accounts = readAccounts()
+        val mapObj = accounts.optJSONObject(accountId) ?: JSONObject()
+        for ((k, v) in versions) if (v > mapObj.optLong(k, -1L)) mapObj.put(k, v)
+        accounts.put(accountId, mapObj)
+        Durable.write(versionStoreFile, JSONObject().put("accounts", accounts).toString())
     }.getOrDefault(false)
+
+    /**
+     * I pavimenti di tutti gli account, `accountId -> { "raccolta|riga": versione }`. Legge anche il
+     * formato con un account solo (`accountId` + `versions`): chi aggiorna l'app non riparte da zero.
+     *
+     * Un file che c'e' ma non si legge e' un [IOException], non un archivio vuoto: la scrittura dopo
+     * cancellerebbe le versioni di tutti. Un JSON rovinato invece riparte da vuoto, perche' li' non
+     * c'e' piu' niente da salvare e rifiutare vorrebbe dire non sincronizzare mai piu'.
+     */
+    private fun readAccounts(): JSONObject {
+        if (!versionStoreFile.exists()) return JSONObject()
+        val text = versionStoreFile.readText()
+        val root = runCatching { JSONObject(text) }.getOrNull() ?: return JSONObject()
+        root.optJSONObject("accounts")?.let { return it }
+        val legacyAccount = root.optString("accountId")
+        val legacyVersions = root.optJSONObject("versions")
+        if (legacyAccount.isEmpty() || legacyVersions == null) return JSONObject()
+        return JSONObject().put(legacyAccount, legacyVersions)
+    }
 
     private fun sealUnavailableMessage(result: AppKeyResult): String = when (result) {
         AppKeyResult.NoE2e -> "cifratura dell'account non ancora attiva"
@@ -210,6 +225,23 @@ class PampaAppSyncSealer(
         AppKeyResult.SignedOut -> "nessun account collegato"
         AppKeyResult.NoStore -> "Pampa Store non presente"
         is AppKeyResult.Ok -> "chiave non disponibile"
+    }
+
+    companion object {
+        /**
+         * Uno per processo e non uno per sigillo, perche' il file e' uno per tutti gli account e si
+         * riscrive intero: la sessione che finisce e quella che comincia non devono cancellarsi le
+         * versioni a vicenda. [deleteVersions] usa lo stesso lock: chi sta aprendo una riga o finisce
+         * di scrivere prima della cancellazione, o trova la sessione invalidata, e il file non rinasce.
+         */
+        private val versionFileLock = Any()
+
+        fun deleteVersions(versionStoreFile: File): Boolean =
+            synchronized(versionFileLock) {
+                // Anche il file di lavoro: una scrittura interrotta a meta' lo lascia in giro.
+                File(versionStoreFile.path + Durable.PART_SUFFIX).delete()
+                versionStoreFile.delete()
+            }
     }
 }
 

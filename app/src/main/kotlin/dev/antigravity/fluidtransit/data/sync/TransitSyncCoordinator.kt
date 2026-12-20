@@ -96,7 +96,7 @@ class TransitSyncCoordinator internal constructor(
     private val scope: CoroutineScope,
     private val stateDir: File,
     private val engineFactory: (accountId: String, generation: Long, isSessionValid: () -> Boolean) -> ManagedEngine,
-    private val deleteDiskArtifacts: () -> Unit,
+    private val deleteDiskArtifacts: (keepVersionFloors: Boolean) -> Unit,
     private val schedulePeriodicWork: () -> Unit,
     private val cancelBackgroundWorkBlocking: () -> Unit,
     private val onRemoteApplied: (RemoteApplySummary) -> Unit = {},
@@ -578,7 +578,7 @@ class TransitSyncCoordinator internal constructor(
                 clearPendingOps()
                 clearOwner()
                 synchronized(engineLock) { closeEngineLocked() }
-                deleteDiskArtifacts()
+                deleteDiskArtifacts(false)
                 _overview.value = SyncOverview()
                 _syncStatus.value = null
                 FluidLog.event("sync", "pulizia completa su uscita da remoto")
@@ -619,7 +619,9 @@ class TransitSyncCoordinator internal constructor(
                 return null
             }
             clearPendingOps()
-            deleteDiskArtifacts()
+            // Le versioni gia' viste restano: se A torna su questo telefono, il server non deve
+            // potergli ripresentare come nuova una riga vecchia.
+            deleteDiskArtifacts(true)
             if (!writeOwner(accountId, seedComplete = true)) return null
             recoverLocalOnStart = false
             onWipedCleanup()
@@ -1131,18 +1133,25 @@ class TransitSyncCoordinator internal constructor(
         internal const val SYNC_PENDING_OPS_FILE = "fluid_sync_pending.jsonl"
         internal const val BACKUP_FINGERPRINT_FILE = "fluid_backup_fingerprint.txt"
 
-        fun deleteSyncDiskFiles(dir: File) {
+        /**
+         * Toglie dal disco tutto cio' che la sincronizzazione ci ha scritto. Con [keepVersionFloors]
+         * restano solo le versioni gia' viste (`M12`), che sono divise per account: serve al cambio
+         * di account, mentre l'uscita da remoto cancella anche quelle.
+         */
+        fun deleteSyncDiskFiles(dir: File, keepVersionFloors: Boolean = false) {
             val names = listOf(
                 SYNC_DB_NAME,
                 "$SYNC_DB_NAME-wal",
                 "$SYNC_DB_NAME-shm",
-                SYNC_VERSIONS_FILE,
                 SYNC_PENDING_OPS_FILE,
                 SYNC_OWNER_FILE,
                 BACKUP_FINGERPRINT_FILE,
             )
             for (name in names) {
                 runCatching { File(dir, name).delete() }
+            }
+            if (!keepVersionFloors) {
+                runCatching { PampaAppSyncSealer.deleteVersions(File(dir, SYNC_VERSIONS_FILE)) }
             }
         }
 
@@ -1196,7 +1205,7 @@ class TransitSyncCoordinator internal constructor(
                         },
                     )
                 },
-                deleteDiskArtifacts = { deleteSyncDiskFiles(dir) },
+                deleteDiskArtifacts = { keepVersionFloors -> deleteSyncDiskFiles(dir, keepVersionFloors) },
                 schedulePeriodicWork = { FluidSyncWork.schedulePeriodic(app) },
                 cancelBackgroundWorkBlocking = {
                     runCatching {

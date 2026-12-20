@@ -340,7 +340,7 @@ class Fase6AccountFeedbackDiagnosticsUiTest {
                 val engine = FluidSync(store, relay, sealer, node = "robo", dispatcher = Dispatchers.Unconfined)
                 TransitSyncCoordinator.ManagedEngine(accountId, gen, engine) { runCatching { (store as Closeable).close() } }
             },
-            deleteDiskArtifacts = { TransitSyncCoordinator.deleteSyncDiskFiles(noBackup) },
+            deleteDiskArtifacts = { keep -> TransitSyncCoordinator.deleteSyncDiskFiles(noBackup, keep) },
             schedulePeriodicWork = {},
             cancelBackgroundWorkBlocking = {},
         )
@@ -369,7 +369,7 @@ class Fase6AccountFeedbackDiagnosticsUiTest {
                 val engine = FluidSync(store, relay, sealer, node = "robo2", dispatcher = Dispatchers.Unconfined)
                 TransitSyncCoordinator.ManagedEngine(accountId, gen, engine) { runCatching { (store as Closeable).close() } }
             },
-            deleteDiskArtifacts = { TransitSyncCoordinator.deleteSyncDiskFiles(noBackup) },
+            deleteDiskArtifacts = { keep -> TransitSyncCoordinator.deleteSyncDiskFiles(noBackup, keep) },
             schedulePeriodicWork = {},
             cancelBackgroundWorkBlocking = {},
         )

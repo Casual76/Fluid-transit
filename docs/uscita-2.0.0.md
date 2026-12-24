@@ -1,6 +1,7 @@
 # Uscita della 2.0.0
 
-**Bozza del 24/12/2026.** Nome: Fluid Transit 2.0.0. Codice: `versionCode = 12`.
+**Bozza del 24/12/2026.** Nome: Fluid Transit 2.0.0. Codice: `versionCode = 13`
+(la 12 è delle build di prova, che hanno lo stesso nome).
 La versione pubblicata adesso è la 1.4.2 (`versionCode = 11`).
 Niente si pubblica e niente si installa prima del sì scritto di Alessio.
 
@@ -13,7 +14,7 @@ Niente si pubblica e niente si installa prima del sì scritto di Alessio.
 > - **Account Pampa:** fermate, linee, luoghi e routine si sincronizzano fra i tuoi dispositivi, cifrati. Puoi creare e ripristinare un backup.
 > - **Aria:** l'assistente è quello di PampAI. Dalla mappa chiedi fermate, orari e percorsi, senza più chiavi da inserire: quelle che avevi salvato si cancellano dal telefono. In PampAI i prossimi bus arrivano anche come scheda delle partenze.
 > - **Widget rifatti:** leggibili anche piccoli, con l'anteprima nella scelta dei widget.
-> - **Nelle Impostazioni:** centro notifiche e «Segnala un problema». Tema e icona possono seguire quelli scelti in Pampa Store.
+> - **Nelle Impostazioni:** centro notifiche e «Segnala un problema». Il tema può seguire quello scelto in Pampa Store.
 >
 > Sincronizzazione e backup richiedono il nuovo Pampa Store. Aria richiede il nuovo PampAI. Senza, mappa, orari e percorsi funzionano come sempre.
 
@@ -43,7 +44,7 @@ Il modo di calcolare gli orari non è cambiato rispetto alla 1.4.2: qui si guard
 
 10. In Impostazioni c'è la riga Account Pampa. Con lo Store vecchio deve dire che va aggiornato.
 11. Tocca la Perla di Aria: con il PampAI vecchio deve dire che va aggiornato.
-12. Sulla Home ci sono ancora l'icona dell'app e il widget, e il widget mostra le partenze. L'icona è il punto da guardare di più: dalla 2.0.0 è fatta in un altro modo, e qualche launcher all'aggiornamento potrebbe toglierla dalla Home. In quel caso è ancora nell'elenco delle app.
+12. Sulla Home ci sono ancora l'icona dell'app e il widget, e il widget mostra le partenze. Se prima avevi una 2.0.0 di prova l'icona può mancare: è ancora nell'elenco delle app, basta rimetterla.
 
 Se qualcosa non torna, basta il numero del punto e uno screenshot.
 

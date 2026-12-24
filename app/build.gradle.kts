@@ -40,7 +40,8 @@ android {
         applicationId = "dev.antigravity.fluidtransit"
         minSdk = 29
         targetSdk = 36
-        versionCode = 12
+        // La 12 l'hanno le 2.0.0 di prova: con lo stesso numero non si distinguerebbero dall'uscita.
+        versionCode = 13
         versionName = "2.0.0"
 
         ndk {

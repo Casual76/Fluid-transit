@@ -2,7 +2,6 @@ package dev.antigravity.fluidtransit
 
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
@@ -31,12 +30,10 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.core.app.ApplicationProvider
 import dev.antigravity.fluidengine.account.AccountProfile
-import dev.antigravity.fluidengine.account.AccountProtocol
 import dev.antigravity.fluidengine.account.AccountState
 import dev.antigravity.fluidengine.account.AppKeyResult
 import dev.antigravity.fluidengine.account.BackupInfo
 import dev.antigravity.fluidengine.account.KeyPurpose
-import dev.antigravity.fluidengine.account.PampaAppIcons
 import dev.antigravity.fluidengine.account.PlacesAccess
 import dev.antigravity.fluidengine.account.PlacesResult
 import dev.antigravity.fluidengine.account.TokenResult
@@ -126,7 +123,6 @@ import org.robolectric.annotation.Config
 
 /**
  * Prove Robolectric + Compose UI della Fase 6 (D-03, D-04 e regressioni dei rilievi):
- * - 4 alias icone adattive nel manifest (`default`, `tinted`, `dark`, `clear`) con sola `default` accesa;
  * - tema condiviso Pampa Store + eccezione locale per-app F8.78 (`updateFromApp` / `followShared`);
  * - `AccountSyncSection` con sincronizzazione, backup cifrato (creazione + conferma ripristino) e
  *   permessi luoghi a 200%, RTL, chiaro e scuro;
@@ -142,27 +138,6 @@ class Fase6AccountFeedbackDiagnosticsUiTest {
 
     @get:Rule
     val compose = createComposeRule()
-
-    @Test
-    fun `manifest espone esattamente i 4 activity-alias d icona F10_8 con solo default acceso`() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val icons = PampaAppIcons.of(context)
-        assertTrue("PampaAppIcons deve trovare gli alias nel manifest", icons.hasAliases)
-        assertEquals("default", icons.currentIconSet())
-
-        @Suppress("DEPRECATION")
-        val info = context.packageManager.getPackageInfo(
-            context.packageName,
-            PackageManager.GET_ACTIVITIES or PackageManager.GET_META_DATA or PackageManager.MATCH_DISABLED_COMPONENTS,
-        )
-        val iconAliases = info.activities.orEmpty().filter {
-            it.targetActivity != null && it.metaData?.getString(AccountProtocol.META_ICON_SET) != null
-        }
-        val sets = iconAliases.mapNotNull { it.metaData?.getString(AccountProtocol.META_ICON_SET) }.toSet()
-        assertEquals(setOf("default", "tinted", "dark", "clear"), sets)
-        val enabledInManifest = iconAliases.filter { it.enabled }.map { it.metaData.getString(AccountProtocol.META_ICON_SET) }
-        assertEquals(listOf("default"), enabledInManifest)
-    }
 
     @Test
     fun `tema condiviso Pampa Store e override locale F8_78 funzionano su EngineSettingsStore`() = runBlocking {

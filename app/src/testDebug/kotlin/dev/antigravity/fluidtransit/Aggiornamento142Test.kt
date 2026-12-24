@@ -2,6 +2,8 @@ package dev.antigravity.fluidtransit
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.glance.state.PreferencesGlanceStateDefinition
@@ -146,6 +148,21 @@ class Aggiornamento142Test {
         val perse = attesi.lines().filter { it !in dopo }
         assertEquals("Deve cambiare solo la routine messa in pausa: $perse", 1, perse.size)
         assertTrue(perse.single().startsWith("routine.1 = 1730000000002|"))
+    }
+
+    /**
+     * Il launcher ricorda l'icona col nome del componente. Se cambia (un alias, un'activity rinominata),
+     * su qualche telefono l'aggiornamento la toglie dalla Home.
+     */
+    @Test
+    fun `l'icona sulla Home resta quella della 1_4_2`() {
+        val apri = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(context.packageName)
+        val icone = context.packageManager.queryIntentActivities(apri, PackageManager.MATCH_DISABLED_COMPONENTS)
+        assertEquals(
+            listOf("dev.antigravity.fluidtransit.MainActivity"),
+            icone.map { it.activityInfo.name },
+        )
+        assertTrue(icone.single().activityInfo.enabled)
     }
 
     @Test

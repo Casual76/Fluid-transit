@@ -118,14 +118,14 @@ troncava "Impostazioni" in "mpostazio" e tagliava i discendenti di
 "Mappa"/"Oggi") e' corretta nell'engine ma non ancora rivista dal vero: va
 guardata sul Tab S9 al 200% insieme ai punti sopra. — 08/12/2026
 
-**L'icona sulla Home, aggiornando dalla 1.4.2: da guardare.** Fino alla 1.4.2
-l'icona apriva `.MainActivity`; dalla 2.0.0 la porta l'alias `.IconaDefault`,
-perche' la famiglia d'icone possa seguire Pampa Store. Per Android sono due
-componenti diversi, e qualche launcher all'aggiornamento potrebbe togliere
-l'icona dalla Home (nell'elenco delle app resta). L'ha notato una revisione
-del codice, nessuno l'ha visto succedere: va provato un aggiornamento vero
-1.4.2 -> 2.0.0, con icona e widget sulla Home, prima di pubblicare. —
-24/12/2026
+**Le famiglie d'icone di Pampa Store: tolte dalla 2.0.0, da rimettere.** Con
+gli alias l'icona passava da `.MainActivity`, com'e' fino alla 1.4.2, a
+`.IconaDefault`: per il launcher e' un'altra app, e all'aggiornamento qualcuno
+poteva togliere l'icona dalla Home. L'account Pampa parte chiuso, quindi per
+ora non le userebbe nessuno. Il lavoro sta sul ramo
+`da-parte/icone-account-pampa`; torna quando l'engine avra' un nome che non fa
+sparire niente (voce E-256). Chi ha installato una 2.0.0 di prova fa la strada
+al contrario, e l'icona puo' sparire a lui. — 24/12/2026
 
 **Passata l'ora di salita, la navigazione ti crede a bordo.** Adesso il bus
 gia' passato si dice mentre si cammina e mentre si aspetta ("La 20 e' gia'

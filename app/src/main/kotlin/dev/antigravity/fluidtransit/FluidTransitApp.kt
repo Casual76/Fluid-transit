@@ -490,6 +490,9 @@ class FluidTransitApp : Application(), dev.antigravity.fluidengine.sync.FluidSyn
         // processo, riarmarla davanti al suo stesso giro la faceva suonare
         // due volte.
         dev.antigravity.fluidtransit.data.routines.RoutineScheduler.ensureChannel(this)
+        applicationScope.launch(Dispatchers.IO) {
+            dev.antigravity.fluidtransit.data.store.AssistantLeftovers.clear(this@FluidTransitApp)
+        }
         applicationScope.launch {
             dev.antigravity.fluidtransit.data.routines.RoutineScheduler.rescheduleMissing(this@FluidTransitApp)
         }

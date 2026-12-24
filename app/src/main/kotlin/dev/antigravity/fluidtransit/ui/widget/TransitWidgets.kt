@@ -925,6 +925,9 @@ internal fun StopWidgetBody(
     }
 }
 
+/** Margini, testata, stacco e riga impilata del formato compatto: 24 + 32 + 6 + 44 dp. */
+private val ROUTINE_TWO_LINES_MIN = 106.dp
+
 /**
  * Il corpo Glance unico del widget routine: usato tanto sulla Home (`RoutineWidget`)
  * quanto nella vetrina (`RoutineWidgetPreviewContent`). Poiche' la routine ha una
@@ -942,8 +945,12 @@ internal fun RoutineWidgetBody(
     onSurfaceClick: Action?,
 ) {
     val fontScale = context.resources.configuration.fontScale
-    val layout = resolveEngineWidgetLayout(LocalSize.current, hasFooter = false, fontScale = fontScale)
-    val rowStacked = layout.stacked || layout.compact
+    val misura = LocalSize.current
+    val layout = resolveEngineWidgetLayout(misura, hasFooter = false, fontScale = fontScale)
+    // Due righe solo se ci stanno: fino alla 1.4.2 questo widget era alto una cella, e chi l'ha gia'
+    // sulla Home se lo tiene cosi'. Li' la seconda riga usciva tagliata a meta', quindi resta quella di
+    // prima, col solo "Esci alle ...".
+    val rowStacked = layout.stacked || (layout.compact && misura.height >= ROUTINE_TWO_LINES_MIN)
     val rowLayout = if (rowStacked != layout.stacked) layout.copy(stacked = rowStacked) else layout
 
     EngineWidgetSurface(

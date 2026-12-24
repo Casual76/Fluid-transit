@@ -244,6 +244,21 @@ class Fase4WidgetsTest {
             assertTrue("RoutineWidget($size) deve mostrare bus 07:28: $routineTexts", routineTexts.any { it.contains("bus 07:28") })
         }
 
+        // Alto una cella, com'era fino alla 1.4.2: chi ce l'ha gia' sulla Home vede l'ora di uscire intera
+        // e nessuna mezza riga sotto.
+        for (height in listOf(76.dp, 84.dp, 100.dp)) {
+            val size = DpSize(338.dp, height)
+            val root = GlanceRemoteViews().compose(context, size) { RoutineWidgetPreviewContent(context, settings) }
+                .remoteViews.apply(context, FrameLayout(context))
+            measureAndLayout(context, root, size)
+            val texts = collectTextViews(root)
+            assertTrue("$size non deve avere la seconda riga", texts.none { it.text.contains("bus 07:28") })
+            val leave = texts.first { it.text.contains("Esci alle 07:25") }
+            val spot = android.graphics.Rect(0, 0, leave.width, leave.height)
+            (root as ViewGroup).offsetDescendantRectToMyCoords(leave, spot)
+            assertTrue("$size deve mostrare l'ora intera: $spot su ${root.height}", spot.bottom <= root.height)
+        }
+
         // Dato vecchio + linea 131 su 2x2 stretto (130dp), 3x2 (190x110dp) e 200% fontScale.
         val nowEpoch = 1_790_746_500L
         val staleRow = NextDeparture(

@@ -11,7 +11,7 @@ Niente si pubblica e niente si installa prima del sì scritto di Alessio.
 > - **Vetro nuovo ovunque:** barra in alto, schede in basso, pannelli e menu si leggono meglio sopra la mappa, anche col testo grande. Nuove icone e pastiglie delle linee più leggibili.
 > - **In viaggio:** su Android 16 il percorso resta nella barra di stato, con i cambi segnati. Nell'app una pillola ti riporta al viaggio da ogni scheda.
 > - **Account Pampa:** fermate, linee, luoghi e routine si sincronizzano fra i tuoi dispositivi, cifrati. Puoi creare e ripristinare un backup.
-> - **Aria:** l'assistente è quello di PampAI. Dalla mappa chiedi fermate, orari e percorsi, senza più chiavi da inserire. In PampAI i prossimi bus arrivano anche come scheda delle partenze.
+> - **Aria:** l'assistente è quello di PampAI. Dalla mappa chiedi fermate, orari e percorsi, senza più chiavi da inserire: quelle che avevi salvato si cancellano dal telefono. In PampAI i prossimi bus arrivano anche come scheda delle partenze.
 > - **Widget rifatti:** leggibili anche piccoli, con l'anteprima nella scelta dei widget.
 > - **Nelle Impostazioni:** centro notifiche e «Segnala un problema». Tema e icona possono seguire quelli scelti in Pampa Store.
 >
@@ -46,3 +46,10 @@ Il modo di calcolare gli orari non è cambiato rispetto alla 1.4.2: qui si guard
 12. Sulla Home ci sono ancora l'icona dell'app e il widget, e il widget mostra le partenze. L'icona è il punto da guardare di più: dalla 2.0.0 è fatta in un altro modo, e qualche launcher all'aggiornamento potrebbe toglierla dalla Home. In quel caso è ancora nell'elenco delle app.
 
 Se qualcosa non torna, basta il numero del punto e uno screenshot.
+
+## Quando si pubblica
+
+- La versione è `2.0.0` ovunque, senza suffissi: `versionName`, tag `stable-fluid-transit-v2.0.0`, file `fluid-transit-2.0.0.apk`.
+- In `manifest.json` si aggiornano **tutti e due** i canali, `stable` e `beta`, con gli stessi valori. Se `beta` resta alla 1.4.2, chi lo segue non riceve niente.
+- La 1.4.2 va in `history`. L'icona (`iconUrl`) è già pronta. Lo SHA-256 lo aggiunge il publisher.
+- Il merge della PR #1 mette in linea il manifest: si fa solo dopo il sì di Alessio.

@@ -480,13 +480,6 @@ class Fase3NotifyAndActivityTest {
         compose.onNodeWithText("Radice schede").assertIsDisplayed()
     }
 
-    /**
-     * L'avviso della routine passa da `FluidNotify` (R36, FT-01): la rifinitura
-     * non risuona (`onlyAlertOnce`) e la regola "non resuscitare l'avviso tolto"
-     * lo ritrova in tendina dal tag dell'engine. Se l'engine cambiasse il tag,
-     * `routineOnScreen` direbbe "non c'e'" e le rifiniture smetterebbero di
-     * aggiornare: e' questa prova a dirlo, non un utente.
-     */
     @Test
     fun `una routine cambiata da un altro telefono non fa tornare gli avvisi gia' tolti delle altre`() {
         fun routine(id: Long, label: String, minutes: Int) = Routines.Routine(
@@ -515,6 +508,11 @@ class Fase3NotifyAndActivityTest {
         RoutineScheduler.cancelAll(context)
     }
 
+    /**
+     * L'avviso della routine passa da `FluidNotify` (R36, FT-01): la rifinitura
+     * non risuona (`onlyAlertOnce`) e la regola "non resuscitare l'avviso tolto"
+     * chiede all'engine se e' ancora in tendina (R37, FT-03).
+     */
     @Test
     fun `avviso routine pubblicato da FluidNotify si riconosce in tendina e non risuona alla rifinitura`() {
         val notify = FluidNotify.get(context)
@@ -522,7 +520,7 @@ class Fase3NotifyAndActivityTest {
         val routineId = 1_733_650_000_012L
         val day = java.time.LocalDate.of(2026, 12, 8)
 
-        assertFalse(TransitNotify.routineOnScreen(nm.activeNotifications.toList(), routineId))
+        assertFalse(TransitNotify.routineOnScreen(FluidNotify.get(context), nm.activeNotifications.toList(), routineId))
 
         assertTrue(
             notify.post(TransitNotify.routineMessage(routineId, day, "Esci tra 12 min — Lavoro", "Esci alle 07:13", onlyAlertOnce = true))
@@ -531,7 +529,7 @@ class Fase3NotifyAndActivityTest {
         Shadows.shadowOf(Looper.getMainLooper()).idle()
 
         val active = nm.activeNotifications.toList()
-        assertTrue("L'avviso di FluidNotify deve risultare in tendina", TransitNotify.routineOnScreen(active, routineId))
+        assertTrue("L'avviso di FluidNotify deve risultare in tendina", TransitNotify.routineOnScreen(FluidNotify.get(context), active, routineId))
         val sbn = active.single { it.notification.channelId == TransitNotify.ChannelRoutine.id }
         assertTrue(
             "La rifinitura deve aggiornare senza suonare di nuovo",
@@ -544,12 +542,12 @@ class Fase3NotifyAndActivityTest {
             open.dataString,
         )
         // Un'altra routine il cui id finisce con le stesse cifre non si confonde.
-        assertFalse(TransitNotify.routineOnScreen(active, 12L))
+        assertFalse(TransitNotify.routineOnScreen(FluidNotify.get(context), active, 12L))
 
         // La cancellazione della routine (pausa, eliminazione) la toglie davvero.
         notify.cancel(TransitNotify.routineMessageId(routineId))
         Shadows.shadowOf(Looper.getMainLooper()).idle()
-        assertFalse(TransitNotify.routineOnScreen(nm.activeNotifications.toList(), routineId))
+        assertFalse(TransitNotify.routineOnScreen(FluidNotify.get(context), nm.activeNotifications.toList(), routineId))
     }
 
     @Test
@@ -564,14 +562,14 @@ class Fase3NotifyAndActivityTest {
         nm.notify(routineId.toInt(), legacy(TransitNotify.ChannelNavInfo.id))
         assertFalse(
             "Una notifica di un altro canale con lo stesso numero non e' l'avviso della routine",
-            TransitNotify.routineOnScreen(nm.activeNotifications.toList(), routineId),
+            TransitNotify.routineOnScreen(FluidNotify.get(context), nm.activeNotifications.toList(), routineId),
         )
         TransitNotify.cancelLegacyRoutine(nm, nm.activeNotifications.toList(), routineId)
         assertNotNull("E non va tolta", Shadows.shadowOf(nm).getNotification(routineId.toInt()))
 
         nm.notify(routineId.toInt(), legacy(TransitNotify.ChannelRoutine.id))
-        assertTrue(TransitNotify.routineOnScreen(nm.activeNotifications.toList(), routineId))
+        assertTrue(TransitNotify.routineOnScreen(FluidNotify.get(context), nm.activeNotifications.toList(), routineId))
         TransitNotify.cancelLegacyRoutine(nm, nm.activeNotifications.toList(), routineId)
-        assertFalse(TransitNotify.routineOnScreen(nm.activeNotifications.toList(), routineId))
+        assertFalse(TransitNotify.routineOnScreen(FluidNotify.get(context), nm.activeNotifications.toList(), routineId))
     }
 }

@@ -118,6 +118,15 @@ troncava "Impostazioni" in "mpostazio" e tagliava i discendenti di
 "Mappa"/"Oggi") e' corretta nell'engine ma non ancora rivista dal vero: va
 guardata sul Tab S9 al 200% insieme ai punti sopra. — 08/12/2026
 
+**L'icona sulla Home, aggiornando dalla 1.4.2: da guardare.** Fino alla 1.4.2
+l'icona apriva `.MainActivity`; dalla 2.0.0 la porta l'alias `.IconaDefault`,
+perche' la famiglia d'icone possa seguire Pampa Store. Per Android sono due
+componenti diversi, e qualche launcher all'aggiornamento potrebbe togliere
+l'icona dalla Home (nell'elenco delle app resta). L'ha notato una revisione
+del codice, nessuno l'ha visto succedere: va provato un aggiornamento vero
+1.4.2 -> 2.0.0, con icona e widget sulla Home, prima di pubblicare. —
+24/12/2026
+
 **Passata l'ora di salita, la navigazione ti crede a bordo.** Adesso il bus
 gia' passato si dice mentre si cammina e mentre si aspetta ("La 20 e' gia'
 passata", la prossima uguale dalla stessa fermata, le linee che vanno bene lo

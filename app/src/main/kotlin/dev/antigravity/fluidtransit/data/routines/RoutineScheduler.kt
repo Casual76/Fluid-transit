@@ -501,7 +501,7 @@ object RoutineScheduler {
         // "solo per aggiornarlo" lo faceva risuonare (`onlyAlertOnce` non vale
         // per una notifica che non esiste piu').
         val active = activeNotifications(nm)
-        val ancoraInTendina = active?.let { TransitNotify.routineOnScreen(it, id) } ?: true
+        val ancoraInTendina = active?.let { TransitNotify.routineOnScreen(FluidNotify.get(app), it, id) } ?: true
         // ...ma solo se l'ha tolto qualcuno. Se la tendina e' vuota perche' il
         // telefono si e' riavviato, o il processo e' morto fra il salvataggio
         // e la notifica, l'avviso di questa occorrenza non e' mai stato

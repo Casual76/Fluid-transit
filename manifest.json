@@ -19,7 +19,7 @@
       "sizeBytes": 28087936
     },
     "description": "Muoversi con i mezzi in Toscana: i bus dove sono davvero, orari che dicono se sono veri o previsti, e percorsi da un punto qualsiasi a un altro.",
-    "iconUrl": "",
+    "iconUrl": "https://raw.githubusercontent.com/Casual76/Fluid-transit/main/store/icon.png",
     "category": "General",
     "developer": "Pampa",
     "screenshots": [],

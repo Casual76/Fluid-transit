@@ -409,22 +409,12 @@ object TransitNotify {
      * Vero se l'avviso della routine e' ancora in tendina: quello di
      * `FluidNotify` o quello pubblicato a mano fino alla 2.0.0, con l'id
      * numerico della routine e senza tag.
-     *
-     * `FluidNotify` non dice se un suo messaggio e' a schermo, e la notifica
-     * la riconosce dal tag, che finisce con `/` + l'id del messaggio. Su quel
-     * dettaglio interno si regge la regola "una rifinitura non resuscita
-     * l'avviso tolto dall'utente": se l'engine lo cambiasse, questa funzione
-     * direbbe "non c'e'" e le rifiniture smetterebbero di aggiornare. Per
-     * questo `Fase3NotifyAndActivityTest` la prova contro una notifica
-     * pubblicata davvero da `FluidNotify`.
      */
-    fun routineOnScreen(active: Iterable<StatusBarNotification>, routineId: Long): Boolean {
-        val suffix = "/" + routineMessageId(routineId)
-        return active.any { sbn ->
-            sbn.notification?.channelId == ChannelRoutine.id &&
-                (sbn.tag?.endsWith(suffix) == true || isLegacyRoutine(sbn, routineId))
-        }
-    }
+    fun routineOnScreen(
+        notify: FluidNotify,
+        active: Iterable<StatusBarNotification>,
+        routineId: Long,
+    ): Boolean = notify.isShowing(routineMessageId(routineId)) || active.any { isLegacyRoutine(it, routineId) }
 
     /**
      * Toglie l'avviso della routine rimasto dalla 2.0.0 (id numerico, senza

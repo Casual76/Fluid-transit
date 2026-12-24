@@ -177,6 +177,7 @@ class Fase6SyncAccountBackupTest {
         val versionFile = File(dir, TransitSyncCoordinator.SYNC_VERSIONS_FILE)
         val periodicWorkScheduled = MutableStateFlow(false)
         var lastRemoteSummary: TransitSyncCoordinator.RemoteApplySummary? = null
+        var onRemote: () -> Unit = {}
         var wipedCallbackCount = 0
 
         val coordinator = TransitSyncCoordinator(
@@ -216,7 +217,10 @@ class Fase6SyncAccountBackupTest {
             },
             schedulePeriodicWork = { periodicWorkScheduled.value = true },
             cancelBackgroundWorkBlocking = { periodicWorkScheduled.value = false },
-            onRemoteApplied = { lastRemoteSummary = it },
+            onRemoteApplied = {
+                lastRemoteSummary = it
+                onRemote()
+            },
             onWipedCleanup = { wipedCallbackCount++ },
         )
 
@@ -926,15 +930,42 @@ class Fase6SyncAccountBackupTest {
             val offReport = dev.coordinator.syncNow()
             assertNotNull(offReport)
             assertEquals(SyncFailure.Offline, offReport!!.failure)
-            assertEquals(SyncState.OFFLINE, dev.coordinator.syncStatus.value?.state)
+            // Il collegamento dell'account fa partire da se' un altro giro: finche' corre lo stato dice
+            // «in corso», ed e' giusto. Qui conta dove si ferma.
+            withTimeout(5_000L) { dev.coordinator.syncStatus.first { it?.state == SyncState.OFFLINE } }
 
             net.online = true
             val onReport = dev.coordinator.syncNow()
             assertNotNull(onReport)
             assertNull(onReport!!.failure)
-            assertEquals(SyncState.IDLE, dev.coordinator.syncStatus.value?.state)
+            withTimeout(5_000L) { dev.coordinator.syncStatus.first { it?.state == SyncState.IDLE } }
             assertFalse(relay.rows(TransitSyncSchema.SpaceStops).isEmpty())
         } finally {
+            dev.close()
+        }
+    }
+
+    @Test
+    fun `chi esce dall'account a giro quasi finito non si vede lo stato dell'account di prima`() = runBlocking {
+        val relay = MemorySyncRelay()
+        fun gateway() = FakeAccountGateway(
+            initialState = AccountState.SignedIn(profileA),
+            appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyEpoch1)),
+        )
+        val other = DeviceRig(tempDir("ft-exit-b"), "exit_b", gateway(), relay, CoroutineScope(SupervisorJob()))
+        val gw = gateway()
+        val dev = DeviceRig(tempDir("ft-exit-a"), "exit_a", gw, relay, CoroutineScope(SupervisorJob()))
+        try {
+            other.favorites.toggleStop("112233", "Stazione SMN")
+            assertNull(other.coordinator.syncNow()!!.failure)
+
+            // L'uscita cade dopo la rete e prima che il giro racconti com'e' andata.
+            dev.onRemote = { gw.state.value = AccountState.SignedOut }
+            dev.coordinator.syncNow()
+            assertEquals("Il giro deve essere arrivato fin li'", 1, dev.favorites.stops().size)
+            assertNull(dev.coordinator.syncStatus.value)
+        } finally {
+            other.close()
             dev.close()
         }
     }
@@ -1527,6 +1558,68 @@ class Fase6SyncAccountBackupTest {
                 dev.close()
             }
         } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `lo spazio pieno dell'account non si racconta come mancanza di rete`() = runBlocking {
+        val gw = FakeAccountGateway(
+            initialState = AccountState.SignedIn(profileA),
+            tokenResult = TokenResult.Ok("tok", Long.MAX_VALUE),
+            appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyEpoch1)),
+        )
+        val server = MockWebServer()
+        server.start()
+        val dev = DeviceRig(tempDir("ft-quota"), "quota", gw, FakeSyncRelay(), CoroutineScope(SupervisorJob()))
+        try {
+            val base = server.url("/").toString()
+            val relay = PampaAppSyncRelay(gw, baseUrl = base, sessionAccountId = profileA.id)
+            suspend fun failureOf(status: Int, body: String): SyncFailure {
+                server.enqueue(MockResponse().setResponseCode(status).setBody(body))
+                return try {
+                    relay.pull(SyncSpaceId("transit.stops"), 0L, 10)
+                    error("doveva fallire")
+                } catch (e: SyncRelayException) {
+                    e.failure
+                }
+            }
+            assertEquals(
+                SyncFailure.QuotaExceeded,
+                (failureOf(507, "{\"error\":\"quota_exceeded\"}") as SyncFailure.Rejected).code,
+            )
+            assertEquals(SyncFailure.RetryLater(900_000L), failureOf(507, "{\"error\":\"storage_full\"}"))
+            assertEquals(
+                SyncFailure.RetryLater(30_000L),
+                failureOf(507, "{\"error\":\"storage_full\",\"retryAfter\":30}"),
+            )
+            assertEquals(SyncFailure.Offline, failureOf(503, "{}"))
+
+            val manager = TransitBackupManager(
+                gateway = gw,
+                source = TransitBackupSource(
+                    favorites = dev.favorites,
+                    savedPlaces = dev.savedPlaces,
+                    routines = dev.routines,
+                    readTravelMode = { TravelMode.BILANCIATO },
+                    writeTravelMode = {},
+                ),
+                syncCoordinator = dev.coordinator,
+                appVersion = "2.0.0",
+                fingerprintFile = File(dev.dir, TransitSyncCoordinator.BACKUP_FINGERPRINT_FILE),
+                baseUrl = base,
+            )
+            for ((status, body, expected) in listOf(
+                Triple(507, "{\"error\":\"quota_exceeded\"}", TransitBackupManager.BackupOutcome.Failed("spazio_pieno")),
+                Triple(507, "{\"error\":\"storage_full\"}", TransitBackupManager.BackupOutcome.Failed("storage_full")),
+                Triple(503, "{}", TransitBackupManager.BackupOutcome.Offline),
+            )) {
+                server.enqueue(MockResponse().setBody("{\"backups\":[]}"))
+                server.enqueue(MockResponse().setResponseCode(status).setBody(body))
+                assertEquals(expected, manager.backupNow())
+            }
+        } finally {
+            dev.close()
             server.shutdown()
         }
     }

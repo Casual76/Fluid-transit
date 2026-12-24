@@ -406,11 +406,16 @@ class PampaAppSyncRelay(
             val code = (parsed?.get("error") as? JsonPrimitive)?.content
                 ?: if (resp.code == 202) "waiting" else "unavailable"
             val reason = (parsed?.get("reason") as? JsonPrimitive)?.content
-            val retryAfterSec = (parsed?.get("retryAfter") as? JsonPrimitive)?.longOrNull
+            val retryAfterSec = (parsed?.get("retryAfter") as? JsonPrimitive)?.longOrNull?.takeIf { it > 0L }
             val message = (parsed?.get("message") as? JsonPrimitive)?.content
             throw SyncRelayException(
                 when {
                     resp.code == 429 -> SyncFailure.RetryLater((retryAfterSec ?: 60L) * 1000L)
+                    // I due 507 non sono «senza rete»: detti offline, una stella che non parte
+                    // resta in coda per sempre e nessuno sa che c'e' da fare spazio.
+                    code == SyncFailure.QuotaExceeded -> SyncFailure.Rejected(code, message)
+                    code == "storage_full" ->
+                        SyncFailure.RetryLater((retryAfterSec ?: STORAGE_FULL_WAIT_SECONDS) * 1000L)
                     code == "unavailable" || resp.code >= 500 -> SyncFailure.Offline
                     else -> SyncFailure.Rejected(reason ?: code, message)
                 },
@@ -499,6 +504,9 @@ class PampaAppSyncRelay(
         const val DEFAULT_BASE_URL = "https://account.pampa-apps.com"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val COLLECTION_PATTERN = Regex("[a-z0-9._-]{1,64}")
+
+        /** Quanto si aspetta se e' pieno il server di tutti e non dice quanto: come l'engine. */
+        private const val STORAGE_FULL_WAIT_SECONDS = 900L
 
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
             .followRedirects(false)

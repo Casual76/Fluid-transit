@@ -139,6 +139,7 @@ class TransitSyncCoordinator internal constructor(
     private val ownerLock = Any()
     private val pendingLock = Any()
     private val jobLock = Any()
+    private val statusLock = Any()
     private val syncMutex = Mutex()
     private val restoreMutex = Mutex()
     private val generation = AtomicLong(1L)
@@ -249,6 +250,27 @@ class TransitSyncCoordinator internal constructor(
     private fun isCurrentSession(holder: ManagedEngine): Boolean =
         !wiping && generation.get() == holder.generation && currentSignedInId() == holder.accountId
 
+    /**
+     * L'unico punto che racconta un giro alle schermate. Lo chiamano in due, l'osservatore e la fine
+     * del giro, da thread diversi: ognuno scriveva lo stato letto per conto suo, e l'ultimo a
+     * scrivere poteva essere il piu' vecchio. Si vedeva «in corso» a giro finito, o lo stato di un
+     * account appena uscito.
+     */
+    private fun publishStatus(holder: ManagedEngine) = synchronized(statusLock) {
+        if (isCurrentSession(holder) && holder.accountId.isNotEmpty()) {
+            val now = holder.engine.overview.value
+            _overview.value = now
+            _syncStatus.value = now.toSyncStatus(
+                phrases = SyncPhrases.of(FluidLanguage.Italian),
+                label = TransitSyncSchema::spaceLabelItalian,
+            )
+        } else if (currentSignedInId() == null) {
+            _syncStatus.value = null
+        }
+    }
+
+    private fun clearStatus() = synchronized(statusLock) { _syncStatus.value = null }
+
     private fun writeOwner(accountId: String, seedComplete: Boolean, localDirty: Boolean = false): Boolean =
         synchronized(ownerLock) {
             val json = JSONObject().put("accountId", accountId).put("seedComplete", seedComplete)
@@ -310,15 +332,7 @@ class TransitSyncCoordinator internal constructor(
             var lastReconciledAt: Long? = null
             holder.engine.overview.collect { ov ->
                 if (wiping || generation.get() != holder.generation) return@collect
-                _overview.value = ov
-                _syncStatus.value = if (currentSignedInId() == holder.accountId && holder.accountId.isNotEmpty()) {
-                    ov.toSyncStatus(
-                        phrases = SyncPhrases.of(FluidLanguage.Italian),
-                        label = TransitSyncSchema::spaceLabelItalian,
-                    )
-                } else {
-                    null
-                }
+                publishStatus(holder)
                 // Se `FluidSyncWorker` ha completato un giro in sottofondo nello stesso
                 // processo, svuota eventuali mutazioni locali in coda e riallinea gli archivi.
                 val successAt = ov.lastSuccessMillis
@@ -363,9 +377,7 @@ class TransitSyncCoordinator internal constructor(
                         if (wiping) return@collect
                         syncNow()
                     }
-                    else -> {
-                        _syncStatus.value = null
-                    }
+                    else -> clearStatus()
                 }
             }
         }
@@ -421,7 +433,7 @@ class TransitSyncCoordinator internal constructor(
     suspend fun syncNow(): SyncReport? {
         if (wiping) return null
         val accountId = currentSignedInId() ?: run {
-            _syncStatus.value = null
+            clearStatus()
             return null
         }
         return runTrackedSync { syncNowInternal(accountId) }
@@ -484,11 +496,7 @@ class TransitSyncCoordinator internal constructor(
                     }
                 }
 
-                _overview.value = engine.overview.value
-                _syncStatus.value = engine.overview.value.toSyncStatus(
-                    phrases = SyncPhrases.of(FluidLanguage.Italian),
-                    label = TransitSyncSchema::spaceLabelItalian,
-                )
+                publishStatus(holder)
                 if (report.failure == null) {
                     FluidLog.event("sync", "sincronizzazione completata")
                 } else {
@@ -621,8 +629,10 @@ class TransitSyncCoordinator internal constructor(
                 synchronized(engineLock) { closeEngineLocked() }
                 deleteDiskArtifacts(false)
                 if (!emptied) FluidLog.warn("sync", "archivi locali non svuotati all'uscita da remoto")
-                _overview.value = SyncOverview()
-                _syncStatus.value = null
+                synchronized(statusLock) {
+                    _overview.value = SyncOverview()
+                    _syncStatus.value = null
+                }
                 FluidLog.event("sync", "pulizia completa su uscita da remoto")
             }
         } finally {

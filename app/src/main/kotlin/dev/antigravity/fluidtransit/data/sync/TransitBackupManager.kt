@@ -175,7 +175,15 @@ class TransitBackupManager(
                 .build()
             http.newCall(req).execute().use { resp ->
                 if (resp.code !in 200..299) {
-                    return@withContext if (resp.code >= 500) BackupOutcome.Offline else BackupOutcome.Failed("http_${resp.code}")
+                    val body = runCatching { Json.parseToJsonElement(resp.body?.string().orEmpty()) as? JsonObject }
+                    val error = (body.getOrNull()?.get("error") as? JsonPrimitive)?.content
+                    return@withContext when {
+                        error == SyncFailure.QuotaExceeded -> BackupOutcome.Failed("spazio_pieno")
+                        // Pieno e' il server di tutti: la rete c'e', e fra un po' ci riprova.
+                        error == "storage_full" -> BackupOutcome.Failed(error)
+                        resp.code >= 500 -> BackupOutcome.Offline
+                        else -> BackupOutcome.Failed("http_${resp.code}")
+                    }
                 }
             }
             if (!writeFingerprintIfSameAccount(accountId, fp)) {

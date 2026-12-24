@@ -882,6 +882,7 @@ class FluidTransitApp : Application(), dev.antigravity.fluidengine.sync.FluidSyn
                 "session_changed" -> "sessione_cambiata"
                 "unexpected_tombstone" -> "tombstone_rifiutata"
                 "unavailable" -> "non_disponibile"
+                dev.antigravity.fluidengine.sync.SyncFailure.QuotaExceeded -> "spazio_pieno"
                 else -> "rifiutato"
             }
         }

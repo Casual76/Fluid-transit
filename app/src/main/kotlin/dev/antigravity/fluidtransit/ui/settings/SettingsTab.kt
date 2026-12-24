@@ -182,7 +182,11 @@ fun SettingsTab(
                             TransitBackupManager.BackupOutcome.SignedOut ->
                                 "Collega prima l'Account Pampa"
                             is TransitBackupManager.BackupOutcome.Failed ->
-                                "Backup non riuscito: riprova tra poco"
+                                if (outcome.reason == "spazio_pieno") {
+                                    "Lo spazio dell'account per quest'app è pieno"
+                                } else {
+                                    "Backup non riuscito: riprova tra poco"
+                                }
                         }
                         notifications?.show(
                             FluidNotification(

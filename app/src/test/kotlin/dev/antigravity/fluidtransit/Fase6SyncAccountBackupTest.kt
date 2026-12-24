@@ -1396,6 +1396,7 @@ class Fase6SyncAccountBackupTest {
             assertEquals(setOf("Dal backup", "Durante"), dev.favorites.stops().map { it.name }.toSet())
             assertEquals(listOf("Nonna"), dev.savedPlaces.load().map { it.label })
 
+            onPull.set { dev.favorites.toggleStop("dd04", "Durante il secondo") }
             val restored = dev.coordinator.restoreUnderLock(
                 expectedAccountId = profileA.id,
                 applyBackup = {
@@ -1405,11 +1406,16 @@ class Fase6SyncAccountBackupTest {
             )
             assertTrue("Il ripristino deciso si completa col giro dopo", restored)
             assertFalse(failOnce.get())
-            assertEquals(listOf("Altro backup"), dev.favorites.stops().map { it.name })
-            assertEquals(listOf("Zia"), dev.savedPlaces.load().map { it.label })
-            assertFalse(
-                JSONObject(File(dir, TransitSyncCoordinator.SYNC_OWNER_FILE).readText()).optBoolean("localDirty"),
+            assertNull(onPull.get())
+            assertEquals(
+                "Anche se il ripristino finisce al secondo tentativo, la stella resta",
+                setOf("Altro backup", "Durante il secondo"),
+                dev.favorites.stops().map { it.name }.toSet(),
             )
+            assertEquals(listOf("Zia"), dev.savedPlaces.load().map { it.label })
+            val owner = JSONObject(File(dir, TransitSyncCoordinator.SYNC_OWNER_FILE).readText())
+            assertFalse(owner.optBoolean("localDirty"))
+            assertFalse(owner.optBoolean("restored"))
         } finally {
             dev.close()
         }
@@ -1471,6 +1477,10 @@ class Fase6SyncAccountBackupTest {
                     first.coordinator.restoreUnderLock(
                         expectedAccountId = profileA.id,
                         applyBackup = {
+                            // Data mentre il ripristino aspettava la rete: sta nella coda su disco, e il
+                            // backup sta per toglierla dagli archivi.
+                            File(dir, TransitSyncCoordinator.SYNC_PENDING_OPS_FILE)
+                                .writeText("{\"op\":\"stop_add\",\"h\":\"cc03\",\"n\":\"Durante\",\"seq\":99}\n")
                             if (duringSpaces) {
                                 sourceOf(first).restore(backupWith("Dal backup", "Nonna"))
                                 armed.set(true)
@@ -1482,7 +1492,7 @@ class Fase6SyncAccountBackupTest {
                     )
                 }.exceptionOrNull()
                 assertTrue("Atteso il processo morto, ottenuto $death", death is ProcessDeath || death?.cause is ProcessDeath)
-                assertEquals(duringSpaces, JSONObject(ownerFile.readText()).optBoolean("localDirty"))
+                assertEquals(duringSpaces, JSONObject(ownerFile.readText()).optBoolean("restored"))
             } finally {
                 first.close(deleteDir = false)
             }
@@ -1492,9 +1502,9 @@ class Fase6SyncAccountBackupTest {
                 assertNull(restarted.coordinator.syncNow()!!.failure)
                 val stop = if (duringSpaces) "Dal backup" else "Prima"
                 val place = if (duringSpaces) "Nonna" else "Casa"
-                assertEquals(listOf(stop), restarted.favorites.stops().map { it.name })
+                assertEquals(setOf(stop, "Durante"), restarted.favorites.stops().map { it.name }.toSet())
                 assertEquals(listOf(place), restarted.savedPlaces.load().map { it.label })
-                assertFalse(JSONObject(ownerFile.readText()).optBoolean("localDirty"))
+                assertFalse(JSONObject(ownerFile.readText()).optBoolean("restored"))
             } finally {
                 restarted.close()
             }

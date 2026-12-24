@@ -129,8 +129,16 @@ class TransitSyncCoordinator internal constructor(
     /**
      * [localDirty]: la coda su disco puo' non contenere tutte le modifiche locali, perche' un
      * salvataggio di `fluid_sync_pending.jsonl` non e' riuscito mentre erano solo in memoria.
+     *
+     * [restored]: gli archivi locali sono quelli di un backup, ancora da riversare negli spazi. Non e'
+     * la stessa cosa: qui la coda e' intera e porta modifiche che il backup ha tolto dai file.
      */
-    private data class LocalOwner(val accountId: String, val seedComplete: Boolean, val localDirty: Boolean = false)
+    private data class LocalOwner(
+        val accountId: String,
+        val seedComplete: Boolean,
+        val localDirty: Boolean = false,
+        val restored: Boolean = false,
+    )
 
     private val ownerFile = File(stateDir, SYNC_OWNER_FILE)
     private val pendingOpsFile = File(stateDir, SYNC_PENDING_OPS_FILE)
@@ -236,10 +244,11 @@ class TransitSyncCoordinator internal constructor(
                     accountId,
                     seedComplete = json.optBoolean("seedComplete"),
                     localDirty = json.optBoolean("localDirty"),
+                    restored = json.optBoolean("restored"),
                 )
             }.getOrNull()
             ownerLoaded = true
-            recoverLocalOnStart = cachedOwner?.let { it.seedComplete && it.localDirty } == true
+            recoverLocalOnStart = cachedOwner?.let { it.seedComplete && (it.localDirty || it.restored) } == true
         }
         cachedOwner
     }
@@ -271,29 +280,38 @@ class TransitSyncCoordinator internal constructor(
 
     private fun clearStatus() = synchronized(statusLock) { _syncStatus.value = null }
 
-    private fun writeOwner(accountId: String, seedComplete: Boolean, localDirty: Boolean = false): Boolean =
+    private fun writeOwner(
+        accountId: String,
+        seedComplete: Boolean,
+        localDirty: Boolean = false,
+        restored: Boolean = false,
+    ): Boolean =
         synchronized(ownerLock) {
             val json = JSONObject().put("accountId", accountId).put("seedComplete", seedComplete)
             if (localDirty) json.put("localDirty", true)
+            if (restored) json.put("restored", true)
             if (!Durable.write(ownerFile, json.toString())) {
                 FluidLog.warn("sync", "salvataggio del proprietario locale fallito")
                 return@synchronized false
             }
-            cachedOwner = LocalOwner(accountId, seedComplete, localDirty)
+            cachedOwner = LocalOwner(accountId, seedComplete, localDirty, restored)
             ownerLoaded = true
             true
         }
 
     /**
-     * Mette o toglie su disco il segno [LocalOwner.localDirty]. Serve solo a semina finita:
+     * Mette o toglie su disco i segni di [LocalOwner], tutti e due in una scrittura. Servono solo a semina finita:
      * prima, la semina riversa comunque negli spazi tutto quello che c'e' negli archivi locali.
      * Falso se il segno andava cambiato e non si e' salvato.
      */
-    private fun markLocalDirty(dirty: Boolean): Boolean = synchronized(ownerLock) {
+    private fun markOwner(localDirty: Boolean, restored: Boolean): Boolean = synchronized(ownerLock) {
         val owner = readOwner() ?: return true
-        if (!owner.seedComplete || owner.localDirty == dirty) return true
-        writeOwner(owner.accountId, seedComplete = true, localDirty = dirty)
+        if (!owner.seedComplete || (owner.localDirty == localDirty && owner.restored == restored)) return true
+        writeOwner(owner.accountId, seedComplete = true, localDirty = localDirty, restored = restored)
     }
+
+    private fun markLocalDirty(dirty: Boolean): Boolean =
+        synchronized(ownerLock) { markOwner(localDirty = dirty, restored = readOwner()?.restored == true) }
 
     private fun clearOwner() {
         synchronized(ownerLock) {
@@ -571,7 +589,7 @@ class TransitSyncCoordinator internal constructor(
 
         // Un segno rimasto da prima farebbe vincere i file anche a meta' ripristino: se non si toglie
         // (la coda o il proprietario non si salvano) non si comincia nemmeno.
-        val clean = synchronized(pendingLock) { !pendingLogBroken && markLocalDirty(false) }
+        val clean = synchronized(pendingLock) { !pendingLogBroken && markOwner(localDirty = false, restored = false) }
         if (!clean) throw LocalStoreWriteException(SYNC_OWNER_FILE)
         try {
             applyBackup()
@@ -580,7 +598,8 @@ class TransitSyncCoordinator internal constructor(
             // il prossimo avvio riporta i file negli spazi, cioe' lo finisce. Senza segno anche un
             // ripristino completo sui file sarebbe stato cancellato in silenzio dalla riconciliazione.
             recoverLocalOnStart = true
-            if (!markLocalDirty(true)) throw LocalStoreWriteException(SYNC_OWNER_FILE)
+            val marked = synchronized(pendingLock) { markOwner(localDirty = pendingLogBroken, restored = true) }
+            if (!marked) throw LocalStoreWriteException(SYNC_OWNER_FILE)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -592,7 +611,7 @@ class TransitSyncCoordinator internal constructor(
         }
         writeLocalStateToSpacesLocked(engine, onlyDiverging = false)
         recoverLocalOnStart = false
-        synchronized(pendingLock) { if (!pendingLogBroken) markLocalDirty(false) }
+        synchronized(pendingLock) { markOwner(localDirty = pendingLogBroken, restored = false) }
         true
     }
 
@@ -687,6 +706,19 @@ class TransitSyncCoordinator internal constructor(
                 // Una modifica arrivata dopo la lettura degli archivi, con la coda rotta, sta solo in
                 // memoria: il proprietario appena riscritto nasce senza segno, quindi va rimesso.
                 synchronized(pendingLock) { if (pendingLogBroken) markLocalDirty(true) }
+            } else if (recoverLocalOnStart && readOwner()?.restored == true) {
+                // Un ripristino deciso e non finito. L'ordine e' il contrario di quello qui sotto: la coda
+                // e' piu' nuova dei file, perche' porta cio' che l'utente ha fatto mentre il ripristino
+                // aspettava la rete, e il backup l'ha tolto dagli archivi. Rigiocata prima, quella stella
+                // sarebbe entrata negli spazi e subito spenta, con la coda ormai vuota. Per questo il
+                // segno si toglie prima di toccarla: chi riparte da qui la trova ancora intera.
+                writeLocalStateToSpacesLocked(current.engine, onlyDiverging = true)
+                if (!isCurrentSession(current)) return null
+                val cleared = synchronized(pendingLock) { markOwner(localDirty = pendingLogBroken, restored = false) }
+                if (!cleared) return null
+                recoverLocalOnStart = false
+                drainPendingOpsLocked(current.engine)
+                FluidLog.event("sync", "ripristino interrotto completato")
             } else if (recoverLocalOnStart) {
                 // Le modifiche rimaste fuori dalla coda vivono solo negli archivi locali: prima si
                 // rigioca la coda salvata (piu' vecchia), poi gli archivi locali vincono dove

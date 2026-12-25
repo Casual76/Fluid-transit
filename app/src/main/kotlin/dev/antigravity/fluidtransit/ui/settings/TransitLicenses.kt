@@ -30,6 +30,15 @@ val TransitLicenses: List<FluidLicense> = listOf(
         url = "https://github.com/square/okhttp",
         role = "La rete: orari, tessere della mappa, aggiornamenti.",
     ),
+    // Arriva dentro DataStore (dalla 1.1.2 come libreria a parte) e dentro Glance.
+    FluidLicense(
+        name = "Protocol Buffers",
+        author = "Google LLC — Copyright 2008",
+        licence = "BSD-3-Clause",
+        url = "https://github.com/protocolbuffers/protobuf/blob/main/LICENSE",
+        role = "Il formato in cui le impostazioni e i widget salvano i dati.",
+        maven = "androidx.datastore:datastore-preferences-external-protobuf",
+    ),
     FluidLicense(
         name = "Orari e posizioni dei mezzi",
         author = "Regione Toscana, Autolinee Toscane",

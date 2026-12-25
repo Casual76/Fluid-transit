@@ -144,6 +144,11 @@ dependencies {
     implementation(project(":engine-ui"))
     implementation(project(":engine-map")) // MapLibre 13.7.1 OpenGL ES, cartoline, GeoFormat e licenze mappa
     implementation(project(":engine-storage")) // impostazioni su DataStore
+    // L'engine chiede DataStore 1.1.1, e questa riga la porta a 1.1.7 in tutto l'APK. Con la 1.1.1
+    // la primissima apertura dopo l'installazione poteva chiudere l'app: la prima lettura correva
+    // contro la scrittura che crea il file (b/337870543, corretto nella 1.1.3). Non 1.1.5 ne' 1.1.6:
+    // li' mancano le regole per R8. Si toglie quando la porta l'engine.
+    implementation("androidx.datastore:datastore-preferences:1.1.7")
     implementation(project(":engine-config")) // feature flag remoti, kill switch
     implementation(project(":engine-net")) // HTTP minimale per il manifest
     // engine-update: la prima release stabile c'e', quindi l'app deve sapersi

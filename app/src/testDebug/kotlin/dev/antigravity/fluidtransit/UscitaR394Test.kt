@@ -316,10 +316,11 @@ class UscitaR394Test {
     }
 
     @Test
-    fun `la pagina delle licenze nomina ogni fonte della mappa, foto aerea compresa`() {
+    fun `la pagina delle licenze nomina ogni fonte della mappa, foto aerea compresa, e Protocol Buffers`() {
         val pagina = (TransitLicenses + FluidMapLicenses).joinToString("\n") { "${it.name} ${it.author}" }
         for (fonte in listOf(
             "Regione Toscana", "Autolinee Toscane", "AGEA", "OpenStreetMap", "OpenFreeMap", "OpenMapTiles", "MapLibre",
+            "Protocol Buffers",
         )) {
             assertTrue("manca $fonte", fonte in pagina)
         }

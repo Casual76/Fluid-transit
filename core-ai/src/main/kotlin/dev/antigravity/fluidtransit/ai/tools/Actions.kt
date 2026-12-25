@@ -163,7 +163,7 @@ interface ActionSink {
 }
 
 internal const val ACTIONS_OFF =
-    "le azioni nell'app sono disattivate nelle impostazioni dell'assistente: l'utente puo' farlo a mano"
+    "le azioni nell'app sono disattivate nelle impostazioni dell'assistente: l'utente può farlo a mano"
 
 internal fun outcomeText(outcome: ActionOutcome, done: String): String = when (outcome) {
     ActionOutcome.DONE -> done
@@ -172,16 +172,16 @@ internal fun outcomeText(outcome: ActionOutcome, done: String): String = when (o
         "esito incerto: la mappa non ha risposto in tempo; controlla nell'app prima di riprovare"
     ActionOutcome.UNAVAILABLE -> ACTIONS_OFF
     ActionOutcome.NO_MAP ->
-        "non fatto: la mappa non ha risposto (non e' aperta, o e' occupata); l'utente puo' farlo a mano"
-    ActionOutcome.FAILED -> "non fatto: c'e' stato un errore nell'app; l'utente puo' farlo a mano"
+        "non fatto: la mappa non ha risposto (non è aperta, o è occupata); l'utente può farlo a mano"
+    ActionOutcome.FAILED -> "non fatto: c'è stato un errore nell'app; l'utente può farlo a mano"
     ActionOutcome.NO_ITINERARY ->
-        "non fatto: adesso non c'e' nessun itinerario con i mezzi verso quel posto " +
+        "non fatto: adesso non c'è nessun itinerario con i mezzi verso quel posto " +
             "(di notte capita), quindi la navigazione non parte"
     ActionOutcome.NO_ORIGIN ->
-        "non fatto: non so da dove parti, la posizione non e' disponibile: " +
+        "non fatto: non so da dove parti, la posizione non è disponibile: " +
             "chiedi all'utente da dove parte o di accendere la posizione"
     ActionOutcome.NO_DATA -> "non fatto: gli orari non sono ancora scaricati"
-    ActionOutcome.NOT_FOUND -> "non fatto: non c'e' piu', e' stato tolto nel frattempo"
+    ActionOutcome.NOT_FOUND -> "non fatto: non c'è più, è stato tolto nel frattempo"
 }
 
 /**

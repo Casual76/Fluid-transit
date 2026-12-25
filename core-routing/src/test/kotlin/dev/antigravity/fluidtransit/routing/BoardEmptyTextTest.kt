@@ -158,7 +158,7 @@ class BoardEmptyTextTest {
         // Le altre schermate non cambiano parole.
         assertEquals(
             DepartureText.empty(DepartureText.Trouble.FERMATA_SCONOSCIUTA).title,
-            "Questa fermata non c'e' piu'",
+            "Questa fermata non c'è più",
         )
         // E tutte le altre situazioni restano quelle di sempre.
         for (t in DepartureText.Trouble.entries - DepartureText.Trouble.FERMATA_SCONOSCIUTA) {

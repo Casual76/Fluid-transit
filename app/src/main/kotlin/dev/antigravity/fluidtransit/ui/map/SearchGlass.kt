@@ -311,7 +311,7 @@ fun SearchGlass(
                                 "Sto preparando la ricerca di fermate e linee: " +
                                     "un attimo e riprova."
                             } else if (transitSearch == TransitSearch.FAILED) {
-                                "La ricerca di fermate e linee non e' riuscita a " +
+                                "La ricerca di fermate e linee non è riuscita a " +
                                     "partire con gli orari di oggi. Riapri l'app; se " +
                                     "succede ancora, Stato dei dati in Impostazioni " +
                                     "dice cosa non va."
@@ -325,7 +325,7 @@ fun SearchGlass(
                                 // "Prova con meno lettere" con una lettera
                                 // sola non vuol dire niente, e con un
                                 // carattere si cercano solo le sigle.
-                                "Nessuna linea si chiama cosi'. Per le fermate " +
+                                "Nessuna linea si chiama così. Per le fermate " +
                                     "e i luoghi servono almeno due lettere."
                             } else if (placesReady) {
                                 "Niente con questo nome. Prova con meno lettere."
@@ -437,7 +437,7 @@ fun SearchGlass(
                 if (recents.isEmpty() && nearby.isEmpty() && recentLines.isEmpty()) {
                     item {
                         Text(
-                            text = "Scrivi il nome di una fermata o il numero di una linea.\nQuello che cerchi restera' qui per la prossima volta.",
+                            text = "Scrivi il nome di una fermata o il numero di una linea.\nQuello che cerchi resterà qui per la prossima volta.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),

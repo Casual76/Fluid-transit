@@ -382,7 +382,7 @@ internal fun RouteInfo.headerText(dir: RouteInfo.Direction?): String = buildStri
         if (dir.spreadStops > 0) {
             append(
                 " Fra fermate vicinissime il divario lo stimiamo " +
-                    "noi: il feed pubblica lo stesso minuto per tutte.",
+                    "noi: la Regione pubblica lo stesso minuto per tutte.",
             )
         }
     }

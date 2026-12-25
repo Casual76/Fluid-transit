@@ -73,7 +73,7 @@ class UpdateStateTest {
     @Test
     fun `un controllo fallito senza dettagli dice che non sa perche'`() {
         val s = stato(error = "") as FluidUpdateUiState.CheckFailed
-        assertTrue(s.message.orEmpty().contains("non sappiamo dire perche'"))
+        assertTrue(s.message.orEmpty().contains("non sappiamo dire perché"))
     }
 
     @Test
@@ -122,7 +122,7 @@ class UpdateStateTest {
     fun `un'installazione fallita senza una versione nota non cade`() {
         val s = stato(install = AppUpdateInstallState.Error(""))
         assertTrue(s is FluidUpdateUiState.Failed)
-        assertTrue((s as FluidUpdateUiState.Failed).message.contains("non e' riuscita"))
+        assertTrue((s as FluidUpdateUiState.Failed).message.contains("non è riuscita"))
     }
 
     @Test

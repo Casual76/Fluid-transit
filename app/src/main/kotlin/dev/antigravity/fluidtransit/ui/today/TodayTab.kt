@@ -571,7 +571,7 @@ fun TodayTab(
                             FluidListRow(
                                 title = "Nessuna routine, per ora",
                                 subtitle = "Nel dettaglio di un viaggio trovi \"Fanne una routine\": " +
-                                    "l'app calcolera' da sola quando devi uscire",
+                                    "l'app calcolerà da sola quando devi uscire",
                             )
                         }
                     },
@@ -633,7 +633,7 @@ fun TodayTab(
                             esitoAvvisi?.isFailure == true -> FluidListGroup(glass = true) {
                                 FluidListRow(
                                     title = "Non sappiamo se ci sono avvisi",
-                                    subtitle = "Non siamo riusciti a scaricarli: non e' la stessa cosa " +
+                                    subtitle = "Non siamo riusciti a scaricarli: non è la stessa cosa " +
                                         "che non ce ne siano. Apri per riprovare",
                                     onClick = onOpenAlerts,
                                 )

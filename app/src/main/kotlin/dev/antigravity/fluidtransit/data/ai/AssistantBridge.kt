@@ -408,7 +408,7 @@ class AssistantBridge(private val app: FluidTransitApp) : TransitBridge {
     override suspend fun alerts(): List<String> {
         val lista = app.realtime.fetchAlertsOrNull()
             ?: return listOf(
-                "Non e' stato possibile scaricare gli avvisi di servizio: " +
+                "Non è stato possibile scaricare gli avvisi di servizio: " +
                     "non sappiamo se ce ne siano.",
             )
         val righe = lista.map { a ->
@@ -429,7 +429,7 @@ class AssistantBridge(private val app: FluidTransitApp) : TransitBridge {
         val status = app.realtime.status.value
         val source = when (status.source) {
             dev.antigravity.fluidtransit.data.rt.RealtimeClient.Source.PROXY -> "dal servizio Pampa"
-            dev.antigravity.fluidtransit.data.rt.RealtimeClient.Source.DIRECT -> "dal feed ufficiale"
+            dev.antigravity.fluidtransit.data.rt.RealtimeClient.Source.DIRECT -> "direttamente dalla Regione"
             dev.antigravity.fluidtransit.data.rt.RealtimeClient.Source.SCHEDULE_ONLY -> "nessuno: solo orari di tabella"
         }
         // L'eta' con le parole del resto dell'app: qui erano secondi nudi, e
@@ -450,7 +450,7 @@ class AssistantBridge(private val app: FluidTransitApp) : TransitBridge {
         is BundleState.Downloading -> "in scaricamento (${(state.progress * 100).toInt()}%)"
         is BundleState.AskMetered -> "in attesa: servono ${state.bytes / 1_000_000} MB su rete a consumo"
         BundleState.WaitingForWifi -> "in attesa del Wi-Fi"
-        BundleState.Missing -> "mancante: l'orario non e' ancora stato scaricato"
+        BundleState.Missing -> "mancante: l'orario non è ancora stato scaricato"
         // La stessa frase delle due schermate. Qui conta il doppio: quello
         // che legge l'assistente finisce in una risposta a voce, e un
         // messaggio di eccezione letto ad alta voce e' una supercazzola.
@@ -481,7 +481,7 @@ class AssistantBridge(private val app: FluidTransitApp) : TransitBridge {
             !finito -> "controllo avviato, ancora in corso"
             dopo is BundleState.Ready && prima != null && dopo.buildId != prima ->
                 "aggiornati: versione ${dopo.buildId}"
-            dopo is BundleState.Ready -> "gia' aggiornati (versione ${dopo.buildId})"
+            dopo is BundleState.Ready -> "già aggiornati (versione ${dopo.buildId})"
             else -> dataStatus()
         }
     }

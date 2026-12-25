@@ -125,7 +125,7 @@ fun DepartureRowUi(
                         }
                     },
                     onSupportTap?.let { tap ->
-                        CustomAccessibilityAction("Perche' questo numero") {
+                        CustomAccessibilityAction("Perché questo numero") {
                             tap(supportBounds)
                             true
                         }
@@ -214,7 +214,7 @@ fun DepartureRowUi(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                             role = Role.Button,
-                            onClickLabel = "Perche' questo numero",
+                            onClickLabel = "Perché questo numero",
                             onClick = { onSupportTap(supportBounds) },
                         )
                 },

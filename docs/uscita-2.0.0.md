@@ -54,4 +54,5 @@ Se qualcosa non torna, basta il numero del punto e uno screenshot.
 - In `manifest.json` si aggiornano **tutti e due** i canali, `stable` e `beta`, con gli stessi valori. Se `beta` resta alla 1.4.2, chi lo segue non riceve niente.
 - La 1.4.2 va in `history`. L'icona (`iconUrl`) è già pronta. Lo SHA-256 lo aggiunge il publisher.
 - L'Account Pampa non si nomina: né nelle note, né in `manifest.json`, né nella schermata di benvenuto. Per il pubblico parte chiuso.
+- **Prima il merge, poi il publisher.** Nel manifest del ramo ci sono già l'icona e le note vecchie con gli accenti a posto; il publisher parte da quello che trova su `main` e conserva la cronologia così com'è (controllato nel suo codice il 25/12). Al contrario, il merge andrebbe in conflitto sul manifest.
 - Il merge della PR #1 mette in linea il manifest: si fa solo dopo il sì di Alessio.

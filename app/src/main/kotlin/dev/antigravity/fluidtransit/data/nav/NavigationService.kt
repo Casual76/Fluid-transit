@@ -637,7 +637,7 @@ class NavigationService : Service() {
         destName = p.destName,
         phase = "lost",
         headline = "Gli orari sono cambiati",
-        detail = "la corsa che seguivi non c'e' piu' negli orari nuovi: cerca di nuovo il percorso",
+        detail = "la corsa che seguivi non c'è più negli orari nuovi: cerca di nuovo il percorso",
         stopsRemaining = 0,
         totalStops = 0,
         etaEpoch = 0,
@@ -1503,9 +1503,9 @@ class NavigationService : Service() {
          * e' il momento di alzarsi.
          */
         internal fun dove(stopsAway: Int): String = when {
-            stopsAway <= 0 -> "e' alla tua fermata"
-            stopsAway == 1 -> "e' alla fermata prima"
-            else -> "e' a " + dev.antigravity.fluidtransit.routing.Words
+            stopsAway <= 0 -> "è alla tua fermata"
+            stopsAway == 1 -> "è alla fermata prima"
+            else -> "è a " + dev.antigravity.fluidtransit.routing.Words
                 .count(stopsAway, "fermata", "fermate")
         }
 
@@ -1521,7 +1521,7 @@ class NavigationService : Service() {
          */
         internal fun attesa(seconds: Long): String = when {
             seconds < -dev.antigravity.fluidtransit.routing.Times.NOW_SECONDS ->
-                "e' gia' partita"
+                "è già partita"
             seconds <= dev.antigravity.fluidtransit.routing.Times.NOW_SECONDS -> "parte ora"
             else -> "parte tra " +
                 dev.antigravity.fluidtransit.routing.Times.durationLabel(seconds.toInt())

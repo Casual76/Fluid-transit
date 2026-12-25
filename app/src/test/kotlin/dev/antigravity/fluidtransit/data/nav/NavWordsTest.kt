@@ -24,7 +24,7 @@ class NavWordsTest {
     fun `non esiste "parte tra 0 min"`() {
         // Il caso che si vedeva davvero: bus partito da poco, conto a zero.
         assertEquals("parte ora", NavigationService.attesa(-20))
-        assertEquals("e' gia' partita", NavigationService.attesa(-90))
+        assertEquals("è già partita", NavigationService.attesa(-90))
     }
 
     @Test
@@ -46,15 +46,15 @@ class NavWordsTest {
         // E' tecnicamente giusto e non lo dice nessuno: chi aspetta alla
         // fermata dice "e' alla fermata prima", e da li' si guarda in fondo
         // alla strada invece di guardare il telefono.
-        assertEquals("e' alla fermata prima", NavigationService.dove(1))
-        assertEquals("e' a 3 fermate", NavigationService.dove(3))
+        assertEquals("è alla fermata prima", NavigationService.dove(1))
+        assertEquals("è a 3 fermate", NavigationService.dove(3))
     }
 
     @Test
     fun `zero fermate non e' "a 0 fermate" ma il momento di alzarsi`() {
-        assertEquals("e' alla tua fermata", NavigationService.dove(0))
+        assertEquals("è alla tua fermata", NavigationService.dove(0))
         // Il bus appena sfuggito arriva qui come zero, non come negativo —
         // ma se ci arrivasse, non deve uscire "a -2 fermate".
-        assertEquals("e' alla tua fermata", NavigationService.dove(-2))
+        assertEquals("è alla tua fermata", NavigationService.dove(-2))
     }
 }

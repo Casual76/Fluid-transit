@@ -19,7 +19,7 @@ class DepartureTextTest {
         val alle1415 = java.time.ZonedDateTime.of(2026, 9, 30, 14, 15, 0, 0, Ftb.ROME).toEpochSecond()
         assertEquals("la prossima alle 14:15", DepartureText.afterMissed(alle1415))
         assertEquals("cerca un altro percorso", DepartureText.afterMissed(null))
-        assertEquals("La 20 e' gia' passata", DepartureText.passedLine("20"))
+        assertEquals("La 20 è già passata", DepartureText.passedLine("20"))
     }
 
     private val now = 1_700_000_000L
@@ -517,7 +517,7 @@ class DepartureTextTest {
     fun `a voce una corsa cancellata non ha un quando`() {
         val s = DepartureText.spoken(row(300, canceled = true), now)
         assertEquals(
-            "Linea 23 verso Careggi, cancellata. La corsa delle ${Times.hhmm(now + 300)} non ci sara'",
+            "Linea 23 verso Careggi, cancellata. La corsa delle ${Times.hhmm(now + 300)} non ci sarà",
             s,
         )
     }
@@ -559,10 +559,10 @@ class DepartureTextTest {
         // Col telefono offline una riga da tabella diceva "il feed non parla
         // di questa corsa": una colpa della Regione per un buco nostro.
         val offline = DepartureText.why(row(300), now, DepartureText.LiveLink.NONE)
-        assertTrue(offline.lines.none { it.contains("feed non parla") }, "${offline.lines}")
+        assertTrue(offline.lines.none { it.contains("non dice niente") }, "${offline.lines}")
         assertTrue(offline.lines.any { it.contains("non riceve il tempo reale") }, "${offline.lines}")
         val pieno = DepartureText.why(row(300), now)
-        assertTrue(pieno.lines.any { it.contains("feed non parla") }, "${pieno.lines}")
+        assertTrue(pieno.lines.any { it.contains("non dice niente") }, "${pieno.lines}")
     }
 
     // ------------------------------------------------- il numero vecchio

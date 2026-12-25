@@ -267,7 +267,7 @@ class Fase2MapAndR35Test {
         compose.waitForIdle()
 
         // Deselezioniamo i 5 giorni feriali predefiniti -> appare FluidInputErrorPill.
-        for (day in listOf("lunedi'", "martedi'", "mercoledi'", "giovedi'", "venerdi'")) {
+        for (day in listOf("lunedì", "martedì", "mercoledì", "giovedì", "venerdì")) {
             compose.onNodeWithContentDescription(day).performClick()
         }
         compose.waitForIdle()
@@ -277,7 +277,7 @@ class Fase2MapAndR35Test {
         assertEquals(null, createdDays)
 
         // Riattiviamo lunedi' e creiamo la routine (08:13 arrotondato ai 5 min -> 08:15 = 495).
-        compose.onNodeWithContentDescription("lunedi'").performClick()
+        compose.onNodeWithContentDescription("lunedì").performClick()
         compose.waitForIdle()
         compose.onNodeWithContentDescription("Crea la routine").performClick()
         compose.waitForIdle()

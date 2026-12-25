@@ -94,7 +94,7 @@ class FidelityTextTest {
             FidelityText.Verdict(now - 3 * 24 * 3600, "uguale", punti = 900, diversi = 0),
             now,
         )
-        assertEquals("Vecchio di piu' di due giorni", w.title)
+        assertEquals("Vecchio di più di due giorni", w.title)
         assertTrue(!w.detail.contains("900"), "non deve vantare un numero vecchio: ${w.detail}")
     }
 
@@ -126,14 +126,14 @@ class FidelityTextTest {
             FidelityText.Verdict(now - 7 * 24 * 3600, "uguale", punti = 900, diversi = 0),
             now,
         )
-        assertTrue(dataNuda.detail.contains("e' avvenuto il 9 settembre"), dataNuda.detail)
+        assertTrue(dataNuda.detail.contains("è avvenuto il 9 settembre"), dataNuda.detail)
 
         val inSettimana = FidelityText.words(
             FidelityText.Verdict(now - 3 * 24 * 3600, "uguale", punti = 900, diversi = 0),
             now,
         )
         assertTrue(
-            inSettimana.detail.contains("e' avvenuto domenica scorsa alle 12:00"),
+            inSettimana.detail.contains("è avvenuto domenica scorsa alle 12:00"),
             inSettimana.detail,
         )
     }

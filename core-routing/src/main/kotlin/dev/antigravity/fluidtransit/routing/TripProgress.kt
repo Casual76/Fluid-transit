@@ -50,7 +50,7 @@ object TripProgress {
         at?.certainty == Certainty.SERVED || effectiveEpoch < nowEpoch - GRACE_SECONDS
 
     /** Come si dice, a parole, che il mezzo si e' gia' lasciato una fermata alle spalle. */
-    const val SERVED_NOTE = "il bus e' gia' passato"
+    const val SERVED_NOTE = "il bus è già passato"
 
     /**
      * Cosa dire di una fermata lungo il percorso, oltre al suo orario.

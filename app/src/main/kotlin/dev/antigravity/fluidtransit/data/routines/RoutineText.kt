@@ -51,7 +51,7 @@ object RoutineText {
                 subtitle = "tre quarti d'ora prima di uscire",
             )
             AdviceState.DONE -> Riga(
-                title = "Per oggi e' andata",
+                title = "Per oggi è andata",
                 subtitle = "il prossimo consiglio al prossimo giorno della routine",
             )
         }
@@ -186,7 +186,7 @@ object RoutineText {
             AdviceState.NO_BUS ->
                 "oggi nessun bus utile, calcolato alle ${Times.hhmm(r.lastComputeEpoch)}"
             AdviceState.PASSED ->
-                "l'ora di uscire di oggi era le ${Times.hhmm(r.lastAdviceEpoch)}, gia' passata"
+                "l'ora di uscire di oggi era le ${Times.hhmm(r.lastAdviceEpoch)}, già passata"
             else -> null
         }
 
@@ -217,7 +217,7 @@ object RoutineText {
 
     /** [leaveEpoch] e' l'ora di uscita che l'avviso di prima aveva dato. */
     fun busGone(leaveEpoch: Long): String =
-        "L'uscita delle ${Times.hhmm(leaveEpoch)} non c'e' piu': oggi nessun bus utile. " +
+        "L'uscita delle ${Times.hhmm(leaveEpoch)} non c'è più: oggi nessun bus utile. " +
             "Tocca per le alternative."
 
     /**
@@ -230,7 +230,7 @@ object RoutineText {
      * silenzio, e chi lo scopriva lo scopriva perdendo l'autobus.
      */
     const val ALERTS_OFF =
-        "L'avviso per uscire di casa non ti arrivera': il consiglio lo trovi solo " +
+        "L'avviso per uscire di casa non ti arriverà: il consiglio lo trovi solo " +
             "nella scheda Oggi."
 
     /**
@@ -241,7 +241,7 @@ object RoutineText {
     fun created(alertsOn: Boolean): String =
         if (alertsOn) {
             "Routine creata: la trovi nella scheda Oggi. Nei giorni scelti " +
-                "ti diro' io quando uscire."
+                "ti dirò io quando uscire."
         } else {
             "Routine creata, ma le notifiche sono spente. $ALERTS_OFF"
         }

@@ -55,14 +55,14 @@ object FidelityText {
             return Words(
                 "Non siamo riusciti a chiederlo",
                 "L'esito del confronto si scarica al volo quando apri questa " +
-                    "schermata. Senza rete non sappiamo com'e' andato l'ultimo giro.",
+                    "schermata. Senza rete non sappiamo com'è andato l'ultimo giro.",
             )
         }
         if (v == null) {
             return Words(
                 "Non ancora",
                 "Il confronto con la fonte gira due volte al giorno. " +
-                    "Il primo esito non e' ancora arrivato quaggiu'.",
+                    "Il primo esito non è ancora arrivato quaggiù.",
             )
         }
         // `pastMoment` e non `moment`: una data vuole l'articolo. "e' di 27
@@ -71,13 +71,13 @@ object FidelityText {
         val quando = AlertText.pastMoment(v.atEpoch, nowEpoch)
         if (nowEpoch - v.atEpoch > STALE_SECONDS) {
             return Words(
-                "Vecchio di piu' di due giorni",
+                "Vecchio di più di due giorni",
                 // "E' avvenuto" e non "e' di": regge "ieri alle 17:30",
                 // "lunedi' scorso alle 10:00" e "il 27 settembre" senza
                 // cambiare preposizione a seconda di come e' scritto il
                 // quando.
-                "L'ultimo confronto e' avvenuto $quando. Gira due volte al giorno: " +
-                    "se l'ultimo e' cosi' indietro, si e' fermato qualcosa.",
+                "L'ultimo confronto è avvenuto $quando. Gira due volte al giorno: " +
+                    "se l'ultimo è così indietro, si è fermato qualcosa.",
             )
         }
         return when (v.esito) {
@@ -98,7 +98,7 @@ object FidelityText {
             "poco" -> Words(
                 "Non c'era abbastanza da confrontare",
                 "L'ultimo giro, $quando, ha trovato ${punti(v.punti)} da " +
-                    "confrontare: troppo pochi perche' il confronto dica qualcosa.",
+                    "confrontare: troppo pochi perché il confronto dica qualcosa.",
             )
 
             // Il proxy non si e' allineato nemmeno dopo che il banco l'ha

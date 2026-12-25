@@ -177,7 +177,7 @@ class PampaAppSyncSealer(
         val accounts = try {
             readAccounts()
         } catch (e: IOException) {
-            throw SyncSealException("versioni gia' viste non leggibili", e)
+            throw SyncSealException("versioni già viste non leggibili", e)
         }
         val versions = accounts.optJSONObject(expectedAccountId) ?: return emptyMap()
         return buildMap {

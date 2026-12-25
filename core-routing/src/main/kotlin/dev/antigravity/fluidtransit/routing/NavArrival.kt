@@ -133,5 +133,5 @@ object NavArrival {
      * guardare fuori.
      */
     fun overdueLine(): String =
-        "l'orario e' passato: guarda fuori, il bus potrebbe essere in ritardo"
+        "l'orario è passato: guarda fuori, il bus potrebbe essere in ritardo"
 }

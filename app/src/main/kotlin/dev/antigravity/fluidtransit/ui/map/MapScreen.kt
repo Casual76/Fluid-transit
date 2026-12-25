@@ -309,8 +309,8 @@ fun MapScreen(
         attendiPosizione = true
         avvisa(
             id = "posizione-spenta",
-            titolo = "La posizione del telefono e' spenta",
-            messaggio = "Accendila dalle impostazioni di Android: e' cosi' che la " +
+            titolo = "La posizione del telefono è spenta",
+            messaggio = "Accendila dalle impostazioni di Android: è così che la " +
                 "mappa ti trova.",
             impostazioni = if (apri) {
                 Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)
@@ -343,8 +343,8 @@ fun MapScreen(
         ) {
             avvisa(
                 id = "posizione-negata",
-                titolo = "Il permesso di posizione e' negato",
-                messaggio = "Android non lo chiede piu': si accende dalle impostazioni " +
+                titolo = "Il permesso di posizione è negato",
+                messaggio = "Android non lo chiede più: si accende dalle impostazioni " +
                     "dell'app. Senza, la mappa usa il centro di quello che stai guardando.",
                 impostazioni = Intent(
                     android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -459,7 +459,7 @@ fun MapScreen(
             }
             avvisa(
                 id = "mic-assente",
-                titolo = "Il riconoscimento vocale non c'e' su questo telefono",
+                titolo = "Il riconoscimento vocale non c'è su questo telefono",
                 messaggio = if (forAria) {
                     "Scrivi la domanda nel campo di Aria."
                 } else {
@@ -571,7 +571,7 @@ fun MapScreen(
                 // La frase di cosa si perde e' quella del pannello della routine:
                 // stanno in `RoutineText` perche' non dicano due cose diverse.
                 NotifMotivo.ROUTINE ->
-                    "La routine e' salvata. " +
+                    "La routine è salvata. " +
                         dev.antigravity.fluidtransit.data.routines.RoutineText.ALERTS_OFF
 
                 NotifMotivo.VIAGGIO ->

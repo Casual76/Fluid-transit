@@ -274,7 +274,7 @@ class AssistantToolsTest {
     fun `gli intervalli dei giorni si leggono in tutte le forme che si sentono`() {
         val feriali = setOf(1, 2, 3, 4, 5)
         // La frase che l'app stessa scrive (DaysText.label), apostrofi compresi.
-        assertEquals(feriali, parseRoutineDays("dal lunedi' al venerdi'"))
+        assertEquals(feriali, parseRoutineDays("dal lunedì al venerdì"))
         assertEquals(feriali, parseRoutineDays("dal lunedì al venerdì"))
         assertEquals(feriali, parseRoutineDays("da lunedi a venerdi"))
         assertEquals(feriali, parseRoutineDays("fra lunedi e venerdi"))

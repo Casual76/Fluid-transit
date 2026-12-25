@@ -22,7 +22,7 @@ object ActionText {
             "Avvio la navigazione verso ${action.to.name}?"
 
         is AssistantAction.SavePlace -> {
-            val sposta = if (action.replaces != null) " Sostituisce quello che c'e' adesso." else ""
+            val sposta = if (action.replaces != null) " Sostituisce quello che c'è adesso." else ""
             "Salvo ${action.point.name} come \"${action.label}\"?$sposta"
         }
 

@@ -95,7 +95,7 @@ class FtbWriter {
     private val sections = LinkedHashMap<Int, ByteArray>()
 
     fun section(id: Int, buf: ByteBuf) {
-        require(id !in sections) { "sezione ${Ftb.SECTION_NAMES[id]} gia' presente" }
+        require(id !in sections) { "sezione ${Ftb.SECTION_NAMES[id]} già presente" }
         sections[id] = buf.array.copyOf(buf.size)
     }
 

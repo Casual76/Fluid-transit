@@ -319,7 +319,7 @@ class PlacesReader(file: File) : AutoCloseable {
         require(
             map.get(0) == Places.MAGIC0 && map.get(1) == Places.MAGIC1 &&
                 map.get(2) == Places.MAGIC2 && map.get(3) == Places.MAGIC3,
-        ) { "non e' un luoghi.bin" }
+        ) { "non è un luoghi.bin" }
         val version = map.getShort(4).toInt() and 0xffff
         require(version == Places.VERSION) { "luoghi.bin versione $version" }
         fastCount = map.getInt(8)

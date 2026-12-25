@@ -399,9 +399,9 @@ class Fase5BridgeAndCardTest {
         )
         val sinkAmb = RecordingSink()
         val placeAmb = rmPlace.answer(buildJsonObject { put("nome", "Lavoro") }, ctx(ambiguousBridge, sinkAmb))
-        assertTrue(placeAmb.contains("piu' di un posto"))
+        assertTrue(placeAmb.contains("più di un posto"))
         val routineAmb = rmRoutine.answer(buildJsonObject { put("quale", "Lavoro") }, ctx(ambiguousBridge, sinkAmb))
-        assertTrue(routineAmb.contains("piu' di una routine"))
+        assertTrue(routineAmb.contains("più di una routine"))
         assertTrue(sinkAmb.actions.isEmpty())
 
         // TOCTOU: describe() risolve #42, poi #42 sparisce e #99 diventa l'unico match prima di execute()

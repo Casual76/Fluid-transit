@@ -42,8 +42,8 @@ internal object Resolve {
      */
     /** Da dire quando la ricerca per nome non c'e': vedi [TransitBridge.searchAvailable]. */
     const val SEARCH_UNAVAILABLE =
-        "errore: la ricerca per nome non e' disponibile adesso (l'indice di fermate e linee " +
-            "non si e' preparato), quindi non so se esiste; si puo' cercare dalla posizione"
+        "errore: la ricerca per nome non è disponibile adesso (l'indice di fermate e linee " +
+            "non si è preparato), quindi non so se esiste; si può cercare dalla posizione"
 
     /**
      * "Non trovo", ma solo quando abbiamo davvero cercato.
@@ -154,7 +154,7 @@ internal object Resolve {
     fun alreadyPassedToday(ctx: ToolContext, date: LocalDate?, epoch: Long?): Boolean =
         date != null && epoch != null && date == today(ctx) && epoch < ctx.nowEpoch - 5 * 60
 
-    const val PASSED_TODAY = "errore: quell'ora e' gia' passata oggi: intendi domani?"
+    const val PASSED_TODAY = "errore: quell'ora è già passata oggi: intendi domani?"
 
     /**
      * "adesso", "ora", "subito" detti dove lo schema dice "vuoto per adesso": sono l'assenza
@@ -292,10 +292,10 @@ class NextDeparturesTool : TransitTool {
     override val group = ToolGroup.SCHEDULE
     override val description =
         "Quando passano i prossimi mezzi da una fermata, con linea, destinazione e minuti " +
-            "che mancano. Dice anche se il minuto viene dal bus, e' una nostra stima o e' l'orario di tabella."
+            "che mancano. Dice anche se il minuto viene dal bus, è una nostra stima o è l'orario di tabella."
     override val parameters = Schema.obj(
         mapOf(
-            "fermata" to Schema.str("nome della fermata; vuoto per la piu' vicina a dove si trova"),
+            "fermata" to Schema.str("nome della fermata; vuoto per la più vicina a dove si trova"),
             "quanti" to Schema.int("quante corse elencare", 1, 8),
         ),
     )
@@ -331,7 +331,7 @@ class NextDeparturesTool : TransitTool {
                 val scaduti = DepartureText.empty(DepartureText.Trouble.ORARI_SCADUTI)
                 return ToolOutput("${scaduti.title}. ${scaduti.detail}")
             }
-            return ToolOutput("da ${reader.stopName(stopIndex)} non passa piu' niente nelle prossime tre ore")
+            return ToolOutput("da ${reader.stopName(stopIndex)} non passa più niente nelle prossime tre ore")
         }
 
         val stopName = board.stopName.ifEmpty { reader.stopName(stopIndex) }
@@ -451,7 +451,7 @@ class LiveBusesTool : TransitTool {
     override val group = ToolGroup.LIVE
     override val description =
         "Dove si trovano adesso i mezzi di una linea, con il ritardo e la prossima fermata. " +
-            "I dati arrivano dal feed della Regione e si rinnovano ogni paio di minuti."
+            "I dati arrivano dalla Regione e si rinnovano ogni paio di minuti."
     override val parameters = Schema.obj(
         mapOf("linea" to Schema.str("numero o nome della linea")),
         required = listOf("linea"),
@@ -472,7 +472,7 @@ class LiveBusesTool : TransitTool {
             // Mai dire "cancellata": l'assenza dal feed non e' prova
             // dell'assenza del bus, la copertura AVL non e' uniforme.
             return "nessun mezzo della linea ${hit.shortName} risulta in viaggio adesso: " +
-                "puo' voler dire che non ce ne sono, o che non stanno trasmettendo"
+                "può voler dire che non ce ne sono, o che non stanno trasmettendo"
         }
         return ToolText.build {
             line("linea", hit.shortName)

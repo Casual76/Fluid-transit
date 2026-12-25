@@ -38,7 +38,7 @@ object BundleFailure {
         val m = raw.lowercase()
         return when {
             raw.isEmpty() -> Words(
-                "Il download degli orari non e' riuscito, e non sappiamo dire perche'.",
+                "Il download degli orari non è riuscito, e non sappiamo dire perché.",
                 null,
             )
 
@@ -49,7 +49,7 @@ object BundleFailure {
                 "unknownhost" in m ->
                 Words(
                     "Il telefono non arriva a internet. Se sei su un Wi-Fi che " +
-                        "chiede di accettare qualcosa, di solito e' quello.",
+                        "chiede di accettare qualcosa, di solito è quello.",
                     raw,
                 )
 
@@ -62,16 +62,16 @@ object BundleFailure {
 
             "econnreset" in m || "connection reset" in m || "unexpected end of stream" in m ->
                 Words(
-                    "Il download si e' interrotto a meta'. Riprovare di solito basta.",
+                    "Il download si è interrotto a metà. Riprovare di solito basta.",
                     raw,
                 )
 
             "connect" in m && ("refused" in m || "failed" in m) ->
-                Words("Il collegamento e' stato rifiutato. Riprova fra poco.", raw)
+                Words("Il collegamento è stato rifiutato. Riprova fra poco.", raw)
 
             "ssl" in m || "certificate" in m || "trust anchor" in m ->
                 Words(
-                    "Il collegamento sicuro non e' riuscito. Succede sulle reti che " +
+                    "Il collegamento sicuro non è riuscito. Succede sulle reti che " +
                         "filtrano il traffico, e con la data del telefono sbagliata.",
                     raw,
                 )
@@ -87,7 +87,7 @@ object BundleFailure {
 
             "enospc" in m || "no space left" in m || "space" in m && "left" in m ->
                 Words(
-                    "Non c'e' abbastanza spazio sul telefono: gli orari di tutta la " +
+                    "Non c'è abbastanza spazio sul telefono: gli orari di tutta la " +
                         "Toscana sono una cinquantina di megabyte.",
                     raw,
                 )
@@ -95,7 +95,7 @@ object BundleFailure {
             // I nostri `check`: "HTTP 404 su …", "download fallito: HTTP 503".
             "http 4" in m ->
                 Words(
-                    "Gli orari non sono al loro posto sul server. Non e' un problema " +
+                    "Gli orari non sono al loro posto sul server. Non è un problema " +
                         "del telefono: si risolve da solo quando il job notturno " +
                         "ripubblica.",
                     raw,
@@ -110,7 +110,7 @@ object BundleFailure {
                     raw,
                 )
 
-            else -> Words("Il download degli orari non e' riuscito.", raw)
+            else -> Words("Il download degli orari non è riuscito.", raw)
         }
     }
 }

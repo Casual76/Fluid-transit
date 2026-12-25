@@ -88,7 +88,7 @@ class BundleReader(file: File, private val verifyCrcOnFirstUse: Boolean = true) 
             // Il canale si puo' chiudere subito: la mappa vive di vita propria.
         }
 
-        require(map.getInt(Ftb.OFF_MAGIC) == Ftb.MAGIC) { "non e' un file .ftb (magic errato)" }
+        require(map.getInt(Ftb.OFF_MAGIC) == Ftb.MAGIC) { "non è un file .ftb (magic errato)" }
         val version = map.getShort(Ftb.OFF_FORMAT_VERSION).toInt() and 0xffff
         // La v4 aggiunge POLYLINES senza toccare il resto: un bundle v3 resta
         // leggibile (hasPolylines dira' false), cosi' l'app non si rompe

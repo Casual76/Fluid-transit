@@ -79,7 +79,7 @@ class SavePlaceTool : TransitTool {
             // Resolve.target: salverebbe un punto che l'utente stava solo guardando con il
             // nome "La tua posizione", e "Casa" finirebbe dove non abita.
             val here = ctx.transit.here
-                ?: return "errore: non so dove ti trovi (la posizione non e' disponibile): " +
+                ?: return "errore: non so dove ti trovi (la posizione non è disponibile): " +
                     "chiedi all'utente un indirizzo o una fermata"
             NamedPoint("la tua posizione", "", here.first, here.second)
         } else {
@@ -100,7 +100,7 @@ class StarTool : TransitTool {
     override val name = "metti_stella"
     override val group = ToolGroup.APP
     override val description =
-        "Mette una fermata o una linea fra i preferiti, cosi' compare in Preferiti e in Oggi. " +
+        "Mette una fermata o una linea fra i preferiti, così compare in Preferiti e in Oggi. " +
             "Chiede conferma."
     override val parameters = Schema.obj(
         mapOf("cosa" to Schema.str("la fermata o la linea da stellare")),
@@ -113,7 +113,7 @@ class StarTool : TransitTool {
         val action = when {
             t.stop != null -> AssistantAction.StarStop(t.stop.idHashHex, t.stop.name)
             t.route != null -> AssistantAction.StarRoute(t.route.routeIndex, t.route.shortName)
-            else -> return "\"$q\" non e' una fermata ne' una linea: le stelle valgono solo per quelle"
+            else -> return "\"$q\" non è una fermata né una linea: le stelle valgono solo per quelle"
         }
         return outcomeText(ctx.actions.perform(action), "aggiunto ai preferiti: ${t.point.name}")
     }
@@ -152,7 +152,7 @@ class CreateRoutineTool : TransitTool {
         // Senza partenza detta vale la posizione del momento, e senza posizione la routine non
         // nasce: dirlo dopo il tocco di conferma era un fallimento che si poteva dire prima.
         if (from == null && ctx.transit.here == null) {
-            return "errore: non so dove ti trovi (la posizione non e' disponibile): " +
+            return "errore: non so dove ti trovi (la posizione non è disponibile): " +
                 "chiedi all'utente da dove parte"
         }
         val days = parseRoutineDays(args.str("giorni"))

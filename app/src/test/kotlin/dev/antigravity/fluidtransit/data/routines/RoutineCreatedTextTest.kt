@@ -17,13 +17,13 @@ class RoutineCreatedTextTest {
 
     @Test
     fun `con le notifiche accese si promette l'avviso`() {
-        assertTrue(RoutineText.created(alertsOn = true).contains("ti diro' io quando uscire"))
+        assertTrue(RoutineText.created(alertsOn = true).contains("ti dirò io quando uscire"))
     }
 
     @Test
     fun `con le notifiche spente non si promette niente e si dice dove trovare il consiglio`() {
         val spente = RoutineText.created(alertsOn = false)
-        assertFalse(spente, spente.contains("ti diro'"))
+        assertFalse(spente, spente.contains("ti dirò"))
         assertTrue(spente, spente.contains("notifiche sono spente"))
         assertTrue(spente, spente.contains(RoutineText.ALERTS_OFF))
         assertTrue(spente, spente.contains("scheda Oggi"))
@@ -36,7 +36,7 @@ class RoutineCreatedTextTest {
             .atZone(dev.antigravity.fluidtransit.routing.Ftb.ROME).toEpochSecond()
         val testo = RoutineText.busGone(leave)
         assertTrue(testo, testo.contains("07:45"))
-        assertTrue(testo, testo.contains("L'uscita delle 07:45 non c'e' piu'"))
+        assertTrue(testo, testo.contains("L'uscita delle 07:45 non c'è più"))
         assertTrue(testo, testo.contains("oggi nessun bus utile"))
         // Niente maiuscola dopo i due punti: la frase di Oggi non e' incollata qui.
         assertFalse(testo, testo.contains(": Oggi"))

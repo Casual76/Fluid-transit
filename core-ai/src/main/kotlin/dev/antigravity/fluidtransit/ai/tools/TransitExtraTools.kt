@@ -24,7 +24,7 @@ private fun BundleReader.lineName(routeIndex: Int): String =
 class NearbyStopsTool : TransitTool {
   override val name = "fermate_vicine"
   override val group = ToolGroup.PLACES
-  override val description = "Le fermate piu' vicine a dove si trova l'utente (o a un luogo che gli dai), con la distanza e le linee che ci passano."
+  override val description = "Le fermate più vicine a dove si trova l'utente (o a un luogo che gli dai), con la distanza e le linee che ci passano."
   override val parameters = Schema.obj(
     mapOf(
       "luogo" to Schema.str("il posto attorno a cui cercare; vuoto per dove si trova l'utente"),
@@ -70,7 +70,7 @@ class StopLinesTool : TransitTool {
   override val name = "linee_fermata"
   override val group = ToolGroup.SCHEDULE
   override val description = "Le linee che passano da una fermata, con le destinazioni. Per \"che autobus passano da qui?\"."
-  override val parameters = Schema.obj(mapOf("fermata" to Schema.str("il nome della fermata; vuoto per la piu' vicina")))
+  override val parameters = Schema.obj(mapOf("fermata" to Schema.str("il nome della fermata; vuoto per la più vicina")))
 
   override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
     val reader = ctx.transit.reader ?: return NO_DATA
@@ -133,10 +133,10 @@ class StopDayScheduleTool : TransitTool {
   override val description = "Gli orari di una fermata in un giorno, anche per una linea sola. Senza fascia oraria: tutto il giorno, dal primo all'ultimo mezzo, comprese le corse dopo mezzanotte. Per \"a che ora passa il primo bus domani?\", \"che bus passano stanotte fra le 23 e le 2?\"."
   override val parameters = Schema.obj(
     mapOf(
-      "fermata" to Schema.str("il nome della fermata; vuoto per la piu' vicina"),
+      "fermata" to Schema.str("il nome della fermata; vuoto per la più vicina"),
       "giorno" to Schema.str("oggi, domani, o una data aaaa-mm-gg"),
       "dalle" to Schema.str("ora di inizio, es. 07:00; vuoto = dall'inizio del giorno"),
-      "alle" to Schema.str("ora di fine, es. 09:00; puo' cadere dopo mezzanotte (dalle 23:00 alle 02:00; anche 26:00 = le 02:00 di notte); vuoto = fino all'ultima corsa"),
+      "alle" to Schema.str("ora di fine, es. 09:00; può cadere dopo mezzanotte (dalle 23:00 alle 02:00; anche 26:00 = le 02:00 di notte); vuoto = fino all'ultima corsa"),
       "linea" to Schema.str("solo una linea (facoltativo)"),
     ),
   )
@@ -249,7 +249,7 @@ class NextBusForTool : TransitTool {
   override val parameters = Schema.obj(
     mapOf(
       "verso" to Schema.str("dove si vuole andare (una destinazione, un quartiere, una fermata)"),
-      "fermata" to Schema.str("da quale fermata; vuoto per la piu' vicina"),
+      "fermata" to Schema.str("da quale fermata; vuoto per la più vicina"),
     ),
     required = listOf("verso"),
   )

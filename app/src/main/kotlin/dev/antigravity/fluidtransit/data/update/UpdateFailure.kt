@@ -39,9 +39,9 @@ object UpdateFailure {
         return when {
             raw.isEmpty() -> BundleFailure.Words(
                 if (installing) {
-                    "L'installazione non e' riuscita, e non sappiamo dire perche'."
+                    "L'installazione non è riuscita, e non sappiamo dire perché."
                 } else {
-                    "Non riusciamo a controllare gli aggiornamenti, e non sappiamo dire perche'."
+                    "Non riusciamo a controllare gli aggiornamenti, e non sappiamo dire perché."
                 },
                 null,
             )
@@ -56,7 +56,7 @@ object UpdateFailure {
                 "econnreset" in m || "unexpected end of stream" in m ->
                 BundleFailure.Words(
                     if (installing) {
-                        "La rete si e' interrotta durante il download. Riprovare di solito basta."
+                        "La rete si è interrotta durante il download. Riprovare di solito basta."
                     } else {
                         "La rete ha smesso di rispondere mentre controllavamo. " +
                             "Riprovare di solito basta."
@@ -66,7 +66,7 @@ object UpdateFailure {
 
             "enospc" in m || "no space left" in m ->
                 BundleFailure.Words(
-                    "Non c'e' abbastanza spazio sul telefono per scaricare l'aggiornamento.",
+                    "Non c'è abbastanza spazio sul telefono per scaricare l'aggiornamento.",
                     raw,
                 )
 
@@ -79,7 +79,7 @@ object UpdateFailure {
             ERRORE_HTTP.containsMatchIn(m) || "http 4" in m || "http 5" in m ->
                 BundleFailure.Words(
                     "Il server degli aggiornamenti non risponde come dovrebbe. " +
-                        "Non e' un problema del telefono: riprova fra poco.",
+                        "Non è un problema del telefono: riprova fra poco.",
                     raw,
                 )
 

@@ -249,26 +249,28 @@ fun LiveDownCapsule(
         (status.feedAgeSeconds ?: 0L).coerceIn(60L, Int.MAX_VALUE.toLong()).toInt(),
     )
     val titolo = when {
-        offline -> "Il telefono non e' in rete"
+        offline -> "Il telefono non è in rete"
         status.source == dev.antigravity.fluidtransit.data.rt.RealtimeClient.Source.SCHEDULE_ONLY -> "Nessun dato dal vivo"
         status.source == dev.antigravity.fluidtransit.data.rt.RealtimeClient.Source.DIRECT -> "Ritardi non disponibili"
-        else -> "Il feed della Regione e' fermo"
+        // Non "orari fermi": quelli di tabella valgono, e i minuti dal bus restano fino a tre quarti d'ora.
+        else -> "Dati dal vivo fermi"
     }
     val spiegazione = when {
         offline ->
-            "Senza connessione non arrivano ne' le posizioni dei bus ne' i " +
-                "ritardi. Gli orari di tabella ci sono lo stesso, perche' " +
+            "Senza connessione non arrivano né le posizioni dei bus né i " +
+                "ritardi. Gli orari di tabella ci sono lo stesso, perché " +
                 "sono sul telefono, e le schede lo dicono riga per riga."
         status.source == dev.antigravity.fluidtransit.data.rt.RealtimeClient.Source.SCHEDULE_ONLY ->
-            "Non risponde ne' il nostro proxy ne' la Regione. Valgono gli " +
+            "Non risponde né il nostro servizio né la Regione. Valgono gli " +
                 "orari di tabella, e le schede lo dicono riga per riga."
         status.source == dev.antigravity.fluidtransit.data.rt.RealtimeClient.Source.DIRECT ->
-            "Il nostro proxy non risponde: le posizioni dei bus arrivano " +
+            "Il nostro servizio non risponde: le posizioni dei bus arrivano " +
                 "direttamente dalla Regione, i ritardi no. I minuti che vedi " +
                 "sono quelli di tabella."
         else ->
-            "Da $minuti la Regione non pubblica posizioni nuove. Noi le " +
-                "stiamo chiedendo: i bus sulla mappa sono dove erano allora."
+            "Da $minuti la Regione non manda dati nuovi. I bus sulla mappa sono " +
+                "dov'erano allora, e i minuti si basano sugli ultimi dati arrivati: " +
+                "dopo tre quarti d'ora tornano gli orari di tabella."
     }
     androidx.compose.foundation.layout.Column(
         modifier = modifier
@@ -283,7 +285,7 @@ fun LiveDownCapsule(
                 interactionSource = remember2(),
                 indication = null,
                 role = Role.Button,
-                onClickLabel = if (expanded) "Chiudi" else "Perche'",
+                onClickLabel = if (expanded) "Chiudi" else "Perché",
                 onClick = { expanded = !expanded },
             )
             .animateContentSize()

@@ -60,7 +60,7 @@ object MapCatalog {
 
     fun styleJson(mode: MapMode): String = when (mode) {
         MapMode.HYBRID -> HYBRID_STYLE
-        else -> error("la modalita' $mode ha uno stile per URL")
+        else -> error("la modalità $mode ha uno stile per URL")
     }
 
     /**

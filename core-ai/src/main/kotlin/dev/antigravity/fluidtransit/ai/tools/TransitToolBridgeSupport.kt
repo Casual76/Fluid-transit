@@ -169,9 +169,9 @@ object TransitToolBridgeSupport {
         val opRef = execution?.let { ToolOperationRef(id = it.operationId, source = "bus") }
         if (targetMismatch) {
             val message = if (expectedTarget == null) {
-                "la conferma del bersaglio non e' piu' valida: ripeti la richiesta"
+                "la conferma del bersaglio non è più valida: ripeti la richiesta"
             } else {
-                "l'elemento confermato non corrisponde piu': ripeti la richiesta"
+                "l'elemento confermato non corrisponde più: ripeti la richiesta"
             }
             return ToolOutput(
                 text = "errore: $message",
@@ -282,7 +282,7 @@ object TransitToolBridgeSupport {
                     outcome = ToolOutcome.ACCEPTED,
                     operation = opRef,
                 )
-            "aggiornati:" in body || "gia' aggiornati" in body ->
+            "aggiornati:" in body || "già aggiornati" in body ->
                 ToolResultDetails(
                     outcome = ToolOutcome.COMPLETED,
                     operation = opRef,

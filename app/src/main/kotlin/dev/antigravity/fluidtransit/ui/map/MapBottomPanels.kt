@@ -452,9 +452,9 @@ internal fun MapBottomPanels(
                                                 notifications?.show(
                                                     FluidNotification(
                                                         id = "corsa-finita",
-                                                        title = "Questa corsa e' finita",
-                                                        message = "L'ultima fermata e' gia' " +
-                                                            "passata: non c'e' piu' un pezzo " +
+                                                        title = "Questa corsa è finita",
+                                                        message = "L'ultima fermata è già " +
+                                                            "passata: non c'è più un pezzo " +
                                                             "di viaggio da seguire.",
                                                         tone = FluidNotificationTone.Info,
                                                     ),

@@ -444,6 +444,8 @@ vede: i minuti restano fermi finche' qualcos'altro non la fa ricomporre.
 
 Commenti e messaggi di commit in **italiano**, con l'apostrofo ASCII al posto
 degli accenti finali (`e'`, `cosi'`, `perche'`) come nel resto del codice.
+**I testi che si leggono no: li' si scrive `è`, `così`, `perché`.** Lo controlla
+`AccentiNeiTestiTest`, che legge le stringhe dei tre moduli.
 
 I commenti dicono **perche'**, non cosa. Quelli buoni di questo repo raccontano
 il sintomo visto, la causa vera e la misura: si scrive cosi' anche il prossimo.

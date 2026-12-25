@@ -302,7 +302,7 @@ class NavAlertsTest {
             destName = "TORRE GALLI",
             phase = "lost",
             headline = "Gli orari sono cambiati",
-            detail = "la corsa che seguivi non c'e' piu'",
+            detail = "la corsa che seguivi non c'è più",
             stopsRemaining = 0,
             totalStops = 0,
             etaEpoch = 0,

@@ -47,15 +47,15 @@ object OriginText {
         "Il centro della mappa (${why(permissionGranted, systemLocationOn)})"
 
     /** Partenza e arrivo coincidono: il titolo e il rimedio, che dipende da dove si parte. */
-    const val SAME_PLACE_TITLE = "Sei gia' li'"
+    const val SAME_PLACE_TITLE = "Sei già lì"
 
     fun samePlaceDetail(fromMapCenter: Boolean): String =
         if (fromMapCenter) {
             "Partenza e arrivo sono lo stesso posto. Non hai ancora detto da dove " +
                 "parti: senza la tua posizione si parte dal centro della mappa, che " +
-                "dopo una ricerca e' proprio il posto trovato."
+                "dopo una ricerca è proprio il posto trovato."
         } else {
-            "Partenza e arrivo sono lo stesso posto. Se non e' quello che volevi, " +
+            "Partenza e arrivo sono lo stesso posto. Se non è quello che volevi, " +
                 "scegli da dove parti."
         }
 
@@ -70,7 +70,7 @@ object OriginText {
 
     fun noJourneyDetail(fromMapCenter: Boolean): String =
         if (fromMapCenter) {
-            "Stai partendo dal centro della mappa, non da dove sei: da li' il bus " +
+            "Stai partendo dal centro della mappa, non da dove sei: da lì il bus " +
                 "potrebbe non passare. Scegli da dove parti, usa la tua posizione, " +
                 "oppure prova a cambiare orario."
         } else {

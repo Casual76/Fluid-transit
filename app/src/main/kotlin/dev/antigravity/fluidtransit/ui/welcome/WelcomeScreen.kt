@@ -152,7 +152,7 @@ internal fun WelcomeScreenContent(
                     FluidSpinner()
                     Spacer(Modifier.height(16.dp))
                     Text(
-                        text = "Aspetto una rete Wi-Fi per scaricare gli orari.\nAppena c'e', parto da solo.",
+                        text = "Aspetto una rete Wi-Fi per scaricare gli orari.\nAppena c'è, parto da solo.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,

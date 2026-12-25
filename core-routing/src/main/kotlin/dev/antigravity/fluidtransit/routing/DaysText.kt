@@ -24,7 +24,7 @@ object DaysText {
         return when {
             valid.isEmpty() -> "mai"
             valid.size == 7 -> "tutti i giorni"
-            valid == setOf(1, 2, 3, 4, 5) -> "dal lunedi' al venerdi'"
+            valid == setOf(1, 2, 3, 4, 5) -> "dal lunedì al venerdì"
             valid == setOf(6, 7) -> "sabato e domenica"
             else -> valid.joinToString(", ") { BREVI[it - 1] }
         }

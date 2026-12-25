@@ -65,7 +65,7 @@ enum class ToolGroup(
     ),
     LIVE(
         "live", "live",
-        "cosa sta succedendo adesso: dov'e' un bus, quanto ritardo ha, avvisi di servizio",
+        "cosa sta succedendo adesso: dov'è un bus, quanto ritardo ha, avvisi di servizio",
     ),
     JOURNEY(
         "viaggio", "journey",

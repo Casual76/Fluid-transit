@@ -14,7 +14,7 @@ import kotlinx.serialization.json.JsonObject
 class DataStatusTool : TransitTool {
   override val name = "stato_dati"
   override val group = ToolGroup.APP
-  override val description = "Se l'orario offline e' scaricato e aggiornato; con aggiorna=si lo riscarica (chiede conferma). Da usare quando gli orari sembrano vecchi o mancano."
+  override val description = "Se l'orario offline è scaricato e aggiornato; con aggiorna=si lo riscarica (chiede conferma). Da usare quando gli orari sembrano vecchi o mancano."
   override val parameters = Schema.obj(mapOf("aggiorna" to Schema.bool("true per riscaricare l'orario")))
 
   override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
@@ -76,7 +76,7 @@ class UnstarTool : TransitTool {
     }
     if (stopCandidates.size + routeCandidates.size > 1) {
       val names = stopCandidates.map { it.name } + routeCandidates.map { "linea ${it.shortName}" }
-      return "\"$query\" puo' essere piu' di una cosa con la stella: ${names.joinToString(", ")}. Chiedi all'utente quale"
+      return "\"$query\" può essere più di una cosa con la stella: ${names.joinToString(", ")}. Chiedi all'utente quale"
     }
     stopCandidates.firstOrNull()?.let { stop ->
       return outcomeText(ctx.actions.perform(AssistantAction.UnstarStop(stop.idHashHex, stop.name)), "fatto: stella tolta a ${stop.name}")
@@ -85,7 +85,7 @@ class UnstarTool : TransitTool {
       return outcomeText(ctx.actions.perform(AssistantAction.UnstarRoute(route.idHashHex, route.shortName)), "fatto: stella tolta alla linea ${route.shortName}")
     }
     val have = (ctx.transit.starredStops().map { it.name } + ctx.transit.starredRoutes().map { it.shortName })
-    return if (have.isEmpty()) "non c'e' nessuna stella da togliere" else "\"$query\" non ha la stella; ce l'hanno: ${have.joinToString(", ")}"
+    return if (have.isEmpty()) "non c'è nessuna stella da togliere" else "\"$query\" non ha la stella; ce l'hanno: ${have.joinToString(", ")}"
   }
 }
 
@@ -107,10 +107,10 @@ class RemoveSavedPlaceTool : TransitTool {
     if (candidates.size > 1) {
       val sameLabels = candidates.map { it.label.lowercase() }.distinct().size < candidates.size
       val list = candidates.joinToString(", ") { if (sameLabels) "#${it.id} ${it.label}" else it.label }
-      return "\"$query\" puo' essere piu' di un posto salvato: $list. Chiedi all'utente quale"
+      return "\"$query\" può essere più di un posto salvato: $list. Chiedi all'utente quale"
     }
     val place = candidates.firstOrNull()
-      ?: return "\"$query\" non e' fra i posti salvati; ci sono: ${places.joinToString(", ") { it.label }}"
+      ?: return "\"$query\" non è fra i posti salvati; ci sono: ${places.joinToString(", ") { it.label }}"
     return outcomeText(ctx.actions.perform(AssistantAction.RemoveSavedPlace(place.id, place.label)), "fatto: ${place.label} tolto dai posti salvati")
   }
 }
@@ -124,7 +124,7 @@ class StopNavigationTool : TransitTool {
 
   override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
     if (!ctx.actionsEnabled) return ACTIONS_OFF
-    val running = ctx.transit.navigationLabel() ?: return "non c'e' nessuna navigazione in corso"
+    val running = ctx.transit.navigationLabel() ?: return "non c'è nessuna navigazione in corso"
     return outcomeText(ctx.actions.perform(AssistantAction.StopNavigation), "fatto: navigazione fermata ($running)")
   }
 }
@@ -169,13 +169,13 @@ class RoutineUpdateTool : TransitTool {
     val query = args.str("quale")
     val routine = when (val match = findRoutine(query, ctx)) {
       is RoutineMatch.Found -> match.routine
-      is RoutineMatch.Ambiguous -> return "\"$query\" puo' essere piu' di una routine: " +
+      is RoutineMatch.Ambiguous -> return "\"$query\" può essere più di una routine: " +
         match.matches.joinToString(", ") { "#${it.id} ${it.label}" } +
         ". Chiedi all'utente quale (o usa l'id #...)"
       RoutineMatch.NotFound -> return "routine non trovata: guarda routine_elenco"
     }
     val enabled = args.bool("attiva") ?: return "errore: dimmi se accenderla o spegnerla"
-    if (routine.enabled == enabled) return "la routine \"${routine.label}\" e' gia' ${if (enabled) "accesa" else "spenta"}"
+    if (routine.enabled == enabled) return "la routine \"${routine.label}\" è già ${if (enabled) "accesa" else "spenta"}"
     return outcomeText(
       ctx.actions.perform(AssistantAction.SetRoutineEnabled(routine.id, routine.label, enabled)),
       "fatto: routine \"${routine.label}\" ${if (enabled) "accesa" else "spenta"}",
@@ -195,7 +195,7 @@ class RoutineRemoveTool : TransitTool {
     val query = args.str("quale")
     val routine = when (val match = findRoutine(query, ctx)) {
       is RoutineMatch.Found -> match.routine
-      is RoutineMatch.Ambiguous -> return "\"$query\" puo' essere piu' di una routine: " +
+      is RoutineMatch.Ambiguous -> return "\"$query\" può essere più di una routine: " +
         match.matches.joinToString(", ") { "#${it.id} ${it.label}" } +
         ". Chiedi all'utente quale (o usa l'id #...)"
       RoutineMatch.NotFound -> return "routine non trovata: guarda routine_elenco"

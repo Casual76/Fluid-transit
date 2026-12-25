@@ -259,7 +259,7 @@ class RealtimeClient(
                     staleStrikes = 0
                     publish(
                         Source.PROXY, age,
-                        "il feed della Regione e' fermo da " +
+                        "la Regione non manda dati nuovi da " +
                             dev.antigravity.fluidtransit.routing.Words.age(age),
                     )
                     return@withContext
@@ -273,7 +273,7 @@ class RealtimeClient(
                 if (staleStrikes < 3) {
                     publish(
                         Source.PROXY, age,
-                        "feed vecchio di " +
+                        "dati vecchi di " +
                             dev.antigravity.fluidtransit.routing.Words.age(age) + ", riprovo",
                     )
                     return@withContext
@@ -323,7 +323,7 @@ class RealtimeClient(
                 publish(
                     Source.PROXY,
                     etaDellOrigine,
-                    "il feed della Regione e' fermo da " +
+                    "la Regione non manda dati nuovi da " +
                         dev.antigravity.fluidtransit.routing.Words.age(etaDellOrigine),
                 )
                 return@withContext

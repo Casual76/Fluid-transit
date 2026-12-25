@@ -436,7 +436,7 @@ fun TripFullContent(
                 }
 
                 else -> Text(
-                    text = "\"Sono su questo bus\" non e' disponibile: la tua posizione " +
+                    text = "\"Sono su questo bus\" non è disponibile: la tua posizione " +
                         "non coincide con quella del mezzo.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -447,7 +447,7 @@ fun TripFullContent(
 
         if (info.ref.tripIndex < 0) {
             Text(
-                text = "Questa corsa non e' negli orari di oggi: la posizione resta " +
+                text = "Questa corsa non è negli orari di oggi: la posizione resta " +
                     "live, ma fermate e minuti non si possono calcolare.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -599,7 +599,7 @@ fun TripFullContent(
         if (info.spreadStops > 0) {
             Text(
                 text = "Fra fermate vicinissime il divario lo stimiamo noi: " +
-                    "il feed pubblica lo stesso minuto per tutte.",
+                    "la Regione pubblica lo stesso minuto per tutte.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),

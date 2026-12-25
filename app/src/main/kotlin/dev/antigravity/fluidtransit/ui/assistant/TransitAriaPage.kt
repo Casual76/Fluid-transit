@@ -163,7 +163,7 @@ internal fun buildTransitAriaPage(
             val lines = buildList {
                 if (info != null) {
                     when {
-                        info.canceled -> add("Corsa dichiarata cancellata dal feed live")
+                        info.canceled -> add("Corsa dichiarata cancellata dalla Regione")
                         info.delaySec != null -> add(
                             Times.delayLabel(info.delaySec).replaceFirstChar { it.uppercase(Locale.ITALY) } + " (live)",
                         )

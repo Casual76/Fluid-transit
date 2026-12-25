@@ -60,7 +60,7 @@ class BundleFailureTest {
     @Test
     fun `un errore del server non da' la colpa al telefono`() {
         val quattro = BundleFailure.words("download fallito: HTTP 404")
-        assertTrue(quattro.title, "Non e' un problema del telefono" in quattro.title)
+        assertTrue(quattro.title, "Non è un problema del telefono" in quattro.title)
         val cinque = BundleFailure.words("HTTP 503 su https://esempio")
         assertTrue(cinque.title, "server" in cinque.title)
     }
@@ -83,7 +83,7 @@ class BundleFailureTest {
     @Test
     fun `un errore che non conosciamo non si finge di capirlo`() {
         val w = BundleFailure.words("qualcosa di nuovo sotto il sole")
-        assertEquals("Il download degli orari non e' riuscito.", w.title)
+        assertEquals("Il download degli orari non è riuscito.", w.title)
         assertEquals("qualcosa di nuovo sotto il sole", w.technical)
     }
 
@@ -91,7 +91,7 @@ class BundleFailureTest {
     fun `senza messaggio non si inventa una causa`() {
         for (vuoto in listOf(null, "", "   ")) {
             val w = BundleFailure.words(vuoto)
-            assertTrue(w.title, "non sappiamo dire perche'" in w.title)
+            assertTrue(w.title, "non sappiamo dire perché" in w.title)
             assertEquals("niente testo tecnico da mostrare", null, w.technical)
         }
     }

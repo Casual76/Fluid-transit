@@ -7,7 +7,7 @@ class DaysTextTest {
 
     @Test
     fun `i raggruppamenti noti hanno le loro parole`() {
-        assertEquals("dal lunedi' al venerdi'", DaysText.label(setOf(1, 2, 3, 4, 5)))
+        assertEquals("dal lunedì al venerdì", DaysText.label(setOf(1, 2, 3, 4, 5)))
         assertEquals("tutti i giorni", DaysText.label((1..7).toSet()))
         assertEquals("sabato e domenica", DaysText.label(setOf(7, 6)))
     }

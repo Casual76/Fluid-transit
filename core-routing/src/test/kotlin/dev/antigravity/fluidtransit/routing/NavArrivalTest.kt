@@ -112,7 +112,7 @@ class NavArrivalTest {
         assertEquals("scendi prima, a PONTE", DepartureText.afterSkippedAlight("PONTE", true))
         assertEquals("scendi dopo, a PONTE", DepartureText.afterSkippedAlight("PONTE", false))
         assertEquals(
-            "scendi alla fermata piu' vicina",
+            "scendi alla fermata più vicina",
             DepartureText.afterSkippedAlight(null, true),
         )
     }

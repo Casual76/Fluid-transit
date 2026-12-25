@@ -38,7 +38,7 @@ private enum class BridgeGroup(
 ) : AiToolGroup {
   PLACES("luogo", "places", "fermate, linee, luoghi e indirizzi, i posti salvati, le fermate vicine"),
   SCHEDULE("orari", "schedule", "quando passa un mezzo: prossimi passaggi, orari di una linea o di una fermata in un giorno, il prossimo bus verso un posto", loadsWithCategory = true),
-  LIVE("live", "live", "cosa succede adesso: dov'e' un bus, quanto ritardo ha, avvisi di servizio, stato dei dati dal vivo"),
+  LIVE("live", "live", "cosa succede adesso: dov'è un bus, quanto ritardo ha, avvisi di servizio, stato dei dati dal vivo"),
   JOURNEY("viaggio", "journey", "come si va da un posto a un altro, e a che ora conviene uscire", loadsWithCategory = true),
   APP("app", "app", "azioni nell'app: mostrare sulla mappa, navigazione, posti salvati, stelle, preferiti, stato dei dati offline"),
   ROUTINE("routine", "routine", "le routine: i viaggi ricorrenti dell'utente, con giorni e ora"),
@@ -178,7 +178,7 @@ class TransitToolHostProvider : AiToolHostProvider<ToolContext>() {
   override fun appLabel(): String = "Fluid Transit"
 
   override fun routerHint(): String =
-    "gli autobus e i mezzi pubblici: quando passa il prossimo, le fermate vicine, dov'e' un bus adesso, come si arriva da un posto a un altro, a che ora uscire, avvisi di servizio"
+    "gli autobus e i mezzi pubblici: quando passa il prossimo, le fermate vicine, dov'è un bus adesso, come si arriva da un posto a un altro, a che ora uscire, avvisi di servizio"
 
   /** I posti salvati e le linee preferite: le parole che l'utente dice a voce. */
   override fun vocabulary(): List<String> = runCatching {

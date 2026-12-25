@@ -152,7 +152,7 @@ object DepartureText {
         if (canceled) {
             return Phrase(
                 headline = "Cancellata",
-                support = "La corsa delle ${Times.hhmm(scheduledEpoch)} non ci sara'",
+                support = "La corsa delle ${Times.hhmm(scheduledEpoch)} non ci sarà",
                 tone = Tone.CANCELED,
                 pulse = false,
             )
@@ -221,7 +221,7 @@ object DepartureText {
             // Il feed vede il mezzo ma non dice di quanto e' in ritardo. E'
             // meno di una previsione e piu' di niente, e in una riga sola ci
             // sta solo se si dice corto.
-            monitored -> "orario da tabella · il mezzo e' in strada"
+            monitored -> "orario da tabella · il mezzo è in strada"
             else -> "orario da tabella"
         }
 
@@ -390,10 +390,10 @@ object DepartureText {
             return Why(
                 title = "Corsa cancellata",
                 lines = listOf(
-                    "Il feed dichiara che questa corsa oggi non verra' fatta.",
+                    "La Regione dichiara che questa corsa oggi non verrà fatta.",
                     tabella,
                     "La mostriamo lo stesso, dichiarata: sapere che il bus non " +
-                        "viene e' piu' utile che aspettarlo senza saperlo.",
+                        "viene è più utile che aspettarlo senza saperlo.",
                 ),
             )
         }
@@ -401,7 +401,7 @@ object DepartureText {
             return Why(
                 title = "Il bus non ferma qui",
                 lines = listOf(
-                    "Il feed dichiara che questa corsa, oggi, salta questa fermata.",
+                    "La Regione dichiara che questa corsa, oggi, salta questa fermata.",
                     tabella,
                 ),
             )
@@ -411,11 +411,11 @@ object DepartureText {
             Certainty.DECLARED -> Why(
                 title = "Lo dice il bus, per questa fermata",
                 lines = listOf(
-                    "Il feed pubblica una previsione per QUESTA fermata di questa " +
+                    "La Regione pubblica una previsione per QUESTA fermata di questa " +
                         "corsa: $scarto.",
                     tabella,
                     mostrato,
-                    "E' il dato migliore che esista: e' lo stesso numero che " +
+                    "È il dato migliore che esista: è lo stesso numero che " +
                         "usano le app ufficiali.",
                 ),
             )
@@ -423,11 +423,10 @@ object DepartureText {
             Certainty.PROPAGATED -> Why(
                 title = "Lo dice il bus, per una fermata prima",
                 lines = listOf(
-                    "Il feed pubblica una previsione per una fermata precedente di " +
+                    "La Regione pubblica una previsione per una fermata precedente di " +
                         "questa corsa: $scarto.",
-                    "La regola di GTFS-RT dice che quella previsione vale per tutte " +
-                        "le fermate seguenti finche' non ce n'e' un'altra. Quindi " +
-                        "vale anche qui.",
+                    "Quella previsione vale per tutte le fermate seguenti finché " +
+                        "non ce n'è un'altra. Quindi vale anche qui.",
                     tabella,
                     mostrato,
                 ),
@@ -436,25 +435,25 @@ object DepartureText {
             Certainty.ESTIMATED -> Why(
                 title = "Questo numero lo stimiamo noi",
                 lines = listOf(
-                    "Nessuna previsione del feed copre questa fermata.",
+                    "Nessuna previsione della Regione copre questa fermata.",
                     // "consumandone un pezzo verso il capolinea: in orario"
                     // si leggeva sul telefono con un ritardo zero: di un
                     // ritardo che non c'e' non si consuma niente. Il come
                     // e il risultato stanno in due frasi.
-                    "Partiamo dall'ultimo ritardo che il feed ha dichiarato per " +
+                    "Partiamo dall'ultimo ritardo che la Regione ha dichiarato per " +
                         "questa corsa e lo portiamo fino a questa fermata, facendolo " +
                         "calare un po' verso il capolinea. Il risultato, qui: $scarto.",
                     tabella,
                     mostrato,
-                    "Puo' non combaciare con le app ufficiali, ed e' per questo che " +
-                        "c'e' scritto \"stimato\" e non \"dal bus\".",
+                    "Può non combaciare con le app ufficiali, ed è per questo che " +
+                        "c'è scritto \"stimato\" e non \"dal bus\".",
                 ),
             )
 
             Certainty.SERVED -> Why(
-                title = "Il bus e' gia' passato di qui",
+                title = "Il bus è già passato di qui",
                 lines = listOf(
-                    "Il feed dice che questa corsa ha gia' servito questa fermata.",
+                    "La Regione dice che questa corsa ha già servito questa fermata.",
                     tabella,
                 ),
             )
@@ -464,28 +463,28 @@ object DepartureText {
                 lines = if (link == LiveLink.NONE) {
                     listOf(
                         "Adesso il telefono non riceve il tempo reale: di questa corsa " +
-                            "non sappiamo niente, e non e' colpa del feed.",
+                            "non sappiamo niente, e non è colpa della Regione.",
                         tabella,
                         "Quando il collegamento torna, i minuti dal bus tornano da soli.",
                     )
                 } else if (link == LiveLink.VEHICLES_ONLY && !row.monitored) {
                     listOf(
                         "Adesso arrivano solo le posizioni dei mezzi, non i ritardi: il " +
-                            "nostro servizio non risponde e si legge direttamente il feed " +
+                            "nostro servizio non risponde e si leggono direttamente i dati " +
                             "della Regione.",
                         tabella,
                     )
                 } else if (row.monitored) {
                     listOf(
-                        "Il feed vede il mezzo in strada ma non dice di quanto sia " +
+                        "La Regione vede il mezzo in strada ma non dice di quanto sia " +
                             "in ritardo.",
                         tabella,
-                        "E' meno di una previsione e piu' di niente: il bus c'e', " +
-                            "l'orario e' quello pubblicato.",
+                        "È meno di una previsione e più di niente: il bus c'è, " +
+                            "l'orario è quello pubblicato.",
                     )
                 } else {
                     listOf(
-                        "Il feed non parla di questa corsa: nessuna previsione, " +
+                        "La Regione non dice niente di questa corsa: nessuna previsione, " +
                             "nessun mezzo agganciato.",
                         tabella,
                         // Non "per le linee": misurato il 16/09, la linea 6
@@ -530,7 +529,7 @@ object DepartureText {
      * La navigazione la scriveva in casa due volte, nel titolo della card e
      * nell'avviso che fa vibrare: due copie che aspettavano solo di divergere.
      */
-    fun canceledLine(line: String): String = "La $line e' stata cancellata"
+    fun canceledLine(line: String): String = "La $line è stata cancellata"
 
     /**
      * Il bus che volevo prendere ha gia' lasciato la fermata: lo dice il feed.
@@ -539,7 +538,7 @@ object DepartureText {
      * 13:58 il mezzo di quella corsa era gia' un chilometro oltre, e la card
      * diceva ancora "Cammina verso PIAZZA DALMAZIA" (visto il 30/09/2026).
      */
-    fun passedLine(line: String): String = "La $line e' gia' passata"
+    fun passedLine(line: String): String = "La $line è già passata"
 
     /**
      * Cosa resta da fare quando il mio bus non si prende piu' — cancellato,
@@ -569,7 +568,7 @@ object DepartureText {
      * saltata; null se il feed le salta tutte.
      */
     fun afterSkippedAlight(alternative: String?, before: Boolean): String = when {
-        alternative == null -> "scendi alla fermata piu' vicina"
+        alternative == null -> "scendi alla fermata più vicina"
         before -> "scendi prima, a $alternative"
         else -> "scendi dopo, a $alternative"
     }
@@ -740,14 +739,14 @@ object DepartureText {
 
         Trouble.FERMATA_SCONOSCIUTA -> if (oneStop) {
             Empty(
-                "Questa fermata non c'e' piu'",
-                "Negli orari di oggi non compare: puo' essere stata rinominata o tolta " +
+                "Questa fermata non c'è più",
+                "Negli orari di oggi non compare: può essere stata rinominata o tolta " +
                     "dalla fonte. Sceglierne un'altra rimette a posto.",
                 "non compare negli orari di oggi",
             )
         } else {
             Empty(
-                "Le tue fermate non ci sono piu'",
+                "Le tue fermate non ci sono più",
                 "Negli orari di oggi non ne compare nessuna: possono essere state " +
                     "rinominate o tolte dalla fonte. Stellarne altre rimette a posto.",
                 "non compaiono negli orari di oggi",
@@ -759,7 +758,7 @@ object DepartureText {
         // frase dice dove guardare, e resta vera in tutti e due i casi.
         Trouble.ORARI_SCADUTI -> Empty(
             "Gli orari sono scaduti",
-            "Quelli che abbiamo non coprono piu' oggi: se ce ne sono di nuovi li " +
+            "Quelli che abbiamo non coprono più oggi: se ce ne sono di nuovi li " +
                 "aggiorni da Impostazioni, Stato dei dati. Non vuol dire che i bus " +
                 "non passino: vuol dire che non sappiamo quando.",
             "orari da aggiornare",

@@ -32,7 +32,7 @@ class TripProgressNoteTest {
         // non la riguarda piu': parlarne sarebbe inventare.
         val nota = TripProgress.spokenNote(true, frase(null, null))
         assertEquals(TripProgress.SERVED_NOTE, nota)
-        assertEquals("il bus e' gia' passato", nota)
+        assertEquals("il bus è già passato", nota)
     }
 
     @Test

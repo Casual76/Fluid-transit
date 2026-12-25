@@ -350,7 +350,7 @@ fun JourneysContent(
         failed -> {
             FluidEmptyState(
                 title = "Non sono riuscito a calcolare il viaggio",
-                detail = "Non e' che non ci sia: e' che il calcolo si e' " +
+                detail = "Non è che non ci sia: è che il calcolo si è " +
                     "interrotto. Riprova fra un momento.",
                 modifier = Modifier.padding(horizontal = 20.dp),
             )
@@ -889,7 +889,7 @@ internal fun RoutineForm(
     ) {
         val shortLabels = listOf("Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom")
         val nomi = listOf(
-            "lunedi'", "martedi'", "mercoledi'", "giovedi'", "venerdi'", "sabato", "domenica",
+            "lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica",
         )
         for (d in 1..7) {
             val on = d in days

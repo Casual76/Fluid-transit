@@ -48,7 +48,7 @@ object AlertText {
     const val UNAVAILABLE_TITLE = "Gli avvisi non sono arrivati"
     const val UNAVAILABLE_DETAIL =
         "Non siamo riusciti a scaricarli, quindi non sappiamo se ce ne sono. " +
-            "Non e' la stessa cosa che non ce ne siano"
+            "Non è la stessa cosa che non ce ne siano"
 
     /** Com'e' andato un "Riprova", detto a chi usa il lettore di schermo. */
     const val RETRY_OK = "Avvisi aggiornati"

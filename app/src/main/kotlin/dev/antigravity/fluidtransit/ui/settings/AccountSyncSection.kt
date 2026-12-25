@@ -3,6 +3,7 @@ package dev.antigravity.fluidtransit.ui.settings
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,6 +38,21 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+/**
+ * Il posto della sezione nell'elenco, e quando non c'e'.
+ *
+ * Con l'account chiuso la riga dell'engine sparisce da sola, ma il titolo e la
+ * richiesta dei luoghi sono nostri: restavano sopra il vuoto, a promettere una
+ * cosa che non si puo' avere. Si toglie l'elemento intero, non il suo
+ * contenuto: uno vuoto lascerebbe comunque lo spazio fra due sezioni.
+ */
+internal fun LazyListScope.accountSyncItem(
+    showAccount: Boolean,
+    content: @Composable () -> Unit,
+) {
+    if (showAccount) item(key = "account-sync-section") { content() }
+}
 
 /**
  * Sezione «Account e sincronizzazione» nelle Impostazioni (D-03, F10.4 / F10.8):

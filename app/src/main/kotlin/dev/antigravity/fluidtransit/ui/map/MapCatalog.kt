@@ -39,7 +39,14 @@ object MapCatalog {
      * testo esatto per i client non-GL-JS.
      */
     const val ATTR_OSM = "OpenFreeMap © OpenMapTiles Data from OpenStreetMap"
-    const val ATTR_RT = "Ortofoto © Regione Toscana — SIPT"
+
+    /**
+     * La foto del 2013 e' di AGEA: la Regione la pubblica, e chiede che si veda
+     * "solo in abbinamento ai disclaimer dei rispettivi proprietari del dato"
+     * (descrizione del servizio, letta il 25/12/2026). Fino alla 1.4.2 qui
+     * c'era scritta solo la Regione.
+     */
+    const val ATTR_RT = "Ortofoto 2013 © AGEA — Regione Toscana, SIPT"
 
     /**
      * Lo stile della modalita' corrente. La Stradale segue il tema: `liberty`

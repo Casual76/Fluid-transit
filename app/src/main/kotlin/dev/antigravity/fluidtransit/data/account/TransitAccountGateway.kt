@@ -23,6 +23,13 @@ import kotlinx.coroutines.flow.StateFlow
 interface TransitAccountGateway {
     val packageName: String
     val state: StateFlow<AccountState>
+
+    /**
+     * Ha senso mostrare l'account? Falso finche' Pampa Store lo tiene chiuso e
+     * nessuno e' entrato (R39.4). Dice solo che cosa disegnare: chi puo'
+     * entrare lo decide lo Store.
+     */
+    val accountVisible: StateFlow<Boolean>
     suspend fun refresh(): AccountState
     suspend fun token(audience: String, scopes: Set<String>): TokenResult
     suspend fun appKey(purpose: KeyPurpose): AppKeyResult
@@ -43,6 +50,9 @@ class PampaAccountGateway(context: Context) : TransitAccountGateway {
 
     override val state: StateFlow<AccountState>
         get() = PampaAccount.state(appContext)
+
+    override val accountVisible: StateFlow<Boolean>
+        get() = PampaAccount.accountVisible(appContext)
 
     override suspend fun refresh(): AccountState = PampaAccount.refresh(appContext)
 

@@ -102,6 +102,7 @@ fun SettingsTab(
     val appearanceOrigin by app.settingsStore.appearanceOrigin
         .collectAsStateWithLifecycle(initialValue = null)
     val accountState by app.accountGateway.state.collectAsStateWithLifecycle()
+    val showAccount by app.accountGateway.accountVisible.collectAsStateWithLifecycle()
     val syncStatus by app.syncCoordinator.syncStatus.collectAsStateWithLifecycle()
     val availableBackups by app.backupManager.available.collectAsStateWithLifecycle()
     val backupBusy by app.backupManager.busy.collectAsStateWithLifecycle()
@@ -137,7 +138,7 @@ fun SettingsTab(
         // (`FluidActivityHost`) compare anche quando ci si sposta su Impostazioni.
         toolbar = {},
     ) {
-        item(key = "account-sync-section") {
+        accountSyncItem(showAccount) {
             AccountSyncSection(
                 accountState = accountState,
                 syncStatus = syncStatus,

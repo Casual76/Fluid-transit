@@ -219,4 +219,7 @@ dependencies {
     testDebugImplementation(platform("androidx.compose:compose-bom:2026.03.00"))
     testDebugImplementation("androidx.compose.ui:ui-test-junit4")
     testDebugImplementation("org.robolectric:robolectric:4.17")
+    // Lo Store finto dell'engine: risponde come quello vero quando l'account e' chiuso.
+    // Solo per le prove, mai in `implementation`: porta JUnit e un server finto.
+    testDebugImplementation(project(":engine-account-testing"))
 }

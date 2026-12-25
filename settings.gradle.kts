@@ -66,6 +66,8 @@ if (engineDir.exists()) {
   "engine-ai-ui",
   "engine-account",
   "engine-account-ui",
+  "engine-account-sync",
+  "engine-account-testing",
   "engine-sync",
   "engine-feedback",
   "engine-ink",

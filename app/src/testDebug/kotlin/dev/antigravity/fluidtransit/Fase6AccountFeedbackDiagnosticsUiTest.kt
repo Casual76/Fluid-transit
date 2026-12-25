@@ -284,6 +284,7 @@ class Fase6AccountFeedbackDiagnosticsUiTest {
         val gw = object : TransitAccountGateway {
             override val packageName: String = context.packageName
             override val state = MutableStateFlow<AccountState>(AccountState.SignedIn(profile))
+            override val accountVisible = MutableStateFlow(true)
             val wipeHandlers = mutableListOf<suspend () -> Unit>()
             override suspend fun refresh(): AccountState = state.value
             override suspend fun token(audience: String, scopes: Set<String>): TokenResult = TokenResult.Ok("tok", Long.MAX_VALUE)

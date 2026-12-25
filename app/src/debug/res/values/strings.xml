@@ -1,0 +1,5 @@
+<resources>
+    <!-- La copia di lavoro sta accanto a quella dello store: con lo stesso nome non si
+         capisce quale delle due si sta aprendo. -->
+    <string name="app_name">Fluid Transit prova</string>
+</resources>

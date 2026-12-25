@@ -16,7 +16,7 @@ fatto perdere tempo una volta. Il *cosa* sta nel codice; i commenti dicono il
 | `:core-routing` | formato `.ftb`, lettore mmap, RAPTOR, orari | **Kotlin/JVM puro, niente Android**: i golden test girano in CI sulla JVM |
 | `:core-ai` | ponte verso PampAI / Aria sopra `engine-ai-bridge`: 27 strumenti, scheda `bus/departures`, `describe()` | niente Compose, niente BYOK/chiavi locali ne' voce (D-01: solo PampAI/Aria via `FluidAskAria`) |
 | `:bundler` (`tools/bundler`) | GTFS CSV -> `.ftb`, overlay PMTiles, luoghi | gira in CI di notte |
-| `engine/` | Fluid Engine 4.0 (R39.2), submodule | diciannove moduli (fino a `engine-map`, `engine-account`, `engine-sync`, `engine-feedback`, `engine-diagnostics`), versione in `engine.properties` |
+| `engine/` | Fluid Engine 4.0 (R39.4), submodule | ventuno moduli (fino a `engine-map`, `engine-account`, `engine-sync`, `engine-feedback`, `engine-diagnostics`), versione in `engine.properties`; `engine-account-sync` ed `engine-account-testing` ci sono solo per le prove, **mai in `implementation`** |
 | `worker/` | proxy realtime su Cloudflare, JavaScript | nessuna dipendenza a runtime |
 
 Due backend, non uno:
@@ -67,7 +67,11 @@ la stessa linea.
 **Firma e Crashlytics sono condizionali.** `keystore.properties` e
 `app/google-services.json` non sono versionati; senza, il build riesce
 identico, solo non firmato e senza Crashlytics. Serve a far compilare un clone
-fresco e il job notturno senza trattamenti speciali.
+fresco e il job notturno senza trattamenti speciali. **Dalla 2.0.0 l'APK che si
+pubblica si costruisce senza `google-services.json`**: se il file e' nella
+cartella Crashlytics rientra da solo, con `play-services-basement`, e la 1.4.2
+pubblicata ce l'aveva senza che nessuno se ne fosse accorto (aperta il
+25/12/2026).
 
 **L'app e' GPL-3.0, dalla 1.4.0.** Il Fluid Engine 3.0 porta codice di LibrePods
 (GPL-3.0: i pulsanti e le pagine), e un'app che lo distribuisce e' un'opera
@@ -113,6 +117,12 @@ e tema condiviso Pampa Store con override locale reversibile (F8.78). La diagnos
 (`engine-diagnostics`) e' opt-in e puramente locale (`endpoint = null`); le
 segnalazioni (`engine-feedback` + `engine-ink`) allegano una sezione tecnica
 "Stato trasporti" ripulita da PII.
+
+**L'Account Pampa per il pubblico parte chiuso.** Pampa Store lo dice alle app
+(R39.4) e la sezione delle Impostazioni sta sotto `accountVisible`: con
+l'account chiuso e nessuno dentro non si disegna niente, nemmeno il titolo.
+Finche' resta cosi', l'account non si nomina nelle note di versione, nel
+manifest e nella schermata di benvenuto. Chi e' gia' dentro vede tutto.
 
 **Solo `arm64-v8a` e `armeabi-v7a`.** Le due ABI x86 di MapLibre pesavano 22,5
 dei 50 MB dell'APK e servono solo agli emulatori, che usano la build di debug.

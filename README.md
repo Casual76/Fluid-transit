@@ -3,9 +3,8 @@
 L'app per muoversi coi mezzi pubblici in Toscana: una mappa con i bus che si muovono davvero, le
 partenze di ogni fermata con il ritardo detto da chi guida e non solo dall'orario di tabella, gli
 itinerari con navigazione a bordo (inclusi i Live Update su Android 16), le routine ("esci tra
-dodici minuti"), i widget sulla Home, la sincronizzazione cifrata con Account Pampa e Aria
-(tramite PampAI) per chiedere di linee, fermate e percorsi. Dati di Regione Toscana e Autolinee
-Toscane (CC-BY), rielaborati.
+dodici minuti"), i widget sulla Home e Aria (tramite PampAI) per chiedere di linee, fermate e
+percorsi. Dati di Regione Toscana e Autolinee Toscane (CC-BY), rielaborati.
 
 Android, Kotlin e Jetpack Compose sopra il [Fluid Engine 4.0](engine/) (il design system condiviso
 delle app Pampa), mappa con MapLibre (`engine-map`), layout adattivo a colonne per tablet con
@@ -20,7 +19,7 @@ barra fluttuante in basso. Si distribuisce dal Pampa Store, non dal Play Store.
 | `core-ai/` | il ponte verso PampAI / Aria: i 27 strumenti dei trasporti, la scheda `bus/departures` e le conferme dry-run |
 | `tools/bundler/` | costruisce il bundle degli orari dal GTFS, ogni notte in CI |
 | `worker/` | il proxy realtime su Cloudflare |
-| `engine/` | il Fluid Engine 4.0, submodule (19 moduli) |
+| `engine/` | il Fluid Engine 4.0, submodule (21 moduli, due solo per le prove) |
 
 `CLAUDE.md` raccoglie i vincoli che non si ricavano dal codice e `APERTO.md` quello che e' osservato e
 ancora aperto.
@@ -55,7 +54,7 @@ Le opere di altri che l'APK porta con se' (il vetro di Kyant, Apache-2.0; i cara
 avvisi che le loro licenze chiedono; i testi sono in [`engine/LICENSES/`](engine/LICENSES).
 
 I **dati** non sono sotto la GPL: gli orari e le posizioni sono di Regione Toscana e Autolinee Toscane
-(CC-BY) e la mappa e' di OpenStreetMap, servita da OpenFreeMap (ODbL), con le attribuzioni che si
-vedono sulla mappa. Crashlytics, che e' proprietario, entra nella build solo se esiste
+(CC-BY), la mappa e' di OpenStreetMap, servita da OpenFreeMap (ODbL), e la foto aerea del 2013 e' di
+AGEA, pubblicata da Regione Toscana; le attribuzioni si vedono sulla mappa e in Impostazioni. Crashlytics, che e' proprietario, entra nella build solo se esiste
 `app/google-services.json`, che non e' nel repository: la build che si ricostruisce da questi
 sorgenti ne e' libera.

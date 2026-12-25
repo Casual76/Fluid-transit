@@ -37,4 +37,12 @@ val TransitLicenses: List<FluidLicense> = listOf(
         url = "https://www.regione.toscana.it",
         role = "Fermate, linee, orari e posizioni in tempo reale, rielaborati.",
     ),
+    // Stava solo dietro il tasto «i» della mappa, e soltanto in vista ibrida.
+    FluidLicense(
+        name = "Ortofoto 2013 della Toscana",
+        author = "© AGEA (volo BLOM-CGR Parma), Regione Toscana - SIPT",
+        licence = "Consultazione via WMS GEOscopio",
+        url = "https://www.regione.toscana.it/-/geoscopio-wms",
+        role = "La foto aerea della vista ibrida.",
+    ),
 )

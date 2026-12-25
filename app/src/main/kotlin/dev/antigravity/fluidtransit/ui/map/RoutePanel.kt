@@ -34,6 +34,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -397,6 +398,9 @@ fun RoutePill(text: String, colorRgb: Int, modifier: Modifier = Modifier) {
         fontWeight = FontWeight.Bold,
         color = Color.White,
         maxLines = 1,
+        // I codici corti ("C1", "23") sono piu' stretti dei 44 dp della
+        // pastiglia: senza questo restavano appoggiati a sinistra.
+        textAlign = TextAlign.Center,
         modifier = modifier
             .widthIn(min = 44.dp)
             .background(

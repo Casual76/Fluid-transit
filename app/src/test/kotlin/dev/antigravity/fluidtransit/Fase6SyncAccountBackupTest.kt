@@ -128,6 +128,7 @@ class Fase6SyncAccountBackupTest {
         var tokenHook: (suspend () -> TokenResult)? = null,
     ) : TransitAccountGateway {
         override val state = MutableStateFlow(initialState)
+        override val accountVisible = MutableStateFlow(true)
         val placesFlow = MutableStateFlow<PlacesResult>(PlacesResult.NoStore)
         val wipeHandlers = mutableListOf<suspend () -> Unit>()
 

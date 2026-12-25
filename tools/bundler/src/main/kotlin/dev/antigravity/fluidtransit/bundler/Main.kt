@@ -49,8 +49,8 @@ fun main(args: Array<String>) {
     }
 
     // Il frammento per index.json: i numeri che il workflow usa per i gate
-    // (volumetria +-15%, corse per giorno della settimana +-20% contro lo
-    // stesso giorno del build precedente) e i campi che l'app legge.
+    // (volumetria, e corse di ogni giorno contro la stessa data del build
+    // precedente) e i campi che l'app legge.
     val report = args.getOrNull(3)?.let { File(it) }
     if (report != null) {
         val buildId = java.lang.Long.toHexString(

@@ -66,9 +66,12 @@ class BundleBuilder(
         var buildMillis = 0L
 
         /**
-         * Corse attive nei primi 7 giorni della finestra. E' il dato del gate
-         * "feed valido ma lunedi' ha zero corse": il workflow lo confronta con
-         * lo stesso giorno della settimana del build precedente.
+         * Corse attive in ogni giorno della finestra. E' il dato del gate
+         * "feed valido ma lunedi' ha zero corse" (`tools/gate`), che confronta
+         * la stessa DATA nei due build. Erano solo i primi sette giorni, e per
+         * quelli fuori dalla finestra vecchia restava lo stesso giorno della
+         * settimana prima: cosi' Natale 2026, accanto a un venerdi' di scuola,
+         * e' sembrato un feed rotto.
          */
         var tripsActivePerDay = IntArray(0)
         var feedStartDate = ""
@@ -114,9 +117,9 @@ class BundleBuilder(
 
         writeBundle(out, feed, stops, routes, services, trips, collected, polylines)
 
-        // Corse attive per ciascuno dei primi 7 giorni: il dato del gate
-        // settimanale del workflow notturno.
-        val days = minOf(7, feed.dayCount)
+        // Corse attive per ciascun giorno della finestra: il dato del gate
+        // giornaliero del workflow notturno.
+        val days = feed.dayCount
         val perDay = IntArray(days)
         for (t in collected.tripIndex.indices) {
             val service = trips.service[collected.tripIndex[t]]

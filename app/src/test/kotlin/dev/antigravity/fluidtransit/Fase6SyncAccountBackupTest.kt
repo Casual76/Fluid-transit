@@ -164,6 +164,15 @@ class Fase6SyncAccountBackupTest {
         }
     }
 
+    /** Come il database vero: cancellato, del registro non resta niente, nemmeno i nomi degli spazi. */
+    private class ErasableStore : SyncStore {
+        private var backing: SyncStore = InMemorySyncStore()
+        override fun <T> transaction(block: SyncStoreTransaction.() -> T): T = backing.transaction(block)
+        fun erase() {
+            backing = InMemorySyncStore()
+        }
+    }
+
     private class DeviceRig(
         val dir: File,
         val node: String,
@@ -209,9 +218,13 @@ class Fase6SyncAccountBackupTest {
                 )
             },
             deleteDiskArtifacts = { keepVersionFloors ->
-                store.transaction {
-                    for (sp in spaces()) {
-                        for (r in records(sp)) removeRecord(sp, r.recordId)
+                if (store is ErasableStore) {
+                    store.erase()
+                } else {
+                    store.transaction {
+                        for (sp in spaces()) {
+                            for (r in records(sp)) removeRecord(sp, r.recordId)
+                        }
                     }
                 }
                 TransitSyncCoordinator.deleteSyncDiskFiles(dir, keepVersionFloors)
@@ -379,6 +392,56 @@ class Fase6SyncAccountBackupTest {
             assertEquals(1, relayB.rows(TransitSyncSchema.SpaceStops).size)
         } finally {
             run2.close(deleteDir = true)
+        }
+    }
+
+    /**
+     * Dopo il cambio il registro e' nuovo e non sa quali raccolte esistono: il primo giro non ne
+     * scaricava nessuna, diceva "riuscito" e i dati di B arrivavano solo al giro dopo.
+     */
+    @Test
+    fun `passando ad un account che ha gia' dei dati arrivano tutti al primo giro`() = runBlocking {
+        val relayB = MemorySyncRelay()
+        fun gatewayB() = FakeAccountGateway(
+            initialState = AccountState.SignedIn(profileB),
+            appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyB)),
+        )
+        val tablet = DeviceRig(tempDir("ft-switch-tablet"), "tablet", gatewayB(), FakeSyncRelay(relayB), CoroutineScope(SupervisorJob() + Dispatchers.Unconfined))
+        try {
+            tablet.coordinator.start()
+            tablet.favorites.toggleStop("bbbb02", "Fermata di Elena")
+            tablet.favorites.toggleRoute("ff0012", "12", 0xE67E22)
+            tablet.savedPlaces.add("Casa Elena", 43.78, 11.26)
+            tablet.routines.add(newRoutine(20L, "Routine Elena"))
+            assertNull(tablet.coordinator.syncNow()!!.failure)
+        } finally {
+            tablet.close()
+        }
+
+        val dir = tempDir("ft-switch-pieno")
+        val store = ErasableStore()
+        val gwA = FakeAccountGateway(
+            initialState = AccountState.SignedIn(profileA),
+            appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyEpoch1)),
+        )
+        val conA = DeviceRig(dir, "phone", gwA, FakeSyncRelay(MemorySyncRelay()), CoroutineScope(SupervisorJob() + Dispatchers.Unconfined), store = store)
+        try {
+            conA.coordinator.start()
+            conA.favorites.toggleStop("aaaa01", "Fermata di Alessio")
+            assertNull(conA.coordinator.syncNow()!!.failure)
+        } finally {
+            conA.close(deleteDir = false)
+        }
+
+        val conB = DeviceRig(dir, "phone", gatewayB(), FakeSyncRelay(relayB), CoroutineScope(SupervisorJob() + Dispatchers.Unconfined), store = store)
+        try {
+            assertNull(conB.coordinator.syncNow()!!.failure)
+            assertEquals(listOf("bbbb02"), conB.favorites.stops().map { it.idHashHex })
+            assertEquals(listOf("ff0012"), conB.favorites.routes().map { it.idHashHex })
+            assertEquals(listOf("Casa Elena"), conB.savedPlaces.load().map { it.label })
+            assertEquals(listOf("Routine Elena"), conB.routines.list().map { it.label })
+        } finally {
+            conB.close()
         }
     }
 

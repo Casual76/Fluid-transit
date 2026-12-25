@@ -579,7 +579,6 @@ class TransitSyncCoordinator internal constructor(
         // da li' che si torna indietro. Quelle fatte da qui in poi restano in coda, e si
         // riapplicano sopra il backup.
         drainPendingOpsLocked(engine)
-        TransitSyncSchema.AllSpaces.forEach { engine.space(it) }
         val refresh = engine.syncAll()
         if (!isCurrentSession(holder)) return@withLock false
         refresh.failure?.let { throw SyncRelayException(it) }
@@ -736,6 +735,10 @@ class TransitSyncCoordinator internal constructor(
             }
             current
         }
+        // `syncAll` scarica solo gli spazi aperti o gia' nel registro. Dopo un cambio di account il
+        // registro e' nuovo e non ne ha: il giro diceva "riuscito" senza aver chiesto niente, e i dati
+        // del nuovo account arrivavano solo a quello dopo.
+        TransitSyncSchema.AllSpaces.forEach { holder.engine.space(it) }
         schedulePeriodicWorkFor(holder.accountId, holder.generation)
         return holder
     }

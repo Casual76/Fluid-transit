@@ -11,12 +11,13 @@
       "ref": "main"
     },
     "beta": {
-      "version": "1.4.2",
-      "releaseDate": "2026-11-05",
-      "changelog": "Corretto il problema che lasciava vuoti i pulsanti della barra durante il cambio pagina: le icone ora scompaiono e ricompaiono con la dissolvenza prevista.",
-      "releaseTag": "stable-fluid-transit-v1.4.2",
-      "apkAsset": "fluid-transit-1.4.2.apk",
-      "sizeBytes": 28087936
+      "version": "2.0.0",
+      "releaseDate": "2026-12-25",
+      "changelog": "Fluid Transit 2.0 ha una grafica tutta nuova e parla con le altre app Pampa.\n\n- **Vetro nuovo ovunque:** barra in alto, schede in basso, pannelli e menu si leggono meglio sopra la mappa, anche col testo grande. Nuove icone e pastiglie delle linee più leggibili.\n- **In viaggio:** su Android 16 il percorso resta nella barra di stato, con i cambi segnati. Nell'app una pillola ti riporta al viaggio da ogni scheda.\n- **Aria:** l'assistente è quello di PampAI. Dalla mappa chiedi fermate, orari e percorsi, senza più chiavi da inserire: quelle che avevi salvato si cancellano dal telefono. In PampAI i prossimi bus arrivano anche come scheda delle partenze.\n- **Widget rifatti:** leggibili anche piccoli, con l'anteprima nella scelta dei widget.\n- **Nelle Impostazioni:** centro notifiche e «Segnala un problema». Il tema può seguire quello scelto in Pampa Store.\n\nAria richiede il nuovo PampAI. Senza, mappa, orari e percorsi funzionano come sempre.",
+      "releaseTag": "stable-fluid-transit-v2.0.0",
+      "apkAsset": "fluid-transit-2.0.0.apk",
+      "sizeBytes": 34635792,
+      "sha256": "bed006be74cc18f4d209b5d44304f3db092b6806369f6c112fe5e61c23bb3191"
     },
     "description": "Muoversi con i mezzi in Toscana: i bus dove sono davvero, orari che dicono se sono veri o previsti, e percorsi da un punto qualsiasi a un altro.",
     "iconUrl": "https://raw.githubusercontent.com/Casual76/Fluid-transit/main/store/icon.png",
@@ -24,6 +25,14 @@
     "developer": "Pampa",
     "screenshots": [],
     "history": [
+      {
+        "version": "1.4.2",
+        "releaseDate": "2026-11-05",
+        "changelog": "Corretto il problema che lasciava vuoti i pulsanti della barra durante il cambio pagina: le icone ora scompaiono e ricompaiono con la dissolvenza prevista.",
+        "releaseTag": "stable-fluid-transit-v1.4.2",
+        "apkAsset": "fluid-transit-1.4.2.apk",
+        "sizeBytes": 28087936
+      },
       {
         "version": "1.4.1",
         "releaseDate": "2026-11-03",
@@ -98,12 +107,13 @@
       }
     ],
     "stable": {
-      "version": "1.4.2",
-      "releaseDate": "2026-11-05",
-      "changelog": "Corretto il problema che lasciava vuoti i pulsanti della barra durante il cambio pagina: le icone ora scompaiono e ricompaiono con la dissolvenza prevista.",
-      "releaseTag": "stable-fluid-transit-v1.4.2",
-      "apkAsset": "fluid-transit-1.4.2.apk",
-      "sizeBytes": 28087936
+      "version": "2.0.0",
+      "releaseDate": "2026-12-25",
+      "changelog": "Fluid Transit 2.0 ha una grafica tutta nuova e parla con le altre app Pampa.\n\n- **Vetro nuovo ovunque:** barra in alto, schede in basso, pannelli e menu si leggono meglio sopra la mappa, anche col testo grande. Nuove icone e pastiglie delle linee più leggibili.\n- **In viaggio:** su Android 16 il percorso resta nella barra di stato, con i cambi segnati. Nell'app una pillola ti riporta al viaggio da ogni scheda.\n- **Aria:** l'assistente è quello di PampAI. Dalla mappa chiedi fermate, orari e percorsi, senza più chiavi da inserire: quelle che avevi salvato si cancellano dal telefono. In PampAI i prossimi bus arrivano anche come scheda delle partenze.\n- **Widget rifatti:** leggibili anche piccoli, con l'anteprima nella scelta dei widget.\n- **Nelle Impostazioni:** centro notifiche e «Segnala un problema». Il tema può seguire quello scelto in Pampa Store.\n\nAria richiede il nuovo PampAI. Senza, mappa, orari e percorsi funzionano come sempre.",
+      "releaseTag": "stable-fluid-transit-v2.0.0",
+      "apkAsset": "fluid-transit-2.0.0.apk",
+      "sizeBytes": 34635792,
+      "sha256": "bed006be74cc18f4d209b5d44304f3db092b6806369f6c112fe5e61c23bb3191"
     }
   },
   "engine": {

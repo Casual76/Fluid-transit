@@ -1,9 +1,11 @@
 package dev.antigravity.fluidtransit.data.nav
 
 import dev.antigravity.fluidtransit.routing.BundleReader
+import dev.antigravity.fluidtransit.routing.Ftb
 import dev.antigravity.fluidtransit.routing.TestBundle
 import dev.antigravity.fluidtransit.ui.nav.taglia
 import java.io.File
+import java.time.LocalDate
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -58,7 +60,7 @@ class NavPlanSwapTest {
             route = r.patternRoute(pattern),
             boardPosition = board,
             alightPosition = alight,
-            dayStartEpoch = 1_789_000_000L,
+            dayStartEpoch = Ftb.serviceDayStart(r.feedStart).epochSecond,
             dep0 = r.tripDeparture0(trip),
             profile = r.tripProfile(trip),
             lineName = "1",
@@ -68,6 +70,18 @@ class NavPlanSwapTest {
             boardStopHash = r.stopIdHash(r.patternStop(pattern, board)),
             alightStopHash = r.stopIdHash(r.patternStop(pattern, alight)),
         )
+    }
+
+    @Test
+    fun `la notturna sospesa nel nuovo calendario non si segue anche se resta lo stesso hash`() {
+        val festa = LocalDate.of(2027, 1, 6)
+        BundleReader(TestBundle.write(tmp, feedStart = festa)).use { old ->
+            val p = NavPlan("journey", "Corso Gamma", listOf(ride(old, "R1-night")), old.buildId)
+            BundleReader(TestBundle.write(tmp, feedStart = festa, inactive = setOf(festa))).use { new ->
+                assertTrue(new.serviceActive(0, 1)) // Alle 01:30 e' gia' il 7, ma la corsa e' del 6.
+                assertNull(p.reboundTo(new, current = 0))
+            }
+        }
     }
 
     private fun walk() = NavLeg.Walk(seconds = 120, toName = "Piazza Alfa", startEpoch = 0L)
@@ -91,7 +105,7 @@ class NavPlanSwapTest {
                 val leg = nuovo.legs[1] as NavLeg.Ride
                 assertEquals(b.findTripByTripId("R1-morning"), leg.trip)
                 assertEquals(b.buildId, nuovo.buildId)
-                assertEquals(1_789_000_000L, leg.dayStartEpoch)
+                assertEquals(Ftb.serviceDayStart(TestBundle.feedStart).epochSecond, leg.dayStartEpoch)
                 assertEquals(listOf("Piazza Alfa", "Via Beta", "Corso Gamma"), leg.stopNames)
                 assertTrue("la camminata resta com'era", nuovo.legs[0] is NavLeg.Walk)
             }

@@ -67,6 +67,8 @@ object TestBundle {
          * ricava da qui come la ricava il builder.
          */
         patternStops: List<Int> = listOf(0, 1, 2),
+        feedStart: LocalDate = this.feedStart,
+        inactive: Set<LocalDate> = emptySet(),
     ): File {
         require(tripIds.size == dep0s.size) { "una corsa, un orario" }
         require(stopNames.size == this.stopNames.size) { "la rete ha quattro fermate" }
@@ -170,10 +172,16 @@ object TestBundle {
         perStop.forEach { quante -> repeat(quante) { sp.i32(0) } }
         w.section(Ftb.S_STOP_PATTERNS, sp)
 
-        // SERVICES: un servizio attivo tutti i giorni.
+        // SERVICES: un servizio, con eventuali giorni di sospensione.
         val bitmapBytes = (dayCount + 7) / 8
         val services = ByteBuf().i32(1).i32(dayCount).i32(bitmapBytes)
-        repeat(bitmapBytes) { services.u8(0xff) }
+        repeat(bitmapBytes) { byte ->
+            var mask = 0xff
+            for (bit in 0..7) {
+                if (feedStart.plusDays(byte * 8L + bit) in inactive) mask = mask xor (1 shl bit)
+            }
+            services.u8(mask)
+        }
         w.section(Ftb.S_SERVICES, services)
 
         // TRANSFERS (CSR): A<->B 100 s; C e D senza vicini.

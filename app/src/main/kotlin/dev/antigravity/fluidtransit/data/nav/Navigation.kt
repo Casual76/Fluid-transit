@@ -130,6 +130,7 @@ fun NavPlan.reboundTo(
             alightStopHash = leg.alightStopHash,
             boardPosition = leg.boardPosition,
             alightPosition = leg.alightPosition,
+            dayStartEpoch = leg.dayStartEpoch,
         )
         when {
             r != null -> NavLeg.Ride(

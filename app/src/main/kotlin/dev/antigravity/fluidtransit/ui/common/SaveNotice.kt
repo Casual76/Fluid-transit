@@ -6,26 +6,35 @@ import dev.antigravity.fluidengine.ui.fluid.FluidNotificationTone
 import dev.antigravity.fluidtransit.data.store.SaveResult
 import dev.antigravity.fluidtransit.routing.SaveText
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
+
+private const val READ_NOTICE = "non-salvato-lettura"
+private const val WRITE_NOTICE = "non-salvato-scrittura"
 
 internal fun SaveResult.savedOrWarn(
     scope: CoroutineScope,
     notifications: FluidNotificationHostState?,
     onSaved: () -> Unit = {},
 ): Boolean {
-    val message = when (this) {
+    val (id, message) = when (this) {
         SaveResult.SAVED -> {
+            notifications?.cancel(READ_NOTICE)
+            notifications?.cancel(WRITE_NOTICE)
             onSaved()
             return true
         }
         SaveResult.UNCHANGED -> return false
-        SaveResult.READ_FAILED -> SaveText.READ_FAILED
-        SaveResult.WRITE_FAILED -> SaveText.WRITE_FAILED
+        SaveResult.READ_FAILED -> READ_NOTICE to SaveText.READ_FAILED
+        SaveResult.WRITE_FAILED -> WRITE_NOTICE to SaveText.WRITE_FAILED
     }
-    scope.launch {
+    // L'host deduplica per id prima di sostituire il gruppo. Si accoda
+    // subito, cosi' anche un secondo tocco nello stesso giro puo' ritirarlo.
+    scope.launch(start = CoroutineStart.UNDISPATCHED) {
         notifications?.show(
             FluidNotification(
-                id = "non-salvato",
+                id = id,
+                replaceGroup = "non-salvato",
                 title = SaveText.TITLE,
                 message = message,
                 tone = FluidNotificationTone.Warning,

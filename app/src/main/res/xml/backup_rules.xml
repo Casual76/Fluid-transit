@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Android 10 e 11. Il perche' di ogni riga sta in data_extraction_rules.xml, con lo stesso elenco. Qui il
+    backup di Google e il passaggio via cavo leggono le stesse righe, e le condizioni di una riga valgono
+    tutte insieme: per dire "cifrato, oppure via cavo" ogni voce si scrive due volte.
+-->
+<full-backup-content>
+    <include domain="file" path="favorites.json" requireFlags="clientSideEncryption" />
+    <include domain="file" path="saved-places.json" requireFlags="clientSideEncryption" />
+    <include domain="file" path="routines.json" requireFlags="clientSideEncryption" />
+    <include domain="file" path="datastore/fluid_engine.preferences_pb" requireFlags="clientSideEncryption" />
+    <include domain="sharedpref" path="travel-mode.xml" requireFlags="clientSideEncryption" />
+    <include domain="sharedpref" path="map.xml" requireFlags="clientSideEncryption" />
+    <include domain="sharedpref" path="aggiornamenti.xml" requireFlags="clientSideEncryption" />
+    <include domain="file" path="favorites.json" requireFlags="deviceToDeviceTransfer" />
+    <include domain="file" path="saved-places.json" requireFlags="deviceToDeviceTransfer" />
+    <include domain="file" path="routines.json" requireFlags="deviceToDeviceTransfer" />
+    <include domain="file" path="datastore/fluid_engine.preferences_pb" requireFlags="deviceToDeviceTransfer" />
+    <include domain="sharedpref" path="travel-mode.xml" requireFlags="deviceToDeviceTransfer" />
+    <include domain="sharedpref" path="map.xml" requireFlags="deviceToDeviceTransfer" />
+    <include domain="sharedpref" path="aggiornamenti.xml" requireFlags="deviceToDeviceTransfer" />
+</full-backup-content>

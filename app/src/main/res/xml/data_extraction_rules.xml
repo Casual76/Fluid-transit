@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Che cosa passa al telefono nuovo, da Android 12 in poi. Fino ad Android 11
+    lo dice backup_rules.xml: i due elenchi devono essere uguali, e lo
+    controlla PassaggioDiTelefonoTest.
+
+    E' un elenco di cio' che PASSA: un file nuovo resta fuori finche' qualcuno
+    non decide che e' della persona. Senza elenco passava tutto, e cioe':
+    - la copia dell'Account Pampa (pampa_account e pampa_account_hint): sul
+      telefono nuovo l'app credeva dentro qualcuno che non c'e', e un'uscita da
+      remoto lasciata a meta' avrebbe svuotato i preferiti appena arrivati;
+    - le chiavi dell'assistente della 1.4.2, cifrate con una chiave che resta
+      nel telefono vecchio;
+    - routine_alarms, il ricordo delle sveglie armate di la' e degli avvisi gia'
+      dati: di qua si parte senza, e la prima apertura le arma da capo;
+    - orari, luoghi e mappa, che da soli sono oltre 30 MB. Il backup di Google
+      si ferma a 25 e scarta tutto, quindi non salvava nemmeno i preferiti.
+      Si riscaricano.
+
+    Le ricerche recenti restano fuori anche dal backup dell'app
+    (TransitBackupSource): valgono solo su questo telefono.
+
+    A Google si manda solo da un telefono col blocco schermo: e' da quello che
+    Android ricava la chiave, e senza salirebbero leggibili Casa, il lavoro e gli
+    orari di tutti i giorni. Via cavo passano sempre.
+-->
+<data-extraction-rules>
+    <cloud-backup disableIfNoEncryptionCapabilities="true">
+        <include domain="file" path="favorites.json" />
+        <include domain="file" path="saved-places.json" />
+        <include domain="file" path="routines.json" />
+        <include domain="file" path="datastore/fluid_engine.preferences_pb" />
+        <include domain="sharedpref" path="travel-mode.xml" />
+        <include domain="sharedpref" path="map.xml" />
+        <include domain="sharedpref" path="aggiornamenti.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="file" path="favorites.json" />
+        <include domain="file" path="saved-places.json" />
+        <include domain="file" path="routines.json" />
+        <include domain="file" path="datastore/fluid_engine.preferences_pb" />
+        <include domain="sharedpref" path="travel-mode.xml" />
+        <include domain="sharedpref" path="map.xml" />
+        <include domain="sharedpref" path="aggiornamenti.xml" />
+    </device-transfer>
+</data-extraction-rules>

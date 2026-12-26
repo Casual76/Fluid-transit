@@ -215,7 +215,8 @@ fermata cercata: la schermata l'aveva letta una volta sola. E Android conserva l
 stato delle schermate anche quando chiude l'app. Percio' ogni finestra passa da
 `FreshAfterWipe`, che rifa' tutto quando cambia il numero delle uscite scritto in
 `MapPrefs`; cio' che vive con l'app e non con le schermate (il viaggio in corso,
-Aria) si azzera in `PersonalTraces`.
+Aria) si azzera in `FluidTransitApp.forgetPerson`. Il numero cambia per ultimo:
+chi riparte rilegge tutto, e deve trovarlo gia' vuoto.
 
 **La Cache API toglie `content-encoding` a una risposta `encodeBody:
 'manual'`.** Il Worker comprime da se' e dichiara `content-encoding: gzip`;

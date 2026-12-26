@@ -112,7 +112,15 @@ class TransitAriaController(
     private val refreshingStatus = AtomicBoolean(false)
     private val consentLock = Any()
     private var launchedConsentId: String? = null
+
+    /** Quante domande dimenticate, sotto [consentLock]: vedi [ifNotForgotten]. */
+    private var forgotten = 0
+
+    // L'uscita da remoto dimentica da un altro thread.
+    @Volatile
     private var activeJob: Job? = null
+
+    @Volatile
     private var lastRequest: Pair<FluidAskAriaRequest, AiAssistPage?>? = null
 
     /** Rilegge lo stato di PampAI (`check()`) senza accavallare due verifiche contemporanee. */
@@ -135,9 +143,10 @@ class TransitAriaController(
         if (text.isEmpty()) return
         activeJob?.cancel()
         val previousTurn = _turn.value
-        synchronized(consentLock) {
+        val before = synchronized(consentLock) {
             _pendingConsent.value = null
             launchedConsentId = null
+            forgotten
         }
         _lastChatId.value = null
         lastRequest = request to page
@@ -156,7 +165,7 @@ class TransitAriaController(
             var admitted = false
             var last = AiAssistProgress()
             try {
-                backend.ask(assistRequest).collect { progress ->
+                backend.ask(assistRequest).collect { progress -> ifNotForgotten(before) {
                     last = progress
                     val err = progress.error
                     if (err == null) {
@@ -197,19 +206,21 @@ class TransitAriaController(
                     if (err != null && err.code in STATUS_REFRESH_ERRORS) {
                         refreshStatus()
                     }
-                }
+                } }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
                 // L'errore si aggiunge a quello che era arrivato, non lo sostituisce: le ricevute dicono
                 // cosa Aria ha gia' fatto, e buttarle riaccendeva «Riprova» su una scrittura avvenuta,
                 // cioe' una seconda routine uguale (regola R3).
-                _turn.value = last.copy(
-                    done = false,
-                    status = null,
-                    awaitingConfirmation = false,
-                    error = last.error ?: AiAssistError(AiAssistError.Failed),
-                ).toAskAriaTurn(request)
+                ifNotForgotten(before) {
+                    _turn.value = last.copy(
+                        done = false,
+                        status = null,
+                        awaitingConfirmation = false,
+                        error = last.error ?: AiAssistError(AiAssistError.Failed),
+                    ).toAskAriaTurn(request)
+                }
             }
         }
     }
@@ -245,13 +256,22 @@ class TransitAriaController(
     fun forget() {
         activeJob?.cancel()
         activeJob = null
-        _turn.value = null
         synchronized(consentLock) {
+            forgotten++
+            _turn.value = null
             _pendingConsent.value = null
             launchedConsentId = null
+            _lastChatId.value = null
+            lastRequest = null
         }
-        _lastChatId.value = null
-        lastRequest = null
+    }
+
+    /**
+     * Annullare un lavoro non ferma cio' che sta gia' scrivendo: una risposta in arrivo in quell'istante
+     * rimetteva sullo schermo la domanda appena dimenticata.
+     */
+    private inline fun ifNotForgotten(before: Int, write: () -> Unit) = synchronized(consentLock) {
+        if (forgotten == before) write()
     }
 
     /**

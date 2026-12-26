@@ -24,7 +24,12 @@ import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.ui.page.FluidPageHost
 import dev.antigravity.fluidengine.ui.page.FluidPageTransition
 import dev.antigravity.fluidengine.ui.page.FluidTabPages
-import dev.antigravity.fluidtransit.data.account.PersonalTraces
+import dev.antigravity.fluidtransit.data.account.TransitAccountGateway
+import dev.antigravity.fluidtransit.data.favorites.Favorites
+import dev.antigravity.fluidtransit.data.nav.NavState
+import dev.antigravity.fluidtransit.data.places.SavedPlaces
+import dev.antigravity.fluidtransit.data.routines.Routines
+import dev.antigravity.fluidtransit.data.sync.TransitSyncCoordinator
 import dev.antigravity.fluidtransit.ui.FreshAfterWipe
 import dev.antigravity.fluidtransit.ui.RouteAlerts
 import dev.antigravity.fluidtransit.ui.RouteMap
@@ -32,12 +37,18 @@ import dev.antigravity.fluidtransit.ui.RouteTabsRoot
 import dev.antigravity.fluidtransit.ui.RouteToday
 import dev.antigravity.fluidtransit.ui.map.MapPrefs
 import dev.antigravity.fluidtransit.ui.map.RecentSearches
+import dev.antigravity.fluidtransit.ui.nav.Deeplink
 import dev.antigravity.fluidtransit.ui.theme.FluidTransitTheme
 import java.io.File
+import java.lang.reflect.Proxy
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -45,6 +56,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.util.ReflectionHelpers
 
 /**
  * L'uscita da remoto con l'app aperta: [UscitaDaRemotoTest] guarda i file, qui si guarda lo schermo.
@@ -67,12 +79,13 @@ class SchermateDopoUscitaTest {
     @Before
     fun unaPersonaCheHaCercato() {
         RecentSearches(context).add(RecentSearches.Entry("stop", "9f3c", "Stazione SMN", "", 0, 43.77, 11.24))
-        MapPrefs(context).camera = doubleArrayOf(43.77, 11.24, 16.2)
+        MapPrefs(context).saveCamera(FIRENZE, seenWipes = 0)
+        Favorites(context).toggleStop("9f3c", "Stazione SMN")
     }
 
     @Composable
     private fun Scheda(nome: String) {
-        val recenti = remember { RecentSearches(context).load() }
+        val recenti = remember { RecentSearches(context).load() + Favorites(context).stops() }
         var aperta by rememberSaveable { mutableStateOf("nessuna") }
         apri[nome] = { aperta = "Stazione SMN" }
         Column { BasicText("$nome: recenti ${recenti.size}, aperta $aperta") }
@@ -103,7 +116,22 @@ class SchermateDopoUscitaTest {
         FluidTransitTheme(settings = EngineSettings(), systemBars = false, content = contenuto)
     }
 
-    private fun uscita() = assertTrue(runBlocking { PersonalTraces.clear(context) })
+    /**
+     * Quella vera, col coordinatore dell'app e i suoi thread. L'account non serve: chi la chiede e' l'engine.
+     * [pulizia] e' l'ultima cosa che si svuota (posti condivisi, sveglie), e le schermate non devono ripartire prima.
+     */
+    private fun uscita(pulizia: () -> Unit = {}) {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val senzaAccount = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(TransitAccountGateway::class.java)) { _, m, _ ->
+            error("l'uscita non deve chiedere ${m.name}")
+        } as TransitAccountGateway
+        val coordinator = TransitSyncCoordinator.create(
+            context, senzaAccount, Favorites(context), SavedPlaces(context), Routines(context), scope,
+            onWipedCleanup = pulizia,
+        )
+        runBlocking { coordinator.handleRemoteWipe() }
+        scope.cancel()
+    }
 
     private fun siLegge(testo: String) = compose.onNodeWithText(testo).assertExists()
 
@@ -113,7 +141,7 @@ class SchermateDopoUscitaTest {
             compose.runOnIdle { vai(scheda) }
             compose.waitForIdle()
             compose.runOnIdle { apri.getValue(scheda)() }
-            siLegge("$scheda: recenti 1, aperta Stazione SMN")
+            siLegge("$scheda: recenti 2, aperta Stazione SMN")
         }
         compose.runOnIdle { sopra(RouteAlerts) }
         siLegge("Avvisi delle tue linee")
@@ -166,18 +194,60 @@ class SchermateDopoUscitaTest {
         chiudiERiapri {}
         siLegge("Avvisi delle tue linee")
         compose.runOnIdle { sopra(null) }
-        siLegge("$RouteToday: recenti 1, aperta Stazione SMN")
+        siLegge("$RouteToday: recenti 2, aperta Stazione SMN")
 
         chiudiERiapri { uscita() }
         tuttoDaCapo()
+    }
+
+    @Test
+    fun `le schermate ripartono per ultime, a pulizia finita`() {
+        var durante = -1
+        uscita(pulizia = { durante = MapPrefs(context).wipes })
+        assertEquals("non prima della fine", 0, durante)
+        assertEquals(1, MapPrefs(context).wipes)
+    }
+
+    @Test
+    fun `una mappa che si chiude non riscrive il posto appena dimenticato`() {
+        val prefs = MapPrefs(context)
+        val vecchia = prefs.wipes
+        // La mappa aperta si e' mossa fra la cancellazione dei file e la ripartenza.
+        uscita(pulizia = { MapPrefs(context).saveCamera(FIRENZE, vecchia) })
+        assertNull(prefs.camera)
+        prefs.saveCamera(FIRENZE, vecchia)
+        assertNull(prefs.camera)
+        prefs.saveCamera(FIRENZE, prefs.wipes)
+        assertEquals(43.77, prefs.camera!![0], 0.001)
+    }
+
+    @Test
+    fun `con le schermate se ne va anche quello che vive con l'app`() {
+        // L'app vera senza il suo avvio, che qui scaricherebbe gli orari.
+        val app = FluidTransitApp()
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            app, "attachBaseContext", ReflectionHelpers.ClassParameter.from(Context::class.java, context),
+        )
+        app.pendingLink.value = Deeplink.parse("fluidtransit://stop/9f3c?name=Stazione%20SMN")
+        assertNotNull(app.pendingLink.value)
+        app.navigation.publish(NavState("ride", "Casa", "ride", "Scendi a Stazione SMN", "", 1, 4, 0L))
+
+        app.forgetPerson()
+
+        assertNull(app.pendingLink.value)
+        assertNull(app.navigation.state.value)
     }
 
     /** Una finestra nuova che se ne dimentica terrebbe i dati sullo schermo, e nessuna prova lo vedrebbe. */
     @Test
     fun `ogni finestra dell'app passa da FreshAfterWipe`() {
         val sorgenti = File("src/main").walk().filter { it.extension == "kt" }.associate { it.name to it.readText() }
-        val finestre = sorgenti.filterValues { "setContent {" in it }
+        val finestre = sorgenti.filterValues { Regex("""\bsetContent\s*[({]""").containsMatchIn(it) }
         assertEquals(setOf("MainActivity.kt", "StopWidgetConfigActivity.kt"), finestre.keys)
         assertEquals(emptySet<String>(), finestre.filterValues { "FreshAfterWipe {" !in it }.keys)
+    }
+
+    private companion object {
+        val FIRENZE = doubleArrayOf(43.77, 11.24, 16.2)
     }
 }

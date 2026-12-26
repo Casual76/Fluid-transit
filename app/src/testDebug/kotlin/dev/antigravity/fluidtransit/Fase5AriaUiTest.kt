@@ -69,14 +69,18 @@ import dev.antigravity.fluidtransit.ui.map.StopTap
 import dev.antigravity.fluidtransit.ui.nav.Deeplink
 import dev.antigravity.fluidtransit.ui.settings.AriaSettingsSection
 import dev.antigravity.fluidtransit.ui.theme.FluidTransitTheme
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -127,6 +131,28 @@ class Fase5AriaUiTest {
     }
 
     // --------------------------------------------------- TransitAriaController
+
+    @Test
+    fun `una risposta che arriva mentre si dimentica non torna sullo schermo`() = runTest {
+        val arriva = CompletableDeferred<Unit>()
+        // Il lavoro e' gia' annullato ma sta ancora scrivendo: e' la gara che `cancel` da solo non vince.
+        val lenta = object : Flow<AiAssistProgress> {
+            override suspend fun collect(collector: FlowCollector<AiAssistProgress>) {
+                withContext(NonCancellable) { arriva.await() }
+                collector.emit(AiAssistProgress(text = "Per casa prendi il 14", chatId = "chat-1"))
+            }
+        }
+        val controller = TransitAriaController(FakeBackend(askHandler = { lenta }), TestScope(StandardTestDispatcher(testScheduler)))
+        controller.ask(FluidAskAriaRequest("req-1", "Come torno a casa?"), page = null)
+        advanceUntilIdle()
+
+        controller.forget()
+        arriva.complete(Unit)
+        advanceUntilIdle()
+
+        assertNull(controller.turn.value)
+        assertNull(controller.lastChatId.value)
+    }
 
     @Test
     fun `controller segue streaming passi ragionamento conferma e ricevute tipizzate`() = runTest {

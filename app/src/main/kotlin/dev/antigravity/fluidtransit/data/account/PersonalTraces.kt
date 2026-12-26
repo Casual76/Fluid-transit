@@ -27,11 +27,9 @@ object PersonalTraces {
 
     /** Falso se qualcosa e' rimasto, e bisogna riprovare. */
     suspend fun clear(context: Context): Boolean {
-        (context.applicationContext as? FluidTransitApp)?.let(::forgetMemory)
         val searches = RecentSearches(context).clear()
-        val map = forgetMap(context)
-        // Per ultima: e' anche il segno che fa ripartire le schermate, e devono trovare gia' tutto vuoto.
         val view = MapPrefs(context).forgetCamera()
+        val map = forgetMap(context)
         // I widget non decidono l'esito: su un telefono dove non rispondono mai, l'uscita non finirebbe mai.
         try {
             forgetWidgetStops(context)
@@ -42,10 +40,16 @@ object PersonalTraces {
         return searches && view && map
     }
 
-    /** Il viaggio in corso, con la sua notifica, e l'ultima domanda ad Aria: vivono con l'app e non con le schermate. */
-    private fun forgetMemory(app: FluidTransitApp) {
-        runCatching { app.navigation.stop(app) }
-        runCatching { app.ariaController.forget() }
+    /**
+     * Le schermate aperte ripartono da zero, e con loro quello che vive con l'app. E' l'ultimo passo
+     * dell'uscita: chi riparte rilegge tutto, e deve trovarlo gia' vuoto.
+     *
+     * Sta fuori da [clear] perche' quella ci riprova da sola al prossimo avvio, e li' fermerebbe il viaggio di
+     * chi usa il telefono adesso e gli rifarebbe la mappa davanti agli occhi.
+     */
+    fun restartScreens(context: Context) {
+        (context.applicationContext as? FluidTransitApp)?.forgetPerson()
+        MapPrefs(context).countWipe()
     }
 
     /**

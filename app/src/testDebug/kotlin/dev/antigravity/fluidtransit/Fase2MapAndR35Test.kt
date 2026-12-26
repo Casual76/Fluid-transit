@@ -358,6 +358,32 @@ class Fase2MapAndR35Test {
     }
 
     @Test
+    fun `il giorno sotto le schede e' quello confermato da Fatto`() {
+        val wednesday = java.time.Instant.parse("2026-12-23T12:00:00Z").toEpochMilli()
+        val friday = java.time.Instant.parse("2026-12-25T07:30:00Z").epochSecond
+        var chosen: Pair<String, Long>? = null
+        compose.setContent {
+            FluidTransitTheme(settings = EngineSettings(themeMode = ThemeMode.LIGHT), systemBars = false) {
+                val host = rememberFluidGlassModalHostState()
+                CompositionLocalProvider(LocalFluidGlassModalHostState provides host) {
+                    Box(Modifier.fillMaxSize()) {
+                        MapTimeDialog(
+                            visible = true, journeyTimeMode = "arrive", journeyTimeEpoch = friday,
+                            onNow = {}, onChoose = { mode, epoch -> chosen = mode to epoch },
+                            onDismiss = {}, nowMillis = { wednesday },
+                        )
+                        FluidGlassModalHost(state = host, backdrop = rememberGlassBackdrop())
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("25 dicembre").assertIsDisplayed()
+        compose.onNodeWithText("Fatto").performClick()
+        compose.waitForIdle()
+        assertEquals("arrive" to friday, chosen)
+    }
+
+    @Test
     fun `FluidMapPostcard con FluidSketchMapEngine e FluidMapLicenses funzionano senza duplicati`() {
         var clicked = false
         val allLicenses = TransitLicenses + FluidMapLicenses + FluidEngineLicenses

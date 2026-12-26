@@ -286,19 +286,15 @@ internal fun MapBottomPanels(
                                 onToggleFavorite = {
                                     app.favorites.toggleStop(state.tap.idHashHex, state.tap.name)
                                 },
-                                onFlyToBus = { tripIdx ->
-                                    val meta = resolved?.takeIf { it.buildId == reader.buildId }
-                                        ?.let { feed -> feed.vehicleByTrip[tripIdx]?.let { feed.busMetaByKey[it] } }
-                                        ?.takeIf { it.tripIndex == tripIdx }
-                                    if (meta != null) {
-                                        onShowTrip(
-                                            TripRef(
-                                                meta.vehKey, meta.tripHash, meta.routeHash,
-                                                meta.tripIndex, meta.routeIndex,
-                                            ),
-                                            meta.lat to meta.lon,
-                                        )
-                                    }
+                                resolved = resolved,
+                                onFlyToBus = { meta ->
+                                    onShowTrip(
+                                        TripRef(
+                                            meta.vehKey, meta.tripHash, meta.routeHash,
+                                            meta.tripIndex, meta.routeIndex,
+                                        ),
+                                        meta.lat to meta.lon,
+                                    )
                                 },
                             )
                         }

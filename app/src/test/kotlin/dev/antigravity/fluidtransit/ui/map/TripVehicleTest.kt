@@ -6,6 +6,18 @@ import org.junit.Test
 
 class TripVehicleTest {
     @Test
+    fun `con due corse dello stesso mezzo solo quella attuale offre il volo sul bus`() {
+        val bus = BusMeta(7, 42L, 3L, 12, 4, 43.8, 11.2, 20)
+        val feed = ResolvedRt(
+            emptyList(), mapOf(7 to bus), emptyMap(), emptySet(), mapOf(11 to 7, 12 to 7), 100, 8L,
+        )
+        assertNull(feed.vehicleForDeparture(11, 8L, canceled = false))
+        assertSame(bus, feed.vehicleForDeparture(12, 8L, canceled = false))
+        assertNull(feed.vehicleForDeparture(12, 8L, canceled = true))
+        assertNull(feed.vehicleForDeparture(12, 9L, canceled = false))
+    }
+
+    @Test
     fun `al capolinea la scheda non segue il mezzo sulla corsa successiva`() {
         val bus = BusMeta(7, 42L, 3L, 12, 4, 43.8, 11.2, 20)
         val feed = ResolvedRt(emptyList(), mapOf(7 to bus), emptyMap(), emptySet(), mapOf(12 to 7), 100, 8L)

@@ -52,6 +52,14 @@ internal fun ResolvedRt.vehicleFor(ref: TripRef, currentBuild: Long?): BusMeta? 
     return meta.takeIf { sameTrip }
 }
 
+// Il feed puo' nominare due corse dello stesso bus. Sulla mappa vince
+// il rilevamento piu' fresco: solo quella corsa offre il volo sul mezzo.
+internal fun ResolvedRt.vehicleForDeparture(trip: Int, currentBuild: Long, canceled: Boolean): BusMeta? {
+    if (canceled || trip < 0 || buildId != currentBuild) return null
+    val key = vehicleByTrip[trip] ?: return null
+    return busMetaByKey[key]?.takeIf { it.tripIndex == trip }
+}
+
 /** Il grigio dei bus di cui il bundle non sa niente. */
 private const val UNKNOWN_COLOR = 0x8A8A93
 

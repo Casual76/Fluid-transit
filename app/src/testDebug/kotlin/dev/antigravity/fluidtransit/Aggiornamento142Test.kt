@@ -102,12 +102,13 @@ internal object Istantanea142 {
     }
 }
 
-/** Il file delle impostazioni si apre una volta per processo: senza, si leggerebbe quello di un altro test. */
+/**
+ * Il file delle impostazioni si apre una volta per processo: senza, si leggerebbe quello di un altro test.
+ * Il campo e' dell'engine e puo' cambiare nome (e' successo con la 4.0.1): allora qui si cade subito.
+ */
 internal fun dimenticaImpostazioniAperte() {
-    val campo = Class.forName("dev.antigravity.fluidengine.storage.EngineStoreKt")
-        .getDeclaredField("fluidEngineStore\$delegate").apply { isAccessible = true }
-    val delegato = campo.get(null)
-    delegato.javaClass.getDeclaredField("INSTANCE").apply { isAccessible = true }.set(delegato, null)
+    Class.forName("dev.antigravity.fluidengine.storage.EngineStoreKt")
+        .getDeclaredField("engineStore").apply { isAccessible = true }.set(null, null)
 }
 
 /**

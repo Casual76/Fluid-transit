@@ -875,7 +875,6 @@ fun MapScreen(
         if (ready?.reader == null) return
         follow = FollowMode.FREE
         panel = Panel.TripMini(ref)
-        controller.setSelectedBus(ref.vehKey)
         if (ref.routeIndex >= 0) {
             scope.launch {
                 highlightRoute(ref.routeIndex)
@@ -938,7 +937,6 @@ fun MapScreen(
         // questo nella stessa passata e puo' averlo appena buttato via.
         val ora = PanelOnMap.of(panel)
         if (ora.routeIndex >= 0) highlightRoute(ora.routeIndex)
-        ora.vehKey?.let { controller.setSelectedBus(it) }
         ora.place?.let { controller.showPlaceMarker(it.lat, it.lon, accentArgb) }
     }
 
@@ -1139,6 +1137,10 @@ fun MapScreen(
         is Panel.TripFull -> p.ref
         else -> null
     }
+    val selectedBus = currentTripRef?.let { resolved?.vehicleFor(it, ready?.buildId)?.vehKey }
+    LaunchedEffect(controller, currentTripRef, selectedBus) {
+        if (currentTripRef != null) controller.setSelectedBus(selectedBus)
+    }
     // Il battito della scheda corsa: senza, le "prossime fermate" restavano
     // quelle del momento in cui si era aperta.
     var tripTick by remember { mutableStateOf(0) }
@@ -1148,7 +1150,7 @@ fun MapScreen(
             tripTick++
         }
     }
-    var tripFailedFor by remember { mutableStateOf<Int?>(null) }
+    var tripFailedFor by remember { mutableStateOf<TripRef?>(null) }
     var tripRetry by remember { mutableStateOf(0) }
     val tripInfo by produceState<TripInfo?>(
         initialValue = null,
@@ -1186,8 +1188,8 @@ fun MapScreen(
         if (built != null) {
             tripFailedFor = null
             value = built
-        } else if (value?.ref?.vehKey != ref.vehKey) {
-            tripFailedFor = ref.vehKey
+        } else if (value?.ref !== ref) {
+            tripFailedFor = ref
             value = null
         }
     }
@@ -1301,6 +1303,29 @@ fun MapScreen(
     val partenzaDalCentro = originRef == null &&
         journeyFrom != dev.antigravity.fluidtransit.routing.OriginText.HERE
 
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            // MapLibre puo' ripartire con l'ultimo rilevamento di prima della
+            // pausa. Aspettiamo quello nuovo come al primo avvio, una volta
+            // per rientro e solo sull'elenco che era gia' aperto.
+            val resumedAtNanos = android.os.SystemClock.elapsedRealtimeNanos()
+            val aperto = panel as? Panel.Journeys ?: return@repeatOnLifecycle
+            if (originRef != null || journeyFrom != dev.antigravity.fluidtransit.routing.OriginText.HERE) {
+                return@repeatOnLifecycle
+            }
+            repeat(30) {
+                if (panel !== aperto || !locationGranted || !serviceOn) return@repeatOnLifecycle
+                val loc = controller.lastLocation(afterElapsedNanos = resumedAtNanos)
+                if (movedSincePlanning(panel, originRef, journeyFrom, journeyOrigin, loc)) {
+                    journeyOrigin = loc
+                    return@repeatOnLifecycle
+                }
+                kotlinx.coroutines.delay(1_000)
+            }
+        }
+    }
+
     // Il primo viaggio di chi non ha ancora dato la posizione parte dal
     // centro della mappa, e quando la posizione arriva — il permesso dato dal
     // tasto "Usa la mia posizione", o la Posizione di Android accesa — il
@@ -1345,6 +1370,13 @@ fun MapScreen(
         searchOpen = true
     }
 
+    fun resetPlanner() {
+        plannerOpen = false
+        plannerField = null
+        destRef = null
+        originRef = null
+    }
+
     // Le richieste da fuori: da un'altra scheda (Preferiti, Oggi) o da fuori
     // dall'app (un widget, una notifica, un deep link). Si consumano appena
     // bundle e mappa ci sono — chi arriva da una notifica con l'app spenta
@@ -1352,13 +1384,25 @@ fun MapScreen(
     // generica e doversi cercare la fermata a mano.
     LaunchedEffect(intent, ready?.buildId) {
         val reader = ready?.reader
-        val i = intent
-        if (i == null || reader == null) return@LaunchedEffect
+        val i = intent ?: return@LaunchedEffect
+        // La carta legge il servizio e puo' riaprirsi anche senza orari.
+        if (reader == null && i != MapIntent.Nav) return@LaunchedEffect
         when (i) {
-            // Arrivare qui era tutto quello che chiedeva.
             MapIntent.Home -> Unit
+            MapIntent.Nav -> {
+                // Il pop-up vive sopra i pannelli e puo' sopravvivere
+                // alla fermata che lo ha aperto.
+                whyRow = null
+                showTimeDialog = false
+                searchOpen = false
+                query = ""
+                resetPlanner()
+                exitRouteMode()
+                navEsteso = true
+            }
 
             is MapIntent.Stop -> {
+                reader ?: return@LaunchedEffect
                 controller.exitRouteMode()
                 controller.setSelectedBus(null)
                 val hash = i.idHashHex.toULongOrNull(16)?.toLong()
@@ -1371,6 +1415,7 @@ fun MapScreen(
             }
 
             is MapIntent.Route -> {
+                reader ?: return@LaunchedEffect
                 val hash = i.idHashHex.toULongOrNull(16)?.toLong()
                 val idx = hash?.let { reader.findRouteByIdHash(it) } ?: -1
                 if (idx >= 0) showRoute(idx)
@@ -1735,8 +1780,8 @@ fun MapScreen(
         // orario" — e cambiare orario non serviva a niente.
         parziali.close()
         mostraParziali.join()
-        journeysSearching = false
         if (raw == null) {
+            journeysSearching = false
             // Un ricalcolo che non riesce non butta la lista buona: i ritardi
             // restano quelli di un minuto fa, che e' meglio di "non sono
             // riuscito" su viaggi che c'erano.
@@ -1751,6 +1796,7 @@ fun MapScreen(
             val liveTrips = rtNow?.delayByTrip?.keys.orEmpty()
             runCatching { raw.map { UiJourney.of(reader, it, liveTrips) } }.getOrNull()
         }
+        journeysSearching = false
         if (nuovi == null) {
             if (!stessaDomanda) {
                 journeysFailed = true
@@ -1758,16 +1804,12 @@ fun MapScreen(
             }
             return@produceState
         }
-        // Col dettaglio di un viaggio aperto l'elenco non cambia: il dettaglio
-        // punta a una riga per indice, e un elenco rifatto gli metterebbe sotto
-        // un altro viaggio (il ricalcolo puo' essere partito prima del tocco).
-        // Si dimentica la firma dei ritardi, cosi' quando si torna all'elenco
-        // il ricalcolo riparte.
-        if (stessaDomanda && panel is Panel.JourneyDetail) {
-            journeysLiveSig = null
-            return@produceState
-        }
         value = nuovi
+    }
+
+    LaunchedEffect(panel, journeys, journeysSearching) {
+        val detail = panel as? Panel.JourneyDetail ?: return@LaunchedEffect
+        panel = detail.updated(journeys, journeysSearching)
     }
 
     // I ritardi nuovi rifanno l'elenco, al massimo una volta al minuto e solo
@@ -1799,7 +1841,7 @@ fun MapScreen(
     // Il motore calcola sul percorso di tabella: se una delle linee oggi e'
     // deviata, il viaggio proposto puo' non esistere come e' scritto.
     val currentJourneyRoutes = (panel as? Panel.JourneyDetail)
-        ?.let { journeys?.getOrNull(it.index) }
+        ?.journey
         ?.raw?.legs
         ?.filterIsInstance<dev.antigravity.fluidtransit.routing.Raptor.Leg.Ride>()
         ?.map { it.route }
@@ -1851,11 +1893,11 @@ fun MapScreen(
         if (attesa > 0) kotlinx.coroutines.delay(attesa)
         nowRefresh++
     }
-    LaunchedEffect(panel, journeys, navState) {
-        val p = panel
+    val frame = journeyFrameKey(panel, ready?.buildId?.takeIf { it == panelBuild })
+    LaunchedEffect(frame) {
+        val j = (panel as? Panel.JourneyDetail)?.journey
         val r2 = ready?.reader
-        if (p is Panel.JourneyDetail && r2 != null) {
-            val j = journeys?.getOrNull(p.index) ?: return@LaunchedEffect
+        if (frame != null && j != null && r2 != null) {
             val (shape, bbox) = withContext(Dispatchers.Default) {
                 buildJourneyGeometry(r2, j.raw)
             }
@@ -1966,7 +2008,6 @@ fun MapScreen(
                     )
         }
     }
-    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     LaunchedEffect(vehiclesActive) {
         if (!vehiclesActive) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
@@ -2210,19 +2251,18 @@ fun MapScreen(
 
     // Il selettore d'orario: "Parti alle / Arriva entro" col TimePicker
     // dentro FluidAlert concentrico R35 con icona e FluidGlassTabs.
+    fun chooseTime(mode: String, epoch: Long) {
+        panel = panelAfterTimeChoice(panel, journeyTimeMode, journeyTimeEpoch, mode, epoch)
+        journeyTimeMode = mode
+        journeyTimeEpoch = epoch
+        showTimeDialog = false
+    }
     MapTimeDialog(
         visible = showTimeDialog,
         journeyTimeMode = journeyTimeMode,
         journeyTimeEpoch = journeyTimeEpoch,
-        onNow = {
-            journeyTimeMode = "now"
-            showTimeDialog = false
-        },
-        onChoose = { modeChosen, epoch ->
-            journeyTimeMode = modeChosen
-            journeyTimeEpoch = epoch
-            showTimeDialog = false
-        },
+        onNow = { chooseTime("now", 0L) },
+        onChoose = ::chooseTime,
         onDismiss = { showTimeDialog = false },
     )
 
@@ -2299,7 +2339,7 @@ fun MapScreen(
             routeInfo = routeInfo,
             routeDirection = routeDirection,
             routeHashHex = routeHashHexForAria,
-            tripInfo = tripInfo,
+            tripInfo = tripInfo?.takeIf { it.ref === currentTripRef },
             journeys = journeys,
             journeyFrom = journeyFrom,
             journeyFromIsPersonal = originRef?.isPersonal == true,
@@ -2423,10 +2463,7 @@ fun MapScreen(
                 plannerField = null
             },
             onClosePlanner = {
-                plannerOpen = false
-                plannerField = null
-                destRef = null
-                originRef = null
+                resetPlanner()
                 panel = null
                 controller.clearJourney()
                 controller.clearPlaceMarker()
@@ -2441,12 +2478,12 @@ fun MapScreen(
                 query = ""
                 searchOpen = true
             },
-            onSwap = {
-                // Scambiare con "la tua posizione" ha senso solo se quella
-                // posizione diventa un punto vero.
-                val here = originRef ?: controller.lastLocation()?.let {
-                    PlaceRef("La tua posizione", "", it.first, it.second)
-                }
+            onSwap = swap@{
+                val here = swappedDestination(
+                    originRef, partenzaDalCentro && destRef != null,
+                    journeyOrigin.takeIf { destRef != null },
+                    controller.lastLocation(), controller.cameraCenter(),
+                ) ?: return@swap
                 originRef = destRef
                 destRef = here
                 runPlanner()

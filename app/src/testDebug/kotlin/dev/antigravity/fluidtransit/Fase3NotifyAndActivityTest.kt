@@ -17,6 +17,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
@@ -63,6 +65,7 @@ import dev.antigravity.fluidtransit.data.routines.Routines
 import dev.antigravity.fluidtransit.ui.RouteNotificationHealth
 import dev.antigravity.fluidtransit.ui.RouteNotifications
 import dev.antigravity.fluidtransit.ui.map.NotifMotivo
+import dev.antigravity.fluidtransit.ui.nav.NavCardAnnouncements
 import dev.antigravity.fluidtransit.ui.pageHostStack
 import dev.antigravity.fluidtransit.ui.theme.FluidTransitTheme
 import org.junit.After
@@ -115,6 +118,46 @@ class Fase3NotifyAndActivityTest {
     @After
     fun tearDown() {
         FluidNotifyTesting.reset()
+    }
+
+    @Test
+    fun `la regione viva della carta riceve solo il testo dell'avviso bloccato`() {
+        val holder = NavigationHolder()
+        val state = NavState(
+            kind = "journey", destName = "SMN", phase = "ride",
+            headline = "Scendi a SMN", detail = "1 fermata",
+            stopsRemaining = 1, totalStops = 5, etaEpoch = 0L, legIndex = 0,
+        )
+        val alert = NavAlerts().next(state, 1_000L)!!
+        val text = "Scendi alla prossima. Scendi a SMN"
+        var current by mutableStateOf<NavState?>(state)
+        compose.setContent { NavCardAnnouncements(holder, current, mapVisible = true) }
+        compose.runOnIdle { holder.announceIfBlocked(state, alert, canPost = true) }
+        compose.onNodeWithContentDescription(text).assertDoesNotExist()
+        compose.runOnIdle { holder.announceIfBlocked(state, alert, canPost = false) }
+        val node = compose.onNodeWithContentDescription(text).fetchSemanticsNode()
+        assertEquals(LiveRegionMode.Assertive, node.config[SemanticsProperties.LiveRegion])
+        compose.runOnIdle { current = null }
+        compose.onNodeWithContentDescription(text).assertDoesNotExist()
+    }
+
+    @Test
+    fun `la carta lascia l'arrivo alla conferma solo quando la mappa e' davanti`() {
+        val holder = NavigationHolder()
+        val state = NavState(
+            kind = "journey", destName = "SMN", phase = "arrived",
+            headline = "Arrivato", detail = "SMN", arrivedOnFoot = true,
+            stopsRemaining = 0, totalStops = 0, etaEpoch = 0L,
+        )
+        val alert = NavAlerts().next(state, 1_000L)!!
+        var mapVisible by mutableStateOf(true)
+        compose.setContent { NavCardAnnouncements(holder, state, mapVisible) }
+        compose.runOnIdle { holder.announceIfBlocked(state, alert, canPost = false) }
+        compose.onNodeWithContentDescription("Sei arrivato. SMN").assertDoesNotExist()
+        compose.runOnIdle { mapVisible = false }
+        compose.onNodeWithContentDescription("Sei arrivato. SMN").assertDoesNotExist()
+        compose.runOnIdle { holder.announceIfBlocked(state, alert, canPost = false) }
+        compose.onNodeWithContentDescription("Sei arrivato. SMN").assertExists()
     }
 
     @Test

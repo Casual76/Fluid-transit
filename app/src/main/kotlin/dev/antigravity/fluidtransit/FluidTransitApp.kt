@@ -419,9 +419,11 @@ class FluidTransitApp : Application(), dev.antigravity.fluidengine.sync.FluidSyn
                 states = dev.antigravity.fluidengine.foundation.FluidDeviceConditions.state,
                 onOnlineChange = { online.value = it },
                 onNetworkReturned = {
+                    bundleManager.retryFirstDownload(automatic = true)
                     updates.checkIfDue(reteTornata = true)
                     syncNow()
                 },
+                onNetworkChanged = { bundleManager.retryFirstDownload(automatic = true) },
             )
         }
 
@@ -971,12 +973,21 @@ internal suspend fun collectOnlineTransitions(
     states: kotlinx.coroutines.flow.Flow<dev.antigravity.fluidengine.foundation.FluidConditions>,
     onOnlineChange: (Boolean) -> Unit,
     onNetworkReturned: () -> Unit,
+    onNetworkChanged: () -> Unit = {},
 ) {
     var eraGiu = false
+    var metered: Boolean? = null
     states.collect { c ->
         if (!c.known) return@collect
         onOnlineChange(c.online)
-        if (c.online && eraGiu) onNetworkReturned()
+        // Il passaggio rapido dal Wi-Fi ai dati cambia il costo anche
+        // quando l'engine assorbe la caduta. Non e' un rientro per la sync.
+        if (c.online && eraGiu) {
+            onNetworkReturned()
+        } else if (c.online && metered != null && metered != c.metered) {
+            onNetworkChanged()
+        }
+        metered = c.metered
         eraGiu = !c.online
     }
 }

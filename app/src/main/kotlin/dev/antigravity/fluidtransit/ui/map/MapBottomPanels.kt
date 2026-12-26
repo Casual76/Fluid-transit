@@ -74,7 +74,7 @@ internal fun MapBottomPanels(
     routeDirection: Int,
     routeFailedFor: Int?,
     tripInfo: TripInfo?,
-    tripFailedFor: Int?,
+    tripFailedFor: TripRef?,
     resolved: ResolvedRt?,
     resolvedAtSec: Long,
     nearbyBoard: DepartureBoard,
@@ -250,7 +250,7 @@ internal fun MapBottomPanels(
                             is Panel.Place -> "place-${state.ref.lat}-${state.ref.lon}"
                             is Panel.Nearby -> "nearby"
                             is Panel.Journeys -> "journeys-${state.to.lat}"
-                            is Panel.JourneyDetail -> "jdetail-${state.index}"
+                            is Panel.JourneyDetail -> "jdetail-${state.key}"
                         }
                     },
                     label = "panelContent",
@@ -290,18 +290,15 @@ internal fun MapBottomPanels(
                                     app.favorites.toggleStop(state.tap.idHashHex, state.tap.name)
                                         .savedOrWarn(scope, notifications)
                                 },
-                                onFlyToBus = { tripIdx ->
-                                    val meta = resolved?.vehicleByTrip?.get(tripIdx)
-                                        ?.let { vk -> resolved.busMetaByKey[vk] }
-                                    if (meta != null) {
-                                        onShowTrip(
-                                            TripRef(
-                                                meta.vehKey, meta.tripHash, meta.routeHash,
-                                                meta.tripIndex, meta.routeIndex,
-                                            ),
-                                            meta.lat to meta.lon,
-                                        )
-                                    }
+                                resolved = resolved,
+                                onFlyToBus = { meta ->
+                                    onShowTrip(
+                                        TripRef(
+                                            meta.vehKey, meta.tripHash, meta.routeHash,
+                                            meta.tripIndex, meta.routeIndex,
+                                        ),
+                                        meta.lat to meta.lon,
+                                    )
                                 },
                             )
                         }
@@ -372,9 +369,9 @@ internal fun MapBottomPanels(
                             ),
                         ) {
                             val info = tripInfo
-                            if (info != null && info.ref.vehKey == state.ref.vehKey) {
+                            if (info != null && info.ref === state.ref) {
                                 TripMiniContent(info)
-                            } else if (tripFailedFor == state.ref.vehKey) {
+                            } else if (tripFailedFor === state.ref) {
                                 PanelFailed("Non sono riuscito a leggere questa corsa.", onTripRetry)
                             } else {
                                 PanelLoading("Leggo la corsa\u2026", compact = true)
@@ -389,8 +386,8 @@ internal fun MapBottomPanels(
                             val adesso by battito.collectAsStateWithLifecycle(
                                 initialValue = Instant.now().epochSecond,
                             )
-                            if (info != null && info.ref.vehKey == state.ref.vehKey) {
-                                val meta = resolved?.busMetaByKey?.get(state.ref.vehKey)
+                            if (info != null && info.ref === state.ref) {
+                                val meta = resolved?.vehicleFor(state.ref, reader.buildId)
                                 // La guardia GPS decisa in Fase 2: pulsante solo se la
                                 // posizione e' coerente col mezzo; GPS spento = via libera.
                                 val guard = if (meta == null || info.ref.tripIndex < 0) {
@@ -471,7 +468,7 @@ internal fun MapBottomPanels(
                                     alertsNote = avvisiDiCorsa.staleNote,
                                     onOpenAlerts = onOpenAlerts,
                                 )
-                            } else if (tripFailedFor == state.ref.vehKey) {
+                            } else if (tripFailedFor === state.ref) {
                                 PanelFailed("Non sono riuscito a leggere questa corsa.", onTripRetry)
                             } else {
                                 PanelLoading("Leggo la corsa\u2026")
@@ -583,13 +580,13 @@ internal fun MapBottomPanels(
                                 },
                                 backdrop = backdrop,
                                 onTimeTap = onOpenTimeDialog,
-                                onPick = { i -> onSetPanel(Panel.JourneyDetail(state.to, i)) },
+                                onPick = { onSetPanel(Panel.JourneyDetail(state.to, it)) },
                                 onDismiss = { onSetPanel(Panel.Place(state.to)) },
                             )
                         }
 
                         is Panel.JourneyDetail -> Column {
-                            val j = journeys?.getOrNull(state.index)
+                            val j = state.journey
                             if (j != null) {
                                 JourneyDetailContent(
                                     j = j,

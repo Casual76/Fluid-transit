@@ -106,7 +106,8 @@ fun StopPanelContent(
     backdrop: dev.antigravity.fluidengine.ui.fluid.GlassBackdropState,
     isFavorite: Boolean = false,
     onToggleFavorite: () -> Unit = {},
-    onFlyToBus: (tripIndex: Int) -> Unit = {},
+    resolved: ResolvedRt? = null,
+    onFlyToBus: (BusMeta) -> Unit = {},
     /** "Parti da qui": questa fermata come ORIGINE del pianificatore. */
     onStartHere: (() -> Unit)? = null,
     /**
@@ -140,7 +141,6 @@ fun StopPanelContent(
             )
         }
     }
-    val liveTrips by app.tripsWithVehicle.collectAsStateWithLifecycle()
 
     Row(
         modifier = Modifier
@@ -331,7 +331,8 @@ fun StopPanelContent(
                     // fuori dal disegno perche' la usa anche la riga per dire
                     // a TalkBack che l'azione esiste: dentro `trailing` la
                     // sapeva solo il tasto.
-                    val volaSuBus = row.tripIndex in liveTrips && !row.canceled
+                    val bus = resolved?.vehicleForDeparture(row.tripIndex, reader.buildId, row.canceled)
+                    val volaSuBus: (() -> Unit)? = bus?.let { meta -> { onFlyToBus(meta) } }
                     // Il tocco sulle PAROLE della provenienza apre "perche'
                     // questo numero", e nasce da quelle parole.
                     //
@@ -344,9 +345,9 @@ fun StopPanelContent(
                         nowEpoch = board.computedAtEpoch,
                         onSupportTap = { rect -> onWhyTap(row, rect) },
                         onLineTap = { onRouteTap(row.routeIndex) },
-                        onFlyToBus = if (volaSuBus) ({ onFlyToBus(row.tripIndex) }) else null,
+                        onFlyToBus = volaSuBus,
                         trailing = {
-                            if (volaSuBus) {
+                            if (volaSuBus != null) {
                                 // Il tasto del prossimo bus live: vola sul bus
                                 // di QUESTA corsa e apre la sua scheda. Senza
                                 // vetro-su-vetro (R35): azione tonale leggera
@@ -354,7 +355,7 @@ fun StopPanelContent(
                                 FluidCapsuleAction(
                                     icon = FluidIcons.DirectionsBus,
                                     contentDescription = "Vola sul bus della ${row.line}",
-                                    onClick = { onFlyToBus(row.tripIndex) },
+                                    onClick = volaSuBus,
                                     // L'accento come gli altri tasti d'azione,
                                     // non il verde dei semafori.
                                     //

@@ -1,6 +1,7 @@
 package dev.antigravity.fluidtransit.ui.map
 
 import androidx.compose.runtime.saveable.listSaver
+import dev.antigravity.fluidtransit.routing.Raptor
 
 /**
  * Cosa mostra il pannello dal basso della mappa.
@@ -17,8 +18,50 @@ internal sealed interface Panel {
     class Place(val ref: PlaceRef) : Panel
     data object Nearby : Panel
     class Journeys(val to: PlaceRef) : Panel
-    class JourneyDetail(val to: PlaceRef, val index: Int) : Panel
+    class JourneyDetail(val to: PlaceRef, val key: String, val journey: UiJourney? = null) : Panel {
+        constructor(to: PlaceRef, journey: UiJourney) : this(to, journey.key(), journey)
+
+        // La riga letta puo' uscire dai primi cinque. Solo dopo una ricreazione
+        // non ne abbiamo una copia, e prima di rinunciare aspettiamo l'ultimo giro.
+        fun updated(results: List<UiJourney>?, searching: Boolean): Panel {
+            val match = results?.firstOrNull { it.key() == key }
+            return when {
+                match != null && match !== journey -> JourneyDetail(to, match)
+                journey == null && results != null && !searching -> Journeys(to)
+                else -> this
+            }
+        }
+    }
 }
+
+// Partenza e arrivo passano da runPlanner, che riapre gia' l'elenco.
+// Cambiando solo l'ora, il viaggio di prima restava invece avviabile.
+internal fun panelAfterTimeChoice(
+    panel: Panel?,
+    oldMode: String,
+    oldEpoch: Long,
+    mode: String,
+    epoch: Long,
+): Panel? = if (panel is Panel.JourneyDetail && (oldMode != mode || mode != "now" && oldEpoch != epoch)) {
+    Panel.Journeys(panel.to)
+} else {
+    panel
+}
+
+// Dopo una rotazione la chiave e' gia' nota, ma si puo' inquadrare
+// solo quando il calcolo ha ritrovato il viaggio. I ritardi non lo spostano.
+internal fun journeyFrameKey(panel: Panel?, buildId: Long?): Pair<String, Long>? =
+    if (panel is Panel.JourneyDetail && panel.journey != null && buildId != null) panel.key to buildId else null
+
+// A parita' di corsa e posizione, la salita di tabella identifica il giorno
+// di servizio anche oltre le 24 e col cambio d'ora. Le posizioni distinguono
+// i passaggi ripetuti. Gli indici valgono fino a panelAfterSwap. Fra gli
+// stessi estremi c'e' al massimo una soluzione tutta a piedi.
+private fun UiJourney.key(): String =
+    raw.legs.filterIsInstance<Raptor.Leg.Ride>().joinToString("|") {
+        val scheduled = it.departure.epochSecond - it.delaySeconds
+        "${it.trip}:${it.boardStop}:${it.boardPosition}:${it.alightStop}:${it.alightPosition}:$scheduled"
+    }
 
 /**
  * Un luogo, salvato.
@@ -97,7 +140,7 @@ internal val PanelSaver = listSaver<Panel?, Any>(
             is Panel.Place -> listOf("place") + placeOut(p.ref)
             Panel.Nearby -> listOf("nearby")
             is Panel.Journeys -> listOf("journeys") + placeOut(p.to)
-            is Panel.JourneyDetail -> listOf("jdetail", p.index) + placeOut(p.to)
+            is Panel.JourneyDetail -> listOf("jdetail", p.key) + placeOut(p.to)
         }
     },
     restore = { l ->
@@ -110,7 +153,9 @@ internal val PanelSaver = listSaver<Panel?, Any>(
             "place" -> Panel.Place(placeIn(l, 1))
             "nearby" -> Panel.Nearby
             "journeys" -> Panel.Journeys(placeIn(l, 1))
-            "jdetail" -> Panel.JourneyDetail(placeIn(l, 2), l[1] as Int)
+            // Il vecchio indice non dice quale viaggio fosse stato scelto.
+            "jdetail" -> (l[1] as? String)?.let { Panel.JourneyDetail(placeIn(l, 2), it) }
+                ?: Panel.Journeys(placeIn(l, 2))
             else -> null
         }
     },

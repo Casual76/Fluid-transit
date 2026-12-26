@@ -22,6 +22,7 @@ object OriginText {
 
     /** La stessa, nella riga "Da" del pianificatore. */
     const val ROW_HERE = "La tua posizione"
+    const val MAP_CENTER = "Centro della mappa"
 
     /** Il tasto che porta la persona a dare una posizione all'app. */
     const val USE_LOCATION = "Usa la mia posizione"

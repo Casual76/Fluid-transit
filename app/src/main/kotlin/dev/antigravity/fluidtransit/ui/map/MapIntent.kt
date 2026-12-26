@@ -1,5 +1,7 @@
 package dev.antigravity.fluidtransit.ui.map
 
+import dev.antigravity.fluidtransit.ui.nav.Deeplink
+
 /**
  * Una richiesta alla mappa da un'altra scheda (Preferiti, Oggi) o da fuori
  * dall'app (un widget, una notifica, un deep link): "aprimi questa cosa".
@@ -15,6 +17,9 @@ sealed interface MapIntent {
      * che nomina un gesto e non ci porta e' meta' di una risposta.
      */
     data object Home : MapIntent
+
+    /** Libera il posto alla carta anche se la mappa e' gia' davanti. */
+    data object Nav : MapIntent
 
     class Stop(val idHashHex: String, val name: String) : MapIntent
     class Route(val idHashHex: String) : MapIntent
@@ -48,4 +53,12 @@ sealed interface MapIntent {
         val timeMode: String = "now",
         val timeEpoch: Long = 0L,
     ) : MapIntent
+}
+
+/** Gli indirizzi per cui non occorre prima leggere una routine. */
+internal fun Deeplink.directMapIntent(): MapIntent? = when (this) {
+    is Deeplink.Stop -> MapIntent.Stop(idHashHex, name)
+    is Deeplink.Route -> MapIntent.Route(idHashHex)
+    Deeplink.Nav -> MapIntent.Nav
+    is Deeplink.Journey, Deeplink.Alerts, Deeplink.Today, Deeplink.DataStatus -> null
 }

@@ -69,7 +69,10 @@ class BundleManager(
             val overlayUrl: String?,
         ) : BundleState
 
-        data class Failed(val message: String) : BundleState
+        data class Failed(
+            val message: String,
+            val network: Boolean = BundleFailure.words(message).network,
+        ) : BundleState
     }
 
     /**
@@ -125,6 +128,7 @@ class BundleManager(
     /** Quanto vive ancora il lettore vecchio dopo lo scambio. */
     private val RETIRE_GRACE_MS = 60_000L
     private val mutex = Mutex()
+    private val firstRetry = FirstDownloadRetry(mutex)
 
     /**
      * Il callback "aspetto il Wi-Fi" in carica, se c'e'.
@@ -197,6 +201,10 @@ class BundleManager(
      * "aggiorno?" per un'ora dopo il ritorno della rete.
      */
     fun refreshOnForeground() {
+        if (canRetryFirstDownload(state.value, automatic = true)) {
+            retryFirstDownload(automatic = true)
+            return
+        }
         scope.launch(Dispatchers.IO) {
             if (state.value !is BundleState.Ready) return@launch
             val now = System.currentTimeMillis()
@@ -441,6 +449,19 @@ class BundleManager(
         return kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { job.join(); true } ?: false
     }
 
+    // Sotto lo stesso mutex del download: la rete puo' tornare prima
+    // che la lettura interrotta abbia pubblicato il suo errore.
+    fun retryFirstDownload(automatic: Boolean = false) {
+        scope.launch(Dispatchers.IO) {
+            firstRetry.run(state, automatic, awaitNetwork = {
+                Metered.awaitConnection(context.getSystemService(ConnectivityManager::class.java))
+            }) { metered ->
+                startFirstDownload(metered, userApprovedMetered = false)
+            }
+        }
+    }
+
+    /** L'assistente ha gia' chiesto e ricevuto il consenso. */
     fun retry() {
         // Da Ready non c'e' il primo scarico da smettere di aspettare: l'unico
         // callback in carica e' quello di "aspetto il Wi-Fi per gli orari
@@ -477,13 +498,18 @@ class BundleManager(
         // cambia stato: questa e' solo la strada del primo scarico.
         if (state.value is BundleState.Ready) return
         val cm = context.getSystemService(ConnectivityManager::class.java)
-        // Si chiede solo davanti a una rete che SAPPIAMO a consumo. Senza
-        // rete ancora aperta si prova: se davvero non c'e', il download
-        // fallisce e lo dice con le sue parole, che sono vere; "Sei su rete
-        // mobile" su un Wi-Fi non lo era.
-        if (!userApprovedMetered && Metered.await(cm) == true) {
-            _state.value = BundleState.AskMetered(EXPECTED_BYTES)
-            return
+        val metered = if (userApprovedMetered) null else Metered.await(cm)
+        startFirstDownload(metered, userApprovedMetered)
+    }
+
+    private fun startFirstDownload(metered: Boolean?, userApprovedMetered: Boolean) {
+        when (firstDownloadNetwork(state.value, metered, userApprovedMetered)) {
+            BundleRefreshPolicy.Network.AskFirst -> {
+                _state.value = BundleState.AskMetered(EXPECTED_BYTES)
+                return
+            }
+            BundleRefreshPolicy.Network.Skip -> return
+            BundleRefreshPolicy.Network.Free -> Unit
         }
         _state.value = BundleState.Downloading(0f)
         try {
@@ -494,13 +520,16 @@ class BundleManager(
                 )
             }
         } catch (e: Exception) {
+            val failure = BundleState.Failed(
+                e.message ?: "errore sconosciuto", BundleFailure.isNetworkFailure(e),
+            )
             _state.value = if (active.isFile) {
                 // C'era gia' un bundle valido: si continua con quello.
                 runCatching { openAndSmoke(active) }
                     .map { BundleState.Ready(it, it.buildId, readMetaOverlay()) as BundleState }
-                    .getOrElse { BundleState.Failed(e.message ?: "errore sconosciuto") }
+                    .getOrElse { failure }
             } else {
-                BundleState.Failed(e.message ?: "errore sconosciuto")
+                failure
             }
         }
     }
@@ -712,4 +741,45 @@ class BundleManager(
          */
         const val CHECK_EVERY_MS = 60L * 60 * 1000
     }
+}
+
+internal fun canRetryFirstDownload(state: BundleManager.BundleState, automatic: Boolean): Boolean =
+    state is BundleManager.BundleState.Failed && (!automatic || state.network)
+
+internal class FirstDownloadRetry(private val mutex: Mutex) {
+    private var lastAttempt: Metered.Connection? = null
+
+    suspend fun run(
+        state: StateFlow<BundleManager.BundleState>,
+        automatic: Boolean,
+        awaitNetwork: suspend () -> Metered.Connection?,
+        request: suspend (metered: Boolean) -> Unit,
+    ) {
+        val observed = state.value
+        mutex.withLock {
+            val current = state.value
+            if (!canRetryFirstDownload(current, automatic)) return
+            // Un secondo tocco sullo stesso errore puo' aver aspettato il
+            // primo dietro il mutex. Non vale come tocco sull'errore nuovo.
+            if (!automatic && current !== observed) return
+            // Nessuna risposta non consuma il tentativo. Al rientro la rete
+            // puo' essersi aperta anche senza un passaggio da offline a online.
+            val network = awaitNetwork() ?: return
+            if (automatic && network == lastAttempt) return
+            lastAttempt = network
+            request(network.metered)
+        }
+    }
+}
+
+// Senza risposta da Metered al primo avvio si tenta, per poter dire
+// perche' non si scarica. Nei tentativi successivi c'e' gia' l'errore
+// col tasto Riprova: si aspetta una rete nota o il consenso esplicito.
+internal fun firstDownloadNetwork(
+    state: BundleManager.BundleState,
+    metered: Boolean?,
+    approved: Boolean,
+): BundleRefreshPolicy.Network {
+    if (metered == null && state !is BundleManager.BundleState.Failed) return BundleRefreshPolicy.Network.Free
+    return BundleRefreshPolicy.network(metered, expiring = true, approved = approved)
 }

@@ -1,7 +1,8 @@
 # Uscita della 2.0.1
 
 **Bozza del 25/12/2026.** Nome: Fluid Transit 2.0.1. Codice: `versionCode = 14`.
-La versione pubblicata adesso è la 2.0.0 (`versionCode = 13`).
+Engine: Fluid Engine 4.0.1, tag `engine-4.0.1` (`9d7dfcf2`).
+La versione pubblicata adesso è la 2.0.0 (`versionCode = 13`), con la 4.0.0.
 Niente si pubblica e niente si installa prima del sì scritto di Alessio.
 
 ## Che cosa corregge

@@ -16,7 +16,7 @@ fatto perdere tempo una volta. Il *cosa* sta nel codice; i commenti dicono il
 | `:core-routing` | formato `.ftb`, lettore mmap, RAPTOR, orari | **Kotlin/JVM puro, niente Android**: i golden test girano in CI sulla JVM |
 | `:core-ai` | ponte verso PampAI / Aria sopra `engine-ai-bridge`: 27 strumenti, scheda `bus/departures`, `describe()` | niente Compose, niente BYOK/chiavi locali ne' voce (D-01: solo PampAI/Aria via `FluidAskAria`) |
 | `:bundler` (`tools/bundler`) | GTFS CSV -> `.ftb`, overlay PMTiles, luoghi | gira in CI di notte |
-| `engine/` | Fluid Engine 4.0 (R39.4), submodule | ventuno moduli (fino a `engine-map`, `engine-account`, `engine-sync`, `engine-feedback`, `engine-diagnostics`), versione in `engine.properties`; `engine-account-sync` ed `engine-account-testing` ci sono solo per le prove, **mai in `implementation`** |
+| `engine/` | Fluid Engine 4.0.1 (R39.5), submodule | ventuno moduli (fino a `engine-map`, `engine-account`, `engine-sync`, `engine-feedback`, `engine-diagnostics`), versione in `engine.properties`; `engine-account-sync` ed `engine-account-testing` ci sono solo per le prove, **mai in `implementation`** |
 | `worker/` | proxy realtime su Cloudflare, JavaScript | nessuna dipendenza a runtime |
 
 Due backend, non uno:

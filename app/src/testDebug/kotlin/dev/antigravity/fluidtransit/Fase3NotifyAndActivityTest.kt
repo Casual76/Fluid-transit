@@ -61,13 +61,19 @@ import dev.antigravity.fluidtransit.data.nav.NavigationHolder
 import dev.antigravity.fluidtransit.data.nav.NavigationService
 import dev.antigravity.fluidtransit.data.notify.TransitNotify
 import dev.antigravity.fluidtransit.data.routines.RoutineScheduler
+import dev.antigravity.fluidtransit.data.routines.RoutineTiming
 import dev.antigravity.fluidtransit.data.routines.Routines
+import dev.antigravity.fluidtransit.routing.DepartureText
+import dev.antigravity.fluidtransit.routing.Ftb
 import dev.antigravity.fluidtransit.ui.RouteNotificationHealth
 import dev.antigravity.fluidtransit.ui.RouteNotifications
 import dev.antigravity.fluidtransit.ui.map.NotifMotivo
 import dev.antigravity.fluidtransit.ui.nav.NavCardAnnouncements
 import dev.antigravity.fluidtransit.ui.pageHostStack
 import dev.antigravity.fluidtransit.ui.theme.FluidTransitTheme
+import java.io.File
+import java.time.Instant
+import java.time.LocalDate
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -560,6 +566,119 @@ class Fase3NotifyAndActivityTest {
         compose.waitForIdle()
         assertEquals("", detailPath)
         compose.onNodeWithText("Radice schede").assertIsDisplayed()
+    }
+
+    private fun morning(minutes: Int = 480) = Routines.Routine(
+        id = 707L, label = "Scuola", fromLat = 43.7, fromLon = 11.2, toLat = 43.8, toLon = 11.3,
+        toName = "Careggi", days = (1..7).toSet(), anchor = "depart", anchorMinutes = minutes, enabled = true,
+    )
+
+    private val missing = RoutineTiming.Calculation(null, DepartureText.Empty("Orari incompleti", "Riprova.", "Incompleti"))
+
+    @Test
+    fun `il calcolo in volo non ricrea avvisi sveglie e coordinate dopo lo svuotamento`() {
+        val store = Routines(context)
+        val r = morning()
+        val day = LocalDate.now(Ftb.ROME).plusDays(1)
+        store.add(r)
+        RoutineScheduler.rescheduleAll(context)
+        val prefs = context.getSharedPreferences("routine_alarms", Context.MODE_PRIVATE)
+        assertTrue(prefs.contains("signature:707"))
+        assertTrue(store.wipe())
+        assertTrue(RoutineScheduler.forgetGone(context))
+        RoutineScheduler.finishCalculation(context, store, r, RoutineTiming.COMPUTE, day, Instant.now(), missing)
+        RoutineScheduler.markFired(context, r.id, RoutineTiming.COMPUTE, day)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(prefs.all.isEmpty())
+        assertTrue(store.list().isEmpty())
+        assertFalse(FluidNotify.get(context).isShowing(TransitNotify.routineMessageId(r.id)))
+    }
+
+    @Test
+    fun `la risposta in ritardo non vale per una routine rimossa in pausa o con un altro orario`() {
+        val store = Routines(context)
+        val r = morning()
+        val day = LocalDate.now(Ftb.ROME).plusDays(1)
+        val prefs = context.getSharedPreferences("routine_alarms", Context.MODE_PRIVATE)
+        for (replacement in listOf(null, r.withEnabled(false), morning(540))) {
+            store.add(r)
+            if (replacement == null) store.remove(r.id) else store.add(replacement)
+            RoutineScheduler.rescheduleChanged(context)
+            val before = prefs.all.toMap()
+            RoutineScheduler.finishCalculation(context, store, r, RoutineTiming.COMPUTE, day, Instant.now(), missing)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(before, prefs.all)
+            assertFalse(FluidNotify.get(context).isShowing(TransitNotify.routineMessageId(r.id)))
+            assertTrue(store.list().none { it.lastComputeEpoch != 0L })
+        }
+    }
+
+    @Test
+    fun `orari mancanti a disco pieno si riprovano prima della partenza senza ridare l'avviso`() {
+        val store = Routines(context)
+        val r = morning()
+        val day = LocalDate.now(Ftb.ROME).plusDays(1)
+        val now = Instant.now()
+        store.add(r)
+        val prefs = context.getSharedPreferences("routine_alarms", Context.MODE_PRIVATE)
+        val part = File(context.filesDir, "routines.json.part").apply { mkdir() }
+        File(part, "occupato").writeText("x")
+        val notify = FluidNotify.get(context)
+        val id = TransitNotify.routineMessageId(r.id)
+        try {
+            RoutineScheduler.finishCalculation(context, store, r, RoutineTiming.COMPUTE, day, now, missing)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(notify.isShowing(id))
+            assertFalse(store.list().single().waitingForTimetable)
+            RoutineScheduler.onNewTimetable(context, now.epochSecond)
+            val retry = requireNotNull(RoutineTiming.Armed.parse(prefs.getString("707", null)))
+            assertEquals(day, retry.day)
+            assertTrue(retry.atEpoch in (now.epochSecond + 60)..(Instant.now().epochSecond + 60))
+            notify.cancel(id)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+        } finally {
+            part.deleteRecursively()
+        }
+        RoutineScheduler.finishCalculation(context, store, r, RoutineTiming.COMPUTE, day, now.plusSeconds(60), missing)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(store.list().single().waitingForTimetable)
+        assertFalse(notify.isShowing(id))
+    }
+
+    @Test
+    fun `la lettura fallita o parziale non disarma le routine e lo scatto si riprova`() {
+        val store = Routines(context)
+        val r = morning()
+        store.add(r)
+        RoutineScheduler.rescheduleAll(context)
+        val file = File(context.filesDir, "routines.json")
+        val bytes = file.readBytes()
+        val prefs = context.getSharedPreferences("routine_alarms", Context.MODE_PRIVATE)
+        val first = requireNotNull(RoutineTiming.Armed.parse(prefs.getString("707", null)))
+        file.writeText("[{}]")
+        RoutineScheduler.rescheduleChanged(context)
+        assertEquals(first.format(), prefs.getString("707", null))
+        assertTrue(file.delete())
+        assertTrue(file.mkdir())
+        try {
+            RoutineScheduler.rescheduleAll(context)
+            assertEquals(first.format(), prefs.getString("707", null))
+            val day = requireNotNull(first.day)
+            val now = Instant.now().epochSecond
+            RoutineScheduler.markFired(context, r.id, first.phase, day)
+            assertNull(RoutineScheduler.readForAlarm(context, store, r.id, first.phase, day))
+            val retry = requireNotNull(RoutineTiming.Armed.parse(prefs.getString("707", null)))
+            assertEquals(0L, retry.firedEpoch)
+            assertEquals(first.phase, retry.phase)
+            assertTrue(retry.atEpoch in (now + 60)..(Instant.now().epochSecond + 60))
+        } finally {
+            file.delete()
+            file.writeBytes(bytes)
+        }
+        assertNotNull(RoutineScheduler.readForAlarm(context, store, r.id, first.phase, requireNotNull(first.day)))
+        store.remove(r.id)
+        RoutineScheduler.rescheduleChanged(context)
+        assertFalse(prefs.contains("707"))
     }
 
     @Test

@@ -102,6 +102,9 @@ class Routines(file: File) {
 
     fun list(): List<Routine> = archive.read()?.value.orEmpty()
 
+    @Synchronized
+    internal fun readForAlarms() = archive.read()
+
     // Sincronizzati: adesso l'archivio e' uno solo per tutta l'app (lo
     // scheduler scrive dal suo thread mentre Oggi scrive dal principale), e un
     // leggi-modifica-scrivi interrotto a meta' perderebbe l'una o l'altra.
@@ -164,7 +167,7 @@ class Routines(file: File) {
         changes.update { n -> n + 1 }
     }
 
-    private fun hasStructuralChange(a: Routine, b: Routine): Boolean =
+    internal fun hasStructuralChange(a: Routine, b: Routine): Boolean =
         a.label != b.label ||
             a.fromLat != b.fromLat ||
             a.fromLon != b.fromLon ||

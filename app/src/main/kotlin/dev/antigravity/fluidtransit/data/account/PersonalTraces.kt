@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Context
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.state.updateAppWidgetState
+import dev.antigravity.fluidtransit.FluidTransitApp
 import dev.antigravity.fluidtransit.ui.map.MapHttp
 import dev.antigravity.fluidtransit.ui.map.MapPrefs
 import dev.antigravity.fluidtransit.ui.map.RecentSearches
@@ -26,9 +27,11 @@ object PersonalTraces {
 
     /** Falso se qualcosa e' rimasto, e bisogna riprovare. */
     suspend fun clear(context: Context): Boolean {
+        (context.applicationContext as? FluidTransitApp)?.let(::forgetMemory)
         val searches = RecentSearches(context).clear()
-        val view = MapPrefs(context).forgetCamera()
         val map = forgetMap(context)
+        // Per ultima: e' anche il segno che fa ripartire le schermate, e devono trovare gia' tutto vuoto.
+        val view = MapPrefs(context).forgetCamera()
         // I widget non decidono l'esito: su un telefono dove non rispondono mai, l'uscita non finirebbe mai.
         try {
             forgetWidgetStops(context)
@@ -37,6 +40,12 @@ object PersonalTraces {
         } catch (_: Exception) {
         }
         return searches && view && map
+    }
+
+    /** Il viaggio in corso, con la sua notifica, e l'ultima domanda ad Aria: vivono con l'app e non con le schermate. */
+    private fun forgetMemory(app: FluidTransitApp) {
+        runCatching { app.navigation.stop(app) }
+        runCatching { app.ariaController.forget() }
     }
 
     /**

@@ -7,14 +7,18 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -73,6 +77,7 @@ import dev.antigravity.fluidtransit.data.rt.GtfsRtLite
 import dev.antigravity.fluidtransit.routing.AlertText
 import dev.antigravity.fluidtransit.ui.favorites.FavoritesTab
 import dev.antigravity.fluidtransit.ui.map.MapIntent
+import dev.antigravity.fluidtransit.ui.map.MapPrefs
 import dev.antigravity.fluidtransit.ui.map.MapScreen
 import dev.antigravity.fluidtransit.ui.map.directMapIntent
 import dev.antigravity.fluidtransit.ui.nav.Deeplink
@@ -222,8 +227,32 @@ fun AppRoot(app: FluidTransitApp) {
     val bundleState by app.bundleManager.state.collectAsStateWithLifecycle()
 
     Crossfade(targetState = bundleState is BundleState.Ready, label = "root") { ready ->
-        if (ready) AppShell(app) else WelcomeScreen(app.bundleManager, bundleState)
+        if (ready) FreshAfterWipe { AppShell(app) } else WelcomeScreen(app.bundleManager, bundleState)
     }
+}
+
+/**
+ * Dopo un'uscita da remoto le schermate aperte ripartono da zero.
+ *
+ * Cancellare i file non basta: visto sull'emulatore il 26/12/2026, con la mappa davanti la ricerca mostrava
+ * ancora l'ultima fermata cercata, che nel file non c'era piu', e la mappa restava su quel punto. Le tiene in
+ * memoria la schermata, insieme alla scheda aperta e ai campi del pianificatore.
+ *
+ * Il numero delle uscite sta sul disco e non in memoria perche' Android conserva lo stato di una schermata
+ * anche quando chiude l'app: riaprendola, tornerebbe tutto. Con un numero diverso quello stato non e' piu' suo.
+ */
+@Composable
+internal fun FreshAfterWipe(content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val prefs = remember(context) { MapPrefs(context) }
+    var wipes by remember(prefs) { mutableIntStateOf(prefs.wipes) }
+    DisposableEffect(prefs) {
+        val listening = prefs.onWiped { wipes = prefs.wipes }
+        // Un'uscita arrivata fra la prima lettura e qui.
+        wipes = prefs.wipes
+        onDispose { listening.close() }
+    }
+    key(wipes) { content() }
 }
 
 /**

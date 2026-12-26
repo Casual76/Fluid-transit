@@ -1,6 +1,7 @@
 package dev.antigravity.fluidtransit.ui.map
 
 import android.content.Context
+import android.content.SharedPreferences
 
 /**
  * Le scelte che uno fa sulla mappa e si aspetta di ritrovare.
@@ -67,11 +68,29 @@ class MapPrefs(context: Context) {
                 .apply()
         }
 
-    /** Dove si guardava l'ultima volta e' una cosa personale. Falso se non si e' salvato. */
+    /**
+     * Dove si guardava l'ultima volta e' una cosa personale. Falso se non si e' salvato.
+     *
+     * Nella stessa scrittura conta un'uscita in piu': e' il segno che fa ripartire le schermate aperte.
+     */
     fun forgetCamera(): Boolean =
-        prefs.edit().remove(KEY_LAT).remove(KEY_LON).remove(KEY_ZOOM).commit()
+        prefs.edit().remove(KEY_LAT).remove(KEY_LON).remove(KEY_ZOOM).putInt(KEY_WIPES, wipes + 1).commit()
+
+    /** Quante uscite da remoto ha visto questo telefono. */
+    val wipes: Int get() = prefs.getInt(KEY_WIPES, 0)
+
+    /** Chiama [changed], sul thread principale, a ogni uscita. Chi ascolta tiene il risultato e lo chiude. */
+    fun onWiped(changed: () -> Unit): AutoCloseable {
+        // Il sistema lo tiene con un riferimento debole: senza qualcuno che lo conservi, sparisce da se'.
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == KEY_WIPES) changed()
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        return AutoCloseable { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
 
     private companion object {
+        const val KEY_WIPES = "wipes"
         const val KEY_FILTER = "filter"
         const val KEY_MODE = "mode"
         const val KEY_LAT = "lat"

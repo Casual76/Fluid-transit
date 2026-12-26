@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <string name="mode">HYBRID</string>
+    <string name="filter">URBAN</string>
+    <float name="lon" value="11.2542" />
+    <float name="zoom" value="14.5" />
+    <float name="lat" value="43.7714" />
+</map>

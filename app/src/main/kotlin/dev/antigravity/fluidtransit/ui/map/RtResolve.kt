@@ -39,6 +39,19 @@ class BusMeta(
     val fixAgeSec: Int,
 )
 
+// Al capolinea il veicolo conserva la chiave e cambia corsa. Se manca
+// l'hash, solo un indice risolto nello stesso bundle puo' confermarla.
+internal fun ResolvedRt.vehicleFor(ref: TripRef, currentBuild: Long?): BusMeta? {
+    if (buildId != currentBuild) return null
+    val meta = busMetaByKey[ref.vehKey] ?: return null
+    val sameTrip = if (ref.tripHash != 0L && meta.tripHash != 0L) {
+        ref.tripHash == meta.tripHash
+    } else {
+        ref.tripIndex >= 0 && ref.tripIndex == meta.tripIndex
+    }
+    return meta.takeIf { sameTrip }
+}
+
 /** Il grigio dei bus di cui il bundle non sa niente. */
 private const val UNKNOWN_COLOR = 0x8A8A93
 

@@ -886,7 +886,6 @@ fun MapScreen(
         if (ready?.reader == null) return
         follow = FollowMode.FREE
         panel = Panel.TripMini(ref)
-        controller.setSelectedBus(ref.vehKey)
         if (ref.routeIndex >= 0) {
             scope.launch {
                 highlightRoute(ref.routeIndex)
@@ -949,7 +948,6 @@ fun MapScreen(
         // questo nella stessa passata e puo' averlo appena buttato via.
         val ora = PanelOnMap.of(panel)
         if (ora.routeIndex >= 0) highlightRoute(ora.routeIndex)
-        ora.vehKey?.let { controller.setSelectedBus(it) }
         ora.place?.let { controller.showPlaceMarker(it.lat, it.lon, accentArgb) }
     }
 
@@ -1150,6 +1148,10 @@ fun MapScreen(
         is Panel.TripFull -> p.ref
         else -> null
     }
+    val selectedBus = currentTripRef?.let { resolved?.vehicleFor(it, ready?.buildId)?.vehKey }
+    LaunchedEffect(controller, currentTripRef, selectedBus) {
+        if (currentTripRef != null) controller.setSelectedBus(selectedBus)
+    }
     // Il battito della scheda corsa: senza, le "prossime fermate" restavano
     // quelle del momento in cui si era aperta.
     var tripTick by remember { mutableStateOf(0) }
@@ -1159,7 +1161,7 @@ fun MapScreen(
             tripTick++
         }
     }
-    var tripFailedFor by remember { mutableStateOf<Int?>(null) }
+    var tripFailedFor by remember { mutableStateOf<TripRef?>(null) }
     var tripRetry by remember { mutableStateOf(0) }
     val tripInfo by produceState<TripInfo?>(
         initialValue = null,
@@ -1198,8 +1200,8 @@ fun MapScreen(
         if (built != null) {
             tripFailedFor = null
             value = built
-        } else if (value?.ref?.vehKey != ref.vehKey) {
-            tripFailedFor = ref.vehKey
+        } else if (value?.ref !== ref) {
+            tripFailedFor = ref
             value = null
         }
     }
@@ -2319,7 +2321,7 @@ fun MapScreen(
             routeInfo = routeInfo,
             routeDirection = routeDirection,
             routeHashHex = routeHashHexForAria,
-            tripInfo = tripInfo,
+            tripInfo = tripInfo?.takeIf { it.ref === currentTripRef },
             journeys = journeys,
             journeyFrom = journeyFrom,
             journeyFromIsPersonal = originRef?.isPersonal == true,

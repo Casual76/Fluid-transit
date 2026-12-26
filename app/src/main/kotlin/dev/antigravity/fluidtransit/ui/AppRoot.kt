@@ -621,7 +621,8 @@ private fun AppShell(app: FluidTransitApp) {
                         FluidMorphMenuHost(state = morphMenu, backdrop = backdrop)
                         NavCardAnnouncements(
                             app.navigation, navState,
-                            Modifier.align(Alignment.BottomCenter).navigationBarsPadding(),
+                            mapVisible = route == RouteMap && detailStack.isEmpty(),
+                            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding(),
                         )
                         FluidNotificationHost(
                             state = notificationHost,

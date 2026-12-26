@@ -128,7 +128,7 @@ class Fase3NotifyAndActivityTest {
         val alert = NavAlerts().next(state, 1_000L)!!
         val text = "Scendi alla prossima. Scendi a SMN"
         var current by mutableStateOf<NavState?>(state)
-        compose.setContent { NavCardAnnouncements(holder, current) }
+        compose.setContent { NavCardAnnouncements(holder, current, mapVisible = true) }
         compose.runOnIdle { holder.announceIfBlocked(state, alert, canPost = true) }
         compose.onNodeWithContentDescription(text).assertDoesNotExist()
         compose.runOnIdle { holder.announceIfBlocked(state, alert, canPost = false) }
@@ -136,6 +136,25 @@ class Fase3NotifyAndActivityTest {
         assertEquals(LiveRegionMode.Assertive, node.config[SemanticsProperties.LiveRegion])
         compose.runOnIdle { current = null }
         compose.onNodeWithContentDescription(text).assertDoesNotExist()
+    }
+
+    @Test
+    fun `la carta lascia l'arrivo alla conferma solo quando la mappa e' davanti`() {
+        val holder = NavigationHolder()
+        val state = NavState(
+            kind = "journey", destName = "SMN", phase = "arrived",
+            headline = "Arrivato", detail = "SMN", arrivedOnFoot = true,
+            stopsRemaining = 0, totalStops = 0, etaEpoch = 0L,
+        )
+        val alert = NavAlerts().next(state, 1_000L)!!
+        var mapVisible by mutableStateOf(true)
+        compose.setContent { NavCardAnnouncements(holder, state, mapVisible) }
+        compose.runOnIdle { holder.announceIfBlocked(state, alert, canPost = false) }
+        compose.onNodeWithContentDescription("Sei arrivato. SMN").assertDoesNotExist()
+        compose.runOnIdle { mapVisible = false }
+        compose.onNodeWithContentDescription("Sei arrivato. SMN").assertDoesNotExist()
+        compose.runOnIdle { holder.announceIfBlocked(state, alert, canPost = false) }
+        compose.onNodeWithContentDescription("Sei arrivato. SMN").assertExists()
     }
 
     @Test

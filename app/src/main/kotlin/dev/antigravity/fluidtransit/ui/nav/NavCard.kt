@@ -19,6 +19,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,17 +47,32 @@ import dev.antigravity.fluidtransit.ui.map.liveGreen
 import dev.antigravity.fluidtransit.ui.map.panelListMax
 import kotlinx.coroutines.delay
 
+// Sulla mappa la conferma di arrivo a tutto schermo ha gia' una
+// regione viva. La discesa alla prossima fermata precede quella conferma.
+internal fun announceOnCard(phase: String, mapVisible: Boolean): Boolean =
+    phase != "arrived" || !mapVisible
+
 // La regione della carta resta alla radice: continua a parlare anche se
 // davanti c'e' una fermata o un'altra scheda. Solo l'avviso cambia la
 // descrizione, mai il conto alla rovescia della testata.
 @Composable
-internal fun NavCardAnnouncements(holder: NavigationHolder, state: NavState?, modifier: Modifier = Modifier) {
+internal fun NavCardAnnouncements(
+    holder: NavigationHolder,
+    state: NavState?,
+    mapVisible: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val onMap by rememberUpdatedState(mapVisible)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var alert by remember { mutableStateOf<NavigationHolder.Announcement?>(null) }
     LaunchedEffect(holder, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             try {
-                holder.announcements.collect { alert = it }
+                holder.announcements.collect { event ->
+                    // Decidiamo alla consegna: cambiando scheda dopo la
+                    // conferma non si deve leggere di nuovo l'arrivo.
+                    alert = event.takeIf { announceOnCard(it.state.phase, onMap) }
+                }
             } finally {
                 alert = null
             }

@@ -14,14 +14,18 @@ import dev.antigravity.fluidengine.sync.FluidSync
 import dev.antigravity.fluidengine.sync.FluidSyncWork
 import dev.antigravity.fluidengine.sync.InMemorySyncStore
 import dev.antigravity.fluidengine.sync.SqliteSyncStore
+import dev.antigravity.fluidengine.sync.SyncConfig
+import dev.antigravity.fluidengine.sync.SyncEditor
 import dev.antigravity.fluidengine.sync.SyncFailure
 import dev.antigravity.fluidengine.sync.SyncOverview
 import dev.antigravity.fluidengine.sync.SyncPhrases
 import dev.antigravity.fluidengine.sync.SyncPullResult
 import dev.antigravity.fluidengine.sync.SyncPushBatch
 import dev.antigravity.fluidengine.sync.SyncPushResult
+import dev.antigravity.fluidengine.sync.SyncRelay
 import dev.antigravity.fluidengine.sync.SyncRelayException
 import dev.antigravity.fluidengine.sync.SyncReport
+import dev.antigravity.fluidengine.sync.SyncScheduler
 import dev.antigravity.fluidengine.sync.SyncSealContext
 import dev.antigravity.fluidengine.sync.SyncSealException
 import dev.antigravity.fluidengine.sync.SyncSealedPayload
@@ -29,6 +33,7 @@ import dev.antigravity.fluidengine.sync.SyncSealer
 import dev.antigravity.fluidengine.sync.SyncSnapshotRelay
 import dev.antigravity.fluidengine.sync.SyncSpace
 import dev.antigravity.fluidengine.sync.SyncSpaceId
+import dev.antigravity.fluidengine.sync.SyncStore
 import dev.antigravity.fluidengine.sync.toSyncStatus
 import dev.antigravity.fluidtransit.data.account.TransitAccountGateway
 import dev.antigravity.fluidtransit.data.favorites.Favorites
@@ -49,6 +54,7 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -83,6 +89,11 @@ import org.json.JSONObject
  *   cosi' una modifica fatta durante un giro o un istante prima della morte del processo non viene
  *   mai annullata ne' persa al riavvio. Se la coda non si salva, il segno `localDirty` nel file del
  *   proprietario fa riportare gli archivi locali negli spazi al prossimo avvio, prima di ogni giro.
+ * - **Un registro ripartito da zero non svuota gli archivi:** Android cancella da se' un database
+ *   rovinato, e quello nuovo e' vuoto. Uno spazio si proietta sui file solo dopo aver finito almeno un
+ *   giro, e gli elementi che non conosce entrano nel registro invece di uscire dai file
+ *   ([adoptUnknownLocalLocked]). Dagli archivi si toglie solo cio' che risulta tolto. L'eccezione e' un
+ *   ripristino rimasto a meta', che si annulla: lo dice il segno `applying` nel file del proprietario.
  * - **Uscita da remoto (`onWiped`) senza deadlock e valida anche a processo freddo:** invalida la
  *   generazione e cancella subito i giri in volo prima di prendere `syncMutex` (spezzando ogni
  *   dipendenza circolare col lock di sessione di `PampaAccountClient`), cancella in modo sincrono
@@ -117,6 +128,8 @@ class TransitSyncCoordinator internal constructor(
         val routinesChanged: Boolean = false,
         /** Falso se un archivio locale non si e' salvato e mostra ancora lo stato di prima. */
         val saved: Boolean = true,
+        /** Il registro ha preso dagli archivi elementi che non conosceva: devono ancora partire. */
+        val adopted: Boolean = false,
     ) {
         val anyChanged: Boolean get() = stopsChanged || routesChanged || placesChanged || routinesChanged
     }
@@ -132,12 +145,17 @@ class TransitSyncCoordinator internal constructor(
      *
      * [restored]: gli archivi locali sono quelli di un backup, ancora da riversare negli spazi. Non e'
      * la stessa cosa: qui la coda e' intera e porta modifiche che il backup ha tolto dai file.
+     *
+     * [applying]: un ripristino sta sostituendo gli archivi e non e' ancora deciso. Chi lo trova all'avvio
+     * ha i file a meta', e li rimette come dicono gli spazi prima di ogni altra cosa. Senza, la meta'
+     * arrivata dal backup sembrerebbe roba dell'utente che il registro non conosce, ed entrerebbe.
      */
     private data class LocalOwner(
         val accountId: String,
         val seedComplete: Boolean,
         val localDirty: Boolean = false,
         val restored: Boolean = false,
+        val applying: Boolean = false,
     )
 
     private val ownerFile = File(stateDir, SYNC_OWNER_FILE)
@@ -245,6 +263,7 @@ class TransitSyncCoordinator internal constructor(
                     seedComplete = json.optBoolean("seedComplete"),
                     localDirty = json.optBoolean("localDirty"),
                     restored = json.optBoolean("restored"),
+                    applying = json.optBoolean("applying"),
                 )
             }.getOrNull()
             ownerLoaded = true
@@ -254,7 +273,8 @@ class TransitSyncCoordinator internal constructor(
     }
 
     private fun isOwnerReady(accountId: String): Boolean =
-        readOwner()?.let { it.accountId == accountId && it.seedComplete } == true && !recoverLocalOnStart
+        readOwner()?.let { it.accountId == accountId && it.seedComplete && !it.applying } == true &&
+            !recoverLocalOnStart
 
     private fun isCurrentSession(holder: ManagedEngine): Boolean =
         !wiping && generation.get() == holder.generation && currentSignedInId() == holder.accountId
@@ -285,33 +305,43 @@ class TransitSyncCoordinator internal constructor(
         seedComplete: Boolean,
         localDirty: Boolean = false,
         restored: Boolean = false,
+        applying: Boolean = false,
     ): Boolean =
         synchronized(ownerLock) {
             val json = JSONObject().put("accountId", accountId).put("seedComplete", seedComplete)
             if (localDirty) json.put("localDirty", true)
             if (restored) json.put("restored", true)
+            if (applying) json.put("applying", true)
             if (!Durable.write(ownerFile, json.toString())) {
                 FluidLog.warn("sync", "salvataggio del proprietario locale fallito")
                 return@synchronized false
             }
-            cachedOwner = LocalOwner(accountId, seedComplete, localDirty, restored)
+            cachedOwner = LocalOwner(accountId, seedComplete, localDirty, restored, applying)
             ownerLoaded = true
             true
         }
 
     /**
-     * Mette o toglie su disco i segni di [LocalOwner], tutti e due in una scrittura. Servono solo a semina finita:
+     * Mette o toglie su disco i segni di [LocalOwner], tutti in una scrittura. Servono solo a semina finita:
      * prima, la semina riversa comunque negli spazi tutto quello che c'e' negli archivi locali.
      * Falso se il segno andava cambiato e non si e' salvato.
      */
-    private fun markOwner(localDirty: Boolean, restored: Boolean): Boolean = synchronized(ownerLock) {
+    private fun markOwner(
+        localDirty: Boolean,
+        restored: Boolean,
+        applying: Boolean = false,
+    ): Boolean = synchronized(ownerLock) {
         val owner = readOwner() ?: return true
-        if (!owner.seedComplete || (owner.localDirty == localDirty && owner.restored == restored)) return true
-        writeOwner(owner.accountId, seedComplete = true, localDirty = localDirty, restored = restored)
+        if (!owner.seedComplete) return true
+        if (owner.localDirty == localDirty && owner.restored == restored && owner.applying == applying) return true
+        writeOwner(owner.accountId, seedComplete = true, localDirty = localDirty, restored = restored, applying = applying)
     }
 
     private fun markLocalDirty(dirty: Boolean): Boolean =
-        synchronized(ownerLock) { markOwner(localDirty = dirty, restored = readOwner()?.restored == true) }
+        synchronized(ownerLock) {
+            val owner = readOwner()
+            markOwner(localDirty = dirty, restored = owner?.restored == true, applying = owner?.applying == true)
+        }
 
     private fun clearOwner() {
         synchronized(ownerLock) {
@@ -435,6 +465,7 @@ class TransitSyncCoordinator internal constructor(
             if (!isCurrentSession(holder) || !isOwnerReady(accountId)) return@withLock null
             // Gli archivi devono dire quello che dicono gli spazi: un ripristino annullato a disco
             // pieno puo' averli lasciati a meta', e un backup fatto adesso lo renderebbe definitivo.
+            // Uno spazio che non ha mai finito un giro non ha niente da dire, e resta il file.
             val summary = reconcileSpacesToLocalLocked(holder)
             if (summary.anyChanged) onRemoteApplied(summary)
             if (!summary.saved) return@withLock null
@@ -502,8 +533,9 @@ class TransitSyncCoordinator internal constructor(
                     onRemoteApplied(summary)
                 }
 
-                // Se l'utente ha modificato qualcosa mentre il giro era in volo, spinge subito anche quella modifica.
-                if (localMutationSeq.get() > seqBeforeSync && report.failure == null &&
+                // Se l'utente ha modificato qualcosa mentre il giro era in volo, o il registro ha appena preso
+                // dagli archivi cio' che non conosceva, lo spinge subito.
+                if ((localMutationSeq.get() > seqBeforeSync || summary.adopted) && report.failure == null &&
                     isCurrentSession(holder)
                 ) {
                     val followUp = runCatching { engine.syncAll() }.getOrNull()
@@ -585,17 +617,23 @@ class TransitSyncCoordinator internal constructor(
         if (refresh.spaces.any { it.unreadable.isNotEmpty() }) {
             throw SyncRelayException(SyncFailure.Rejected("unreadable"))
         }
+        // Se il ripristino si annulla, gli archivi tornano come dicono gli spazi: prima devono sapere
+        // tutto. Con un registro ripartito da zero, annullare toglierebbe cio' che non era mai partito.
+        adoptUnknownLocalLocked(engine, settledSpacesLocked(engine))
 
-        // Un segno rimasto da prima farebbe vincere i file anche a meta' ripristino: se non si toglie
-        // (la coda o il proprietario non si salvano) non si comincia nemmeno.
-        val clean = synchronized(pendingLock) { !pendingLogBroken && markOwner(localDirty = false, restored = false) }
-        if (!clean) throw LocalStoreWriteException(SYNC_OWNER_FILE)
+        // Un segno rimasto da prima farebbe vincere i file anche a meta' ripristino, e senza [applying]
+        // un processo ucciso a meta' non saprebbe di doverlo annullare: se il proprietario o la coda non
+        // si salvano non si comincia nemmeno.
+        val ready = synchronized(pendingLock) {
+            !pendingLogBroken && markOwner(localDirty = false, restored = false, applying = true)
+        }
+        if (!ready) throw LocalStoreWriteException(SYNC_OWNER_FILE)
         try {
             applyBackup()
-            // Da qui il ripristino e' deciso. Prima del segno, gli spazi sono ancora quelli di prima:
+            // Da qui il ripristino e' deciso. Fino a questa scrittura gli spazi sono quelli di prima, e
             // un processo ucciso a meta' riparte e li riproietta sui file, cioe' annulla tutto. Dopo,
-            // il prossimo avvio riporta i file negli spazi, cioe' lo finisce. Senza segno anche un
-            // ripristino completo sui file sarebbe stato cancellato in silenzio dalla riconciliazione.
+            // il prossimo avvio riporta i file negli spazi, cioe' lo finisce. I due segni si scambiano
+            // in una scrittura sola: fra l'uno e l'altro non c'e' un istante senza.
             recoverLocalOnStart = true
             val marked = synchronized(pendingLock) { markOwner(localDirty = pendingLogBroken, restored = true) }
             if (!marked) throw LocalStoreWriteException(SYNC_OWNER_FILE)
@@ -603,15 +641,23 @@ class TransitSyncCoordinator internal constructor(
             throw e
         } catch (e: Exception) {
             recoverLocalOnStart = false
-            // Se neanche l'annullamento si salva, gli spazi restano quelli buoni e ci riprova il
-            // prossimo giro; nel frattempo nessun backup parte da archivi a meta'.
-            runCatching { reconcileSpacesToLocalLocked(holder) }.onFailure(e::addSuppressed)
+            // Se neanche l'annullamento si salva il segno resta, e ci riprova chi apre la sessione dopo;
+            // nel frattempo nessun giro e nessun backup parte da archivi a meta'.
+            runCatching { undoRestoreLocked(holder) }.onFailure(e::addSuppressed)
             throw e
         }
         writeLocalStateToSpacesLocked(engine, onlyDiverging = false)
         recoverLocalOnStart = false
         synchronized(pendingLock) { markOwner(localDirty = pendingLogBroken, restored = false) }
         true
+    }
+
+    /** Rimette gli archivi come dicono gli spazi e toglie il segno. Falso se qualcosa non si e' salvato. */
+    private suspend fun undoRestoreLocked(holder: ManagedEngine): Boolean {
+        val undone = reconcileSpacesToLocalLocked(holder, adoptUnknown = false)
+        if (undone.anyChanged) onRemoteApplied(undone)
+        if (!undone.saved || !isCurrentSession(holder)) return false
+        return synchronized(pendingLock) { markOwner(localDirty = pendingLogBroken, restored = false) }
     }
 
     private fun schedulePeriodicWorkFor(accountId: String, gen: Long) {
@@ -705,6 +751,11 @@ class TransitSyncCoordinator internal constructor(
                 // Una modifica arrivata dopo la lettura degli archivi, con la coda rotta, sta solo in
                 // memoria: il proprietario appena riscritto nasce senza segno, quindi va rimesso.
                 synchronized(pendingLock) { if (pendingLogBroken) markLocalDirty(true) }
+            } else if (owner.applying) {
+                // Viene prima di ogni altro segno: finche' i file sono a meta' non hanno niente da dire.
+                if (!undoRestoreLocked(current)) return null
+                recoverLocalOnStart = false
+                FluidLog.event("sync", "ripristino interrotto annullato")
             } else if (recoverLocalOnStart && readOwner()?.restored == true) {
                 // Un ripristino deciso e non finito. L'ordine e' il contrario di quello qui sotto: la coda
                 // e' piu' nuova dei file, perche' porta cio' che l'utente ha fatto mentre il ripristino
@@ -991,34 +1042,75 @@ class TransitSyncCoordinator internal constructor(
      * durante l'adozione iniziale dell'archivio locale, anche dopo un riavvio.
      */
     private suspend fun seedLocalIntoSpacesLocked(engine: FluidSync) {
-        val stopsSpace = engine.space(SpaceStops).also { it.load() }
-        for (stop in favorites.stops()) {
-            val id = TransitSyncSchema.stopRecordId(stop.idHashHex) ?: continue
-            if (stopsSpace.document(id) == null) {
-                stopsSpace.edit(id) { writeStop(stop) }
+        for (id in TransitSyncSchema.AllSpaces) seedLocalIntoSpaceLocked(engine, id)
+    }
+
+    /**
+     * Scrive in uno spazio gli elementi locali che lo spazio non conosce. Uno spento o cancellato e'
+     * conosciuto, e non torna. Vero se ha scritto qualcosa.
+     */
+    private suspend fun seedLocalIntoSpaceLocked(engine: FluidSync, spaceId: SyncSpaceId): Boolean {
+        val space = engine.space(spaceId).also { it.load() }
+        var wrote = false
+        suspend fun seed(recordId: String, write: SyncEditor.() -> Unit) {
+            // Quasi sempre basta la copia in memoria; dal disco si leggono le sole cancellazioni.
+            if (recordId in space.state.value.records || space.document(recordId) != null) return
+            if (space.edit(recordId, write)) wrote = true
+        }
+        when (spaceId) {
+            SpaceStops -> for (stop in favorites.stops()) {
+                TransitSyncSchema.stopRecordId(stop.idHashHex)?.let { seed(it) { writeStop(stop) } }
+            }
+            SpaceRoutes -> for (route in favorites.routes()) {
+                TransitSyncSchema.routeRecordId(route.idHashHex)?.let { seed(it) { writeRoute(route) } }
+            }
+            SpacePlaces -> {
+                // Un'etichetta esiste una volta sola, e un record vecchio puo' averla sotto un altro nome.
+                val known = space.state.value.records.values
+                    .mapNotNullTo(HashSet()) { it.text("label")?.let(TransitSyncSchema::normalizePlaceLabel) }
+                for (place in savedPlaces.load()) {
+                    if (TransitSyncSchema.normalizePlaceLabel(place.label) in known) continue
+                    seed(TransitSyncSchema.placeRecordIdForLabel(place.label)) { writePlace(place) }
+                }
+            }
+            SpaceRoutines -> for (routine in routines.list()) {
+                seed(TransitSyncSchema.routineRecordId(routine.id)) { writeRoutine(routine) }
             }
         }
-        val routesSpace = engine.space(SpaceRoutes).also { it.load() }
-        for (route in favorites.routes()) {
-            val id = TransitSyncSchema.routeRecordId(route.idHashHex) ?: continue
-            if (routesSpace.document(id) == null) {
-                routesSpace.edit(id) { writeRoute(route) }
-            }
+        return wrote
+    }
+
+    /**
+     * Gli spazi che possono parlare per gli archivi locali: quelli che hanno finito almeno un giro.
+     * Prima, un elemento che manca vuol dire solo che non e' ancora arrivato.
+     *
+     * Un giro fallito DOPO uno riuscito non toglie la parola allo spazio. Cio' che ha gia' scaricato e'
+     * vero, e tenerlo fuori dai file avrebbe un prezzo: se poi la coda non si salva, al riavvio gli
+     * archivi vincono ([writeLocalStateToSpacesLocked]) e spegnerebbero ovunque le novita' degli altri
+     * telefoni che qui non si erano mai viste.
+     */
+    private suspend fun settledSpacesLocked(engine: FluidSync): Set<SyncSpaceId> =
+        TransitSyncSchema.AllSpaces.filterTo(HashSet()) { id ->
+            engine.space(id).also { it.load() }.state.value.lastSuccessMillis != null
         }
-        val placesSpace = engine.space(SpacePlaces).also { it.load() }
-        for (place in savedPlaces.load()) {
-            val id = TransitSyncSchema.placeRecordIdForLabel(place.label)
-            if (placesSpace.document(id) == null) {
-                placesSpace.edit(id) { writePlace(place) }
-            }
-        }
-        val routinesSpace = engine.space(SpaceRoutines).also { it.load() }
-        for (routine in routines.list()) {
-            val id = TransitSyncSchema.routineRecordId(routine.id)
-            if (routinesSpace.document(id) == null) {
-                routinesSpace.edit(id) { writeRoutine(routine) }
-            }
-        }
+
+    /**
+     * Cio' che c'e' negli archivi e uno spazio non conosce entra nello spazio, invece di uscire dai file.
+     *
+     * Capita quando il registro riparte da zero senza che nessuno lo chieda: rovinato, Android lo cancella
+     * e ne apre uno vuoto, mentre il proprietario dice ancora «semina finita». Il server ridava solo cio'
+     * che era gia' partito, e il resto usciva dai preferiti in silenzio. Capiterebbe anche se le righe le
+     * perdesse il server: l'engine le toglie dal registro senza lasciare traccia.
+     *
+     * Non fa rinascere niente, perche' togliere qui non cancella mai: spegne (`active = false`), e uno
+     * spento lo spazio lo conosce. L'unico modo di avere nei file un estraneo e' un ripristino rimasto a
+     * meta', e quello si annulla prima di arrivare qui ([undoRestoreLocked]).
+     */
+    private suspend fun adoptUnknownLocalLocked(engine: FluidSync, spaces: Set<SyncSpaceId>): Boolean {
+        var adopted = false
+        for (id in spaces) if (seedLocalIntoSpaceLocked(engine, id)) adopted = true
+        if (adopted) FluidLog.event("sync", "elementi locali riportati in un registro che non li conosceva")
+        return adopted
     }
 
     /**
@@ -1093,16 +1185,23 @@ class TransitSyncCoordinator internal constructor(
         }
     }
 
-    private suspend fun reconcileSpacesToLocalLocked(holder: ManagedEngine): RemoteApplySummary {
+    /**
+     * Porta sui file locali quello che dicono gli spazi, solo per quelli che possono parlare
+     * ([settledSpacesLocked]). Con [adoptUnknown] falso gli archivi tornano esattamente come gli spazi:
+     * serve ad annullare un ripristino.
+     */
+    private suspend fun reconcileSpacesToLocalLocked(
+        holder: ManagedEngine,
+        adoptUnknown: Boolean = true,
+    ): RemoteApplySummary {
         val engine = holder.engine
-        val stopsSpace = engine.space(SpaceStops).also { it.load() }
-        val routesSpace = engine.space(SpaceRoutes).also { it.load() }
-        val placesSpace = engine.space(SpacePlaces).also { it.load() }
-        val routinesSpace = engine.space(SpaceRoutines).also { it.load() }
+        val settled = settledSpacesLocked(engine)
+        var adopted = false
 
         while (isCurrentSession(holder)) {
             drainPendingOpsLocked(engine)
-            val syncedPlaces = readDistinctPlaces(placesSpace)
+            if (adoptUnknown && adoptUnknownLocalLocked(engine, settled)) adopted = true
+            val syncedPlaces = if (SpacePlaces in settled) readDistinctPlaces(engine.space(SpacePlaces)) else null
 
             // Le mutazioni accodano l'operazione prima di rilasciare il monitor
             // del proprio archivio. Se ne e' arrivata una, drenala e rileggi gli
@@ -1110,15 +1209,15 @@ class TransitSyncCoordinator internal constructor(
             synchronized(favorites) {
                 synchronized(savedPlaces) {
                     synchronized(routines) {
-                        if (!isCurrentSession(holder)) return RemoteApplySummary()
+                        if (!isCurrentSession(holder)) return RemoteApplySummary(adopted = adopted)
                         if (synchronized(pendingLock) { pendingQueue.isEmpty() }) {
-                            return applySpaceSnapshots(stopsSpace, routesSpace, syncedPlaces, routinesSpace)
+                            return applySpaceSnapshots(engine, settled, syncedPlaces).copy(adopted = adopted)
                         }
                     }
                 }
             }
         }
-        return RemoteApplySummary()
+        return RemoteApplySummary(adopted = adopted)
     }
 
     private suspend fun readDistinctPlaces(placesSpace: SyncSpace): List<SavedPlaces.Entry> {
@@ -1139,20 +1238,24 @@ class TransitSyncCoordinator internal constructor(
         }.sortedBy { it.id }
     }
 
+    /** Uno spazio fuori da [settled] non cambia il suo archivio; [placesFromSpace] e' `null` per lo stesso motivo. */
     private fun applySpaceSnapshots(
-        stopsSpace: SyncSpace,
-        routesSpace: SyncSpace,
-        syncedPlaces: List<SavedPlaces.Entry>,
-        routinesSpace: SyncSpace,
+        engine: FluidSync,
+        settled: Set<SyncSpaceId>,
+        placesFromSpace: List<SavedPlaces.Entry>?,
     ): RemoteApplySummary {
         val currentStops = favorites.stops()
         val currentRoutes = favorites.routes()
-        val syncedStops = stopsSpace.state.value.records.entries
-            .mapNotNull { (id, doc) -> TransitSyncSchema.readStop(id, doc) }
-            .sortedBy { it.idHashHex }
-        val syncedRoutes = routesSpace.state.value.records.entries
-            .mapNotNull { (id, doc) -> TransitSyncSchema.readRoute(id, doc) }
-            .sortedBy { it.idHashHex }
+        val syncedStops = if (SpaceStops !in settled) currentStops else {
+            engine.space(SpaceStops).state.value.records.entries
+                .mapNotNull { (id, doc) -> TransitSyncSchema.readStop(id, doc) }
+                .sortedBy { it.idHashHex }
+        }
+        val syncedRoutes = if (SpaceRoutes !in settled) currentRoutes else {
+            engine.space(SpaceRoutes).state.value.records.entries
+                .mapNotNull { (id, doc) -> TransitSyncSchema.readRoute(id, doc) }
+                .sortedBy { it.idHashHex }
+        }
 
         var saved = true
         val stopsChanged = !stopsEqual(currentStops, syncedStops)
@@ -1164,6 +1267,7 @@ class TransitSyncCoordinator internal constructor(
         }
 
         val currentPlaces = savedPlaces.load()
+        val syncedPlaces = placesFromSpace ?: currentPlaces
         val placesChanged = !placesEqual(currentPlaces, syncedPlaces)
         if (placesChanged) {
             saved = savedPlaces.replaceAll(syncedPlaces) && saved
@@ -1171,9 +1275,11 @@ class TransitSyncCoordinator internal constructor(
 
         val currentRoutines = routines.list()
         val localById = currentRoutines.associateBy { it.id }
-        val syncedRoutines = routinesSpace.state.value.records.values
-            .mapNotNull { doc -> TransitSyncSchema.readRoutine(doc, localById) }
-            .sortedBy { it.id }
+        val syncedRoutines = if (SpaceRoutines !in settled) currentRoutines else {
+            engine.space(SpaceRoutines).state.value.records.values
+                .mapNotNull { doc -> TransitSyncSchema.readRoutine(doc, localById) }
+                .sortedBy { it.id }
+        }
         val routinesChanged = !routinesEqual(currentRoutines, syncedRoutines)
         if (routinesChanged) {
             saved = routines.replaceAll(syncedRoutines) && saved
@@ -1221,6 +1327,34 @@ class TransitSyncCoordinator internal constructor(
         internal const val SYNC_OWNER_FILE = "fluid_sync_owner.json"
         internal const val SYNC_PENDING_OPS_FILE = "fluid_sync_pending.jsonl"
         internal const val BACKUP_FINGERPRINT_FILE = "fluid_backup_fingerprint.txt"
+
+        /**
+         * Le modifiche per invio. Il server ne accetta 40 e rifiuta l'invio intero se sono di piu';
+         * l'engine di serie ne manda 100. Chi aveva piu' di 40 elementi da spedire in una raccolta
+         * rimandava per sempre lo stesso invio rifiutato, e non sincronizzava piu' niente.
+         */
+        private const val PUSH_BATCH = 40
+
+        /** Dieci invii da 40: un giro porta 400 elementi, quanti ne portava con quattro da 100. */
+        private const val PUSH_ROUNDS = 10
+
+        /** Il motore come lo usa l'app. Le prove passano di qui: la misura dell'invio e' quella vera. */
+        internal fun openEngine(
+            store: SyncStore,
+            relay: SyncRelay,
+            sealer: SyncSealer,
+            node: String,
+            dispatcher: CoroutineDispatcher = Dispatchers.IO,
+            scheduler: SyncScheduler = SyncScheduler.None,
+        ): FluidSync = FluidSync(
+            store = store,
+            relay = relay,
+            sealer = sealer,
+            node = node,
+            dispatcher = dispatcher,
+            config = SyncConfig(pushBatchSize = PUSH_BATCH, maxPushRounds = PUSH_ROUNDS),
+            scheduler = scheduler,
+        )
 
         /**
          * Toglie dal disco tutto cio' che la sincronizzazione ci ha scritto. Con [keepVersionFloors]
@@ -1277,12 +1411,11 @@ class TransitSyncCoordinator internal constructor(
                         isSessionValid = isSessionValid,
                     )
                     val store = SqliteSyncStore(app, SYNC_DB_NAME)
-                    val engine = FluidSync(
+                    val engine = openEngine(
                         store = store,
                         relay = relay,
                         sealer = sealer,
                         node = EngineInstallId.get(app),
-                        dispatcher = Dispatchers.IO,
                         scheduler = FluidSyncWork.scheduler(app),
                     )
                     ManagedEngine(

@@ -14,7 +14,6 @@ import dev.antigravity.fluidengine.account.backup.BackupFile
 import dev.antigravity.fluidengine.account.backup.BackupPackage
 import dev.antigravity.fluidengine.account.backup.PampaBackupFormat
 import dev.antigravity.fluidengine.foundation.SyncState
-import dev.antigravity.fluidengine.sync.FluidSync
 import dev.antigravity.fluidengine.sync.InMemorySyncStore
 import dev.antigravity.fluidengine.sync.MemorySyncRelay
 import dev.antigravity.fluidengine.sync.SyncFailure
@@ -59,9 +58,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
@@ -204,7 +205,7 @@ class Fase6SyncAccountBackupTest {
                     sessionAccountId = accountId,
                     isSessionValid = isSessionValid,
                 )
-                val engine = FluidSync(
+                val engine = TransitSyncCoordinator.openEngine(
                     store = store,
                     relay = relay,
                     sealer = sealer,
@@ -611,13 +612,7 @@ class Fase6SyncAccountBackupTest {
 
     @Test
     fun `un posto salvato dopo lo svuotamento della coda sopravvive alla riconciliazione offline`() = runBlocking {
-        val startupPull = CompletableDeferred<Unit>()
-        val relay = object : SyncRelay by FakeSyncRelay() {
-            override suspend fun pull(space: SyncSpaceId, since: Long, limit: Int): SyncPullResult {
-                if (space == TransitSyncSchema.SpaceStops) startupPull.complete(Unit)
-                throw SyncRelayException(SyncFailure.Offline)
-            }
-        }
+        val relay = FakeSyncRelay()
         val deactivatingDuplicate = CompletableDeferred<Unit>()
         val releaseWrite = CompletableDeferred<Unit>()
         val blockDeactivation = AtomicBoolean(true)
@@ -629,12 +624,16 @@ class Fase6SyncAccountBackupTest {
                 runBlocking { withTimeout(5_000L) { releaseWrite.await() } }
             }
         }
-        val gw = FakeAccountGateway(initialState = AccountState.SignedIn(profileA))
+        val gw = FakeAccountGateway(
+            initialState = AccountState.SignedIn(profileA),
+            appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyEpoch1)),
+        )
         val dev = DeviceRig(tempDir("ft-mid-reconcile"), "reconcile", gw, relay, CoroutineScope(SupervisorJob()), store)
         try {
+            // Uno spazio parla per i file solo dopo un giro riuscito: poi la rete se ne va.
+            assertNull(dev.coordinator.syncNow()!!.failure)
+            relay.online = false
             dev.coordinator.start()
-            withTimeout(5_000L) { startupPull.await() }
-            dev.coordinator.flushLocalMutations()
 
             val places = dev.coordinator.fluidSync.space(TransitSyncSchema.SpacePlaces)
             places.edit("legacy_home") { writePlace(SavedPlaces.Entry(1, "Casa", 43.1, 11.1)) }
@@ -1382,7 +1381,7 @@ class Fase6SyncAccountBackupTest {
             dev.savedPlaces.add("Casa", 43.7, 11.2)
             assertNull(dev.coordinator.syncNow()!!.failure)
 
-            // Prima i posti, poi il segno del proprietario: i preferiti si sono gia' salvati in tutti e due.
+            // Coi posti bloccati i preferiti si sono gia' salvati; senza il segno non si comincia nemmeno.
             for (blockedName in listOf("saved-places.json", TransitSyncCoordinator.SYNC_OWNER_FILE)) {
                 val blocked = File(dir, "$blockedName.part").apply { mkdir() }
                 File(blocked, "occupato").writeText("x")
@@ -1480,6 +1479,323 @@ class Fase6SyncAccountBackupTest {
             val owner = JSONObject(File(dir, TransitSyncCoordinator.SYNC_OWNER_FILE).readText())
             assertFalse(owner.optBoolean("localDirty"))
             assertFalse(owner.optBoolean("restored"))
+        } finally {
+            dev.close()
+        }
+    }
+
+    /** Quello che c'e' negli archivi di [dev], in una forma che si confronta e si legge nel log. */
+    private fun archivesOf(dev: DeviceRig): List<Set<String>> = listOf(
+        dev.favorites.stops().map { it.name }.toSet(),
+        dev.favorites.routes().map { it.shortName }.toSet(),
+        dev.savedPlaces.load().map { it.label }.toSet(),
+        dev.routines.list().map { it.label }.toSet(),
+    )
+
+    private val sentAndUnsent = listOf(
+        setOf("Partita", "Mai partita"),
+        setOf("1", "2"),
+        setOf("Casa", "Lavoro"),
+        setOf("Mattina", "Sera"),
+    )
+
+    private fun signedInA() = FakeAccountGateway(
+        initialState = AccountState.SignedIn(profileA),
+        appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyEpoch1)),
+    )
+
+    /**
+     * Un telefono con due elementi per raccolta, uno arrivato al server e uno no, a cui Android ha
+     * cancellato il registro rovinato: il proprietario dice ancora «semina finita», il registro e' vuoto.
+     */
+    private suspend fun phoneWithLostRegistry(dir: File, store: ErasableStore, relay: MemorySyncRelay) {
+        val net = FakeSyncRelay(relay)
+        val before = DeviceRig(dir, "perso", signedInA(), net, CoroutineScope(SupervisorJob() + Dispatchers.Unconfined), store)
+        try {
+            before.coordinator.start()
+            before.favorites.toggleStop("aa01", "Partita")
+            before.favorites.toggleRoute("bb01", "1", 0x008822)
+            before.savedPlaces.add("Casa", 43.1, 11.1)
+            before.routines.add(newRoutine(1L, "Mattina"))
+            assertNull(before.coordinator.syncNow()!!.failure)
+            net.online = false
+            before.favorites.toggleStop("aa02", "Mai partita")
+            before.favorites.toggleRoute("bb02", "2", 0x226688)
+            before.savedPlaces.add("Lavoro", 43.2, 11.2)
+            before.routines.add(newRoutine(2L, "Sera"))
+            assertEquals(SyncFailure.Offline, before.coordinator.syncNow()!!.failure)
+            assertEquals(sentAndUnsent, archivesOf(before))
+        } finally {
+            // Nessun giro in volo deve scrivere nel registro nuovo.
+            before.scope.coroutineContext.job.cancelAndJoin()
+            before.close(deleteDir = false)
+        }
+        assertTrue(JSONObject(File(dir, TransitSyncCoordinator.SYNC_OWNER_FILE).readText()).getBoolean("seedComplete"))
+        store.erase()
+    }
+
+    /**
+     * Il registro vuoto veniva copiato sugli archivi anche dopo un giro fallito: senza rete sparivano
+     * fermate, linee, posti e routine, e un backup fatto in quel momento era vuoto.
+     */
+    @Test
+    fun `un registro ripartito vuoto senza rete non svuota gli archivi ne' il backup`() = runBlocking {
+        val relay = MemorySyncRelay()
+        val store = ErasableStore()
+        val dir = tempDir("ft-lost-offline")
+        phoneWithLostRegistry(dir, store, relay)
+
+        val net = FakeSyncRelay(relay).apply { online = false }
+        val dev = DeviceRig(dir, "perso", signedInA(), net, CoroutineScope(SupervisorJob() + Dispatchers.Unconfined), store)
+        try {
+            // Il backup da solo, prima di ogni giro: la sua copia e' un'altra strada.
+            val files = requireNotNull(dev.coordinator.collectBackupFiles(profileA.id, sourceOf(dev)))
+            fun json(name: String) = files.single { it.name == name }.bytes.decodeToString()
+            assertEquals(2, JSONObject(json(TransitBackupSource.FILE_FAVORITES)).getJSONArray("stops").length())
+            assertEquals(2, JSONObject(json(TransitBackupSource.FILE_FAVORITES)).getJSONArray("routes").length())
+            assertEquals(2, JSONArray(json(TransitBackupSource.FILE_PLACES)).length())
+            assertEquals(2, JSONArray(json(TransitBackupSource.FILE_ROUTINES)).length())
+            assertEquals(sentAndUnsent, archivesOf(dev))
+
+            dev.coordinator.start()
+            assertEquals(SyncFailure.Offline, dev.coordinator.syncNow()!!.failure)
+            assertEquals(sentAndUnsent, archivesOf(dev))
+            // Prima del primo giro riuscito non si sa cosa un altro telefono ha tolto: il registro aspetta.
+            for (id in TransitSyncSchema.AllSpaces) {
+                val space = dev.coordinator.fluidSync.space(id).also { it.load() }
+                assertTrue("${id.value} ha preso gli archivi troppo presto", space.state.value.records.isEmpty())
+            }
+
+            // E quando la rete torna, sullo stesso registro: un giro fallito e poi uno riuscito.
+            net.online = true
+            assertNull(dev.coordinator.syncNow()!!.failure)
+            assertEquals(sentAndUnsent, archivesOf(dev))
+            for (space in TransitSyncSchema.AllSpaces) assertEquals(space.value, 2, relay.rows(space).size)
+        } finally {
+            dev.close()
+        }
+    }
+
+    /**
+     * Quello che si sa di A non vale per B. «Ha gia' finito un giro» sta nel registro, che al cambio di
+     * account si cancella; `applying` sta nel file del proprietario, che si riscrive. Se uno dei due
+     * restasse, il registro nuovo di B svuoterebbe cio' che B aggiunge prima del suo primo giro.
+     */
+    @Test
+    fun `i segni dell'account A non valgono per B, nemmeno con un ripristino di A a meta'`() = runBlocking {
+        val dir = tempDir("ft-signs-ab")
+        val store = ErasableStore()
+        val relayB = MemorySyncRelay()
+        val ownerFile = File(dir, TransitSyncCoordinator.SYNC_OWNER_FILE)
+        fun signedInB() = FakeAccountGateway(
+            initialState = AccountState.SignedIn(profileB),
+            appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyB)),
+        )
+        val tablet = DeviceRig(tempDir("ft-signs-tablet"), "tablet", signedInB(), FakeSyncRelay(relayB), CoroutineScope(SupervisorJob() + Dispatchers.Unconfined))
+        try {
+            tablet.favorites.toggleStop("bbbb01", "Dal tablet di B")
+            assertNull(tablet.coordinator.syncNow()!!.failure)
+        } finally {
+            tablet.close()
+        }
+
+        val withA = DeviceRig(dir, "phone", signedInA(), FakeSyncRelay(MemorySyncRelay()), CoroutineScope(SupervisorJob() + Dispatchers.IO), store)
+        try {
+            withA.favorites.toggleStop("aaaa01", "Di A")
+            assertNull(withA.coordinator.syncNow()!!.failure)
+            val death = runCatching {
+                withA.coordinator.restoreUnderLock(
+                    expectedAccountId = profileA.id,
+                    applyBackup = {
+                        withA.favorites.replaceAll(listOf(Favorites.Stop("aaaa02", "Dal backup di A")), emptyList())
+                        throw ProcessDeath()
+                    },
+                )
+            }.exceptionOrNull()
+            assertTrue("$death", death is ProcessDeath || death?.cause is ProcessDeath)
+            assertTrue(JSONObject(ownerFile.readText()).optBoolean("applying"))
+        } finally {
+            withA.scope.coroutineContext.job.cancelAndJoin()
+            withA.close(deleteDir = false)
+        }
+
+        val netB = FakeSyncRelay(relayB).apply { online = false }
+        val withB = DeviceRig(dir, "phone", signedInB(), netB, CoroutineScope(SupervisorJob() + Dispatchers.IO), store)
+        try {
+            withB.coordinator.start()
+            assertEquals(SyncFailure.Offline, withB.coordinator.syncNow()!!.failure)
+            assertTrue("Niente di A resta a B", withB.favorites.stops().isEmpty())
+            val owner = JSONObject(ownerFile.readText())
+            assertEquals(profileB.id, owner.getString("accountId"))
+            assertFalse(owner.optBoolean("applying"))
+            for (id in TransitSyncSchema.AllSpaces) {
+                val space = withB.coordinator.fluidSync.space(id).also { it.load() }
+                assertNull("${id.value} non ha ancora finito un giro con B", space.state.value.lastSuccessMillis)
+            }
+
+            withB.favorites.toggleStop("bbbb02", "Aggiunta da B")
+            assertEquals(SyncFailure.Offline, withB.coordinator.syncNow()!!.failure)
+            assertEquals(listOf("Aggiunta da B"), withB.favorites.stops().map { it.name })
+
+            netB.online = true
+            assertNull(withB.coordinator.syncNow()!!.failure)
+            assertEquals(setOf("Dal tablet di B", "Aggiunta da B"), withB.favorites.stops().map { it.name }.toSet())
+            assertEquals(2, relayB.rows(TransitSyncSchema.SpaceStops).size)
+        } finally {
+            withB.close()
+        }
+    }
+
+    /**
+     * Con la rete il giro riesce, e il server ridava solo cio' che era gia' partito: il resto usciva dai
+     * preferiti lo stesso. Quello che un altro telefono ha tolto, invece, deve sparire.
+     */
+    @Test
+    fun `un registro ripartito vuoto con la rete tiene cio' che non era mai partito e toglie cio' che e' stato tolto`() = runBlocking {
+        // Il primo giro del registro nuovo lo fa il coordinatore, oppure il lavoro in sottofondo, che gli
+        // archivi non li guarda: allora il coordinatore trova uno spazio che sembra uno come gli altri. A
+        // freddo il lavoro non trova nemmeno gli spazi, e dice «riuscito» senza aver chiesto niente.
+        for (first in listOf("coordinatore", "lavoro", "lavoro a freddo")) {
+            val relay = MemorySyncRelay()
+            val store = ErasableStore()
+            val dir = tempDir("ft-lost-online")
+            phoneWithLostRegistry(dir, store, relay)
+
+            val other = DeviceRig(tempDir("ft-lost-other"), "altro", signedInA(), FakeSyncRelay(relay), CoroutineScope(SupervisorJob() + Dispatchers.Unconfined))
+            val dev = DeviceRig(dir, "perso", signedInA(), FakeSyncRelay(relay), CoroutineScope(SupervisorJob() + Dispatchers.Unconfined), store)
+            try {
+                other.coordinator.start()
+                assertNull(other.coordinator.syncNow()!!.failure)
+                assertEquals(setOf("Partita"), archivesOf(other)[0])
+                other.favorites.toggleRoute("bb01", "1", 0x008822)
+                assertNull(other.coordinator.syncNow()!!.failure)
+
+                if (first != "coordinatore") {
+                    val worker = dev.coordinator.fluidSync
+                    if (first == "lavoro") TransitSyncSchema.AllSpaces.forEach { worker.space(it) }
+                    assertNull(worker.syncAll().failure)
+                }
+                assertNull(dev.coordinator.syncNow()!!.failure)
+                val expected = sentAndUnsent.toMutableList().also { it[1] = setOf("2") }
+                assertEquals("Il primo giro lo fa: $first", expected, archivesOf(dev))
+
+                assertNull(other.coordinator.syncNow()!!.failure)
+                assertEquals("Cio' che non era mai partito parte nello stesso giro", expected, archivesOf(other))
+
+                // Svuotare una raccolta da un altro telefono la svuota anche qui.
+                other.favorites.stops().forEach { other.favorites.toggleStop(it.idHashHex, it.name) }
+                assertNull(other.coordinator.syncNow()!!.failure)
+                assertNull(dev.coordinator.syncNow()!!.failure)
+                assertTrue(dev.favorites.stops().isEmpty())
+                assertEquals(expected.drop(1), archivesOf(dev).drop(1))
+            } finally {
+                other.close()
+                dev.close()
+            }
+        }
+    }
+
+    /**
+     * Chi non ha fermate ripristina un backup che ne ha, e il ripristino si ferma dopo le fermate: il
+     * registro non le conosce, e senza il segno `applying` sembrerebbero dell'utente. Mezzo backup mai
+     * confermato resterebbe, e arriverebbe agli altri telefoni.
+     */
+    @Test
+    fun `mezzo ripristino su una raccolta vuota si annulla, col processo morto o col disco pieno`() = runBlocking {
+        for (death in listOf(true, false)) {
+            val dir = tempDir("ft-restore-half")
+            val relay = MemorySyncRelay()
+            val store = InMemorySyncStore()
+            val ownerFile = File(dir, TransitSyncCoordinator.SYNC_OWNER_FILE)
+            val blocked = listOf("favorites.json", "saved-places.json").map { File(dir, "$it.part") }
+            val first = DeviceRig(dir, "half", signedInA(), FakeSyncRelay(relay), CoroutineScope(SupervisorJob() + Dispatchers.IO), store)
+            try {
+                first.savedPlaces.add("Casa", 43.7, 11.2)
+                assertNull(first.coordinator.syncNow()!!.failure)
+                val error = runCatching {
+                    first.coordinator.restoreUnderLock(
+                        expectedAccountId = profileA.id,
+                        applyBackup = {
+                            assertTrue(first.favorites.replaceAll(listOf(Favorites.Stop("bb02", "Dal backup")), emptyList()))
+                            if (death) throw ProcessDeath()
+                            // Da qui non si scrive piu' niente, nemmeno l'annullamento.
+                            blocked.forEach { it.mkdir(); File(it, "occupato").writeText("x") }
+                            throw LocalStoreWriteException("saved-places.json")
+                        },
+                    )
+                }.exceptionOrNull()
+                assertTrue("$error", if (death) error is ProcessDeath || error?.cause is ProcessDeath else error is LocalStoreWriteException)
+                assertTrue(JSONObject(ownerFile.readText()).optBoolean("applying"))
+                if (!death) {
+                    assertNull("A meta' non si sincronizza", first.coordinator.syncNow())
+                    assertNull("e non si fa un backup", first.coordinator.collectBackupFiles(profileA.id, sourceOf(first)))
+                    blocked.forEach { assertTrue(it.deleteRecursively()) }
+                }
+            } finally {
+                first.close(deleteDir = false)
+            }
+
+            val restarted = DeviceRig(dir, "half", signedInA(), FakeSyncRelay(relay), CoroutineScope(SupervisorJob() + Dispatchers.IO), store)
+            try {
+                assertNull(restarted.coordinator.syncNow()!!.failure)
+                assertTrue("death=$death", restarted.favorites.stops().isEmpty())
+                assertEquals(listOf("Casa"), restarted.savedPlaces.load().map { it.label })
+                assertTrue(relay.rows(TransitSyncSchema.SpaceStops).isEmpty())
+                assertFalse(JSONObject(ownerFile.readText()).optBoolean("applying"))
+            } finally {
+                restarted.close()
+            }
+        }
+    }
+
+    /** Annullare un ripristino rimette gli archivi come dice il registro: prima, il registro deve sapere tutto. */
+    @Test
+    fun `annullare un ripristino con il registro ripartito vuoto non toglie cio' che non era mai partito`() = runBlocking {
+        val relay = MemorySyncRelay()
+        val store = ErasableStore()
+        val dir = tempDir("ft-lost-restore")
+        phoneWithLostRegistry(dir, store, relay)
+
+        val dev = DeviceRig(dir, "perso", signedInA(), FakeSyncRelay(relay), CoroutineScope(SupervisorJob() + Dispatchers.IO), store)
+        try {
+            val blocked = File(dir, "saved-places.json.part").apply { mkdir() }
+            File(blocked, "occupato").writeText("x")
+            val result = runCatching {
+                dev.coordinator.restoreUnderLock(
+                    expectedAccountId = profileA.id,
+                    applyBackup = { sourceOf(dev).restore(backupWith("Dal backup", "Nonna")) },
+                )
+            }
+            assertTrue("${result.exceptionOrNull()}", result.exceptionOrNull() is LocalStoreWriteException)
+            assertEquals(sentAndUnsent, archivesOf(dev))
+        } finally {
+            dev.close()
+        }
+    }
+
+    /**
+     * Il server rifiuta un invio con piu' di 40 modifiche (`FakePampaServer`: `changes.size !in 1..40`).
+     * Con la misura di serie dell'engine, 100, chi aveva 41 fermate restava fermo per sempre.
+     */
+    @Test
+    fun `novanta fermate partono a pezzi che il server accetta`() = runBlocking {
+        val relay = MemorySyncRelay()
+        val sizes = mutableListOf<Int>()
+        val strict = object : SyncRelay by relay {
+            override suspend fun push(space: SyncSpaceId, batch: SyncPushBatch): SyncPushResult {
+                sizes += batch.changes.size
+                if (batch.changes.size !in 1..40) throw SyncRelayException(SyncFailure.Rejected("bad_request"))
+                return relay.push(space, batch)
+            }
+        }
+        val dev = DeviceRig(tempDir("ft-novanta"), "novanta", signedInA(), strict, CoroutineScope(SupervisorJob() + Dispatchers.Unconfined))
+        try {
+            val stops = (1..90).map { Favorites.Stop("%04x".format(it), "Fermata $it") }
+            assertTrue(dev.favorites.replaceAll(stops, emptyList()))
+            assertNull(dev.coordinator.syncNow()!!.failure)
+            assertEquals(listOf(40, 40, 10), sizes)
+            assertEquals(90, relay.rows(TransitSyncSchema.SpaceStops).size)
+            assertEquals(90, dev.favorites.stops().size)
         } finally {
             dev.close()
         }

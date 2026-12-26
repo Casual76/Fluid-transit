@@ -260,6 +260,19 @@ object DepartureText {
         }
 
     /**
+     * Il ritardo in cifre, per chi non ha spazio per la riga di provenienza.
+     *
+     * Solo quando il ritardo conta, cioe' con la stessa soglia che cambia il
+     * colore: sotto, "+2" accanto ai minuti sarebbe un numero in piu' da capire
+     * per un bus che e' puntuale. Null anche per una corsa cancellata o saltata.
+     */
+    fun shortDelay(row: NextDeparture): String? {
+        val delay = row.delaySeconds ?: return null
+        if (row.canceled || row.skipped || delay < LATE_SECONDS) return null
+        return Times.delayShort(delay)
+    }
+
+    /**
      * La stessa partenza in una riga sola.
      *
      * Serve dove non c'e' spazio per due righe: il widget, l'elenco dei

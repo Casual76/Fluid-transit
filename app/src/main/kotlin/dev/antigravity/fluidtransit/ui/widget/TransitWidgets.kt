@@ -228,6 +228,10 @@ private fun RigaPartenza(
         null
     }
     val colore = colorePartenza(phrase.tone, palette)
+    // Il ritardo in cifre dove il sottotitolo non c'e': li' lo diceva solo il
+    // colore dei minuti. Sotto la destinazione, e non accanto ai minuti, per la
+    // stessa ragione della nota qui sopra: su 190 dp li spingerebbe fuori.
+    val ritardo = if (layout.showSubtitle) null else DepartureText.shortDelay(row)
     if (layout.stacked) {
         // Taglia piccola (< 170 dp, F8.25c): pastiglia + destinazione su tutta
         // la prima riga, e stato live + minuti (+ eventuale eta' "15 min fa")
@@ -273,6 +277,14 @@ private fun RigaPartenza(
                     ),
                     maxLines = 1,
                 )
+                if (ritardo != null) {
+                    Spacer(GlanceModifier.width(5.dp))
+                    Text(
+                        text = ritardo,
+                        style = engineWidgetTextStyle(color = colore, size = 11.sp, weight = FontWeight.Medium),
+                        maxLines = 1,
+                    )
+                }
                 if (vecchio != null) {
                     Spacer(GlanceModifier.width(5.dp))
                     Text(
@@ -321,12 +333,24 @@ private fun RigaPartenza(
                     style = engineWidgetTextStyle(color = palette.onSurfaceVariant, size = 12.sp),
                     maxLines = 1,
                 )
-            } else if (vecchioSottoDest != null) {
-                Text(
-                    text = vecchioSottoDest,
-                    style = engineWidgetTextStyle(color = palette.onSurfaceVariant, size = 11.sp),
-                    maxLines = 1,
-                )
+            } else if (ritardo != null || vecchioSottoDest != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (ritardo != null) {
+                        Text(
+                            text = ritardo,
+                            style = engineWidgetTextStyle(color = colore, size = 11.sp, weight = FontWeight.Bold),
+                            maxLines = 1,
+                        )
+                    }
+                    if (ritardo != null && vecchioSottoDest != null) Spacer(GlanceModifier.width(5.dp))
+                    if (vecchioSottoDest != null) {
+                        Text(
+                            text = vecchioSottoDest,
+                            style = engineWidgetTextStyle(color = palette.onSurfaceVariant, size = 11.sp),
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
         Spacer(GlanceModifier.width(8.dp))

@@ -39,6 +39,22 @@ class FirstDownloadRetryTest {
     }
 
     @Test
+    fun `se Internet torna sullo stesso Wi-Fi si riprova`() = runTest {
+        val state = MutableStateFlow<BundleState>(BundleState.Failed("timeout"))
+        val retry = FirstDownloadRetry(Mutex())
+        var attempts = 0
+        suspend fun trigger(returned: Boolean) =
+            retry.run(state, automatic = true, networkReturned = returned, awaitNetwork = { Metered.Connection(7L, false) }) {
+                attempts++
+            }
+        trigger(returned = false)
+        trigger(returned = false)
+        assertEquals("Tornare nell'app non basta", 1, attempts)
+        trigger(returned = true)
+        assertEquals(2, attempts)
+    }
+
+    @Test
     fun `rete e primo piano insieme fanno un solo scarico anche se fallisce di nuovo`() = runTest {
         val state = MutableStateFlow<BundleState>(BundleState.Failed("timeout"))
         val retry = FirstDownloadRetry(Mutex())

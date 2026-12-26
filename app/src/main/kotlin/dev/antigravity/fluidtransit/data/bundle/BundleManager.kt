@@ -451,9 +451,9 @@ class BundleManager(
 
     // Sotto lo stesso mutex del download: la rete puo' tornare prima
     // che la lettura interrotta abbia pubblicato il suo errore.
-    fun retryFirstDownload(automatic: Boolean = false) {
+    fun retryFirstDownload(automatic: Boolean = false, networkReturned: Boolean = false) {
         scope.launch(Dispatchers.IO) {
-            firstRetry.run(state, automatic, awaitNetwork = {
+            firstRetry.run(state, automatic, networkReturned, awaitNetwork = {
                 Metered.awaitConnection(context.getSystemService(ConnectivityManager::class.java))
             }) { metered ->
                 startFirstDownload(metered, userApprovedMetered = false)
@@ -752,6 +752,7 @@ internal class FirstDownloadRetry(private val mutex: Mutex) {
     suspend fun run(
         state: StateFlow<BundleManager.BundleState>,
         automatic: Boolean,
+        networkReturned: Boolean = false,
         awaitNetwork: suspend () -> Metered.Connection?,
         request: suspend (metered: Boolean) -> Unit,
     ) {
@@ -765,7 +766,9 @@ internal class FirstDownloadRetry(private val mutex: Mutex) {
             // Nessuna risposta non consuma il tentativo. Al rientro la rete
             // puo' essersi aperta anche senza un passaggio da offline a online.
             val network = awaitNetwork() ?: return
-            if (automatic && network == lastAttempt) return
+            // Il Wi-Fi puo' restare agganciato mentre manca Internet: quando torna
+            // la rete e' la stessa di prima, ma il tentativo e' un altro.
+            if (automatic && !networkReturned && network == lastAttempt) return
             lastAttempt = network
             request(network.metered)
         }

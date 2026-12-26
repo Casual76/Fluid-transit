@@ -585,7 +585,7 @@ class Fase3NotifyAndActivityTest {
         val prefs = context.getSharedPreferences("routine_alarms", Context.MODE_PRIVATE)
         assertTrue(prefs.contains("signature:707"))
         assertTrue(store.wipe())
-        assertTrue(RoutineScheduler.forgetGone(context))
+        RoutineScheduler.cancelAll(context)
         RoutineScheduler.finishCalculation(context, store, r, RoutineTiming.COMPUTE, day, Instant.now(), missing)
         RoutineScheduler.markFired(context, r.id, RoutineTiming.COMPUTE, day)
         Shadows.shadowOf(Looper.getMainLooper()).idle()
@@ -643,6 +643,42 @@ class Fase3NotifyAndActivityTest {
         Shadows.shadowOf(Looper.getMainLooper()).idle()
         assertTrue(store.list().single().waitingForTimetable)
         assertFalse(notify.isShowing(id))
+    }
+
+    @Test
+    fun `a disco pieno la pianificazione arriva lo stesso all'avviso`() {
+        val store = Routines(context)
+        val r = morning()
+        val day = LocalDate.now(Ftb.ROME).plusDays(1)
+        store.add(r)
+        val part = File(context.filesDir, "routines.json.part").apply { mkdir() }
+        File(part, "occupato").writeText("x")
+        try {
+            RoutineScheduler.finishCalculation(context, store, r, RoutineTiming.PLAN, day, Instant.now(), missing)
+        } finally {
+            part.deleteRecursively()
+        }
+        val prefs = context.getSharedPreferences("routine_alarms", Context.MODE_PRIVATE)
+        val armed = requireNotNull(RoutineTiming.Armed.parse(prefs.getString("707", null)))
+        assertEquals(RoutineTiming.COMPUTE, armed.phase)
+        assertEquals(Routines.anchorEpoch(day, r.anchorMinutes) - RoutineTiming.COMPUTE_LEAD_SECONDS, armed.atEpoch)
+    }
+
+    @Test
+    fun `una routine rovinata nel file non sveglia il telefono ogni minuto`() {
+        val store = Routines(context)
+        store.add(morning())
+        RoutineScheduler.rescheduleAll(context)
+        val prefs = context.getSharedPreferences("routine_alarms", Context.MODE_PRIVATE)
+        val first = requireNotNull(RoutineTiming.Armed.parse(prefs.getString("707", null)))
+        val day = requireNotNull(first.day)
+        for (broken in listOf("non JSON", """[{"id":707}]""")) {
+            File(context.filesDir, "routines.json").writeText(broken)
+            RoutineScheduler.markFired(context, 707L, first.phase, day)
+            val fired = prefs.getString("707", null)
+            assertNull(RoutineScheduler.readForAlarm(context, store, 707L, first.phase, day))
+            assertEquals("Nessun nuovo tentativo", fired, prefs.getString("707", null))
+        }
     }
 
     @Test

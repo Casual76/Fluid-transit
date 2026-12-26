@@ -150,8 +150,12 @@ object RoutineScheduler {
      */
     fun rescheduleMissing(context: Context) {
         val store = storeOf(context)
-        synchronized(store) {
-            for (r in store.list()) rescheduleIfMissing(context, r)
+        // Una alla volta: la sveglia che ha fatto nascere il processo aspetta qui per segnare il suo scatto,
+        // e tenerla ferma per tutto l'elenco farebbe riarmare anche la sua.
+        for (id in store.list().map { it.id }) {
+            synchronized(store) {
+                store.list().firstOrNull { it.id == id }?.let { rescheduleIfMissing(context, it) }
+            }
         }
     }
 
@@ -188,7 +192,8 @@ object RoutineScheduler {
             val now = Instant.now().epochSecond
             runCatching {
                 val armed = armedOf(context, id)
-                if (armed == null && store.readWhole()?.value?.none { it.id == id && it.enabled } == true) return
+                val whole = store.readForAlarms()?.takeIf { it.original == null }?.value
+                if (armed == null && whole?.none { it.id == id && it.enabled } == true) return
                 val at = armed?.takeIf { it.phase == phase }?.atEpoch ?: now
                 alarmPrefs(context).edit()
                     .putString(id.toString(), RoutineTiming.Armed(phase, at, day, now).format())
@@ -373,28 +378,28 @@ object RoutineScheduler {
         }
     }
 
-    /** Se non si legge nemmeno l'ora si puo' ripetere lo scatto, senza
-     * inventare coordinate. Dopo la pulizia non c'e' piu' uno scatto da ripetere. */
+    /**
+     * La routine da calcolare. Se il file non si legge lo scatto si ripete, ma solo per il suo giorno. Una
+     * voce rovinata invece resta rovinata: riprovarci vorrebbe dire svegliare il telefono ogni minuto, per
+     * sempre. Dopo la pulizia non c'e' piu' uno scatto da ripetere.
+     */
     internal fun readForAlarm(
         context: Context, store: Routines, id: Long, phase: String, day: LocalDate,
     ): Routines.Routine? = synchronized(store) {
         val read = store.readForAlarms()
-        val routine = read?.value?.firstOrNull { it.id == id }
-        if (routine == null && (read == null || read.original != null)) {
+        if (read == null && !day.isBefore(LocalDate.now(Ftb.ROME))) {
             val armed = armedOf(context, id)
             if (armed != null && armed.phase == phase && (armed.day == null || armed.day == day)) {
                 setAlarm(context, id, phase, (Instant.now().epochSecond + RETRY_SECONDS) * 1000, day)
             }
         }
-        routine?.takeIf { it.enabled }
+        read?.value?.firstOrNull { it.id == id }?.takeIf { it.enabled }
     }
 
+    /** Il nome non conta: chi lo cambia non riarma la sveglia, e fermarsi qui la spegnerebbe. */
     private fun stillCurrent(
         context: Context, store: Routines, r: Routines.Routine, phase: String, day: LocalDate,
-    ): Boolean {
-        val current = readForAlarm(context, store, r.id, phase, day) ?: return false
-        return !store.hasStructuralChange(r, current)
-    }
+    ): Boolean = readForAlarm(context, store, r.id, phase, day)?.let { signature(it) == signature(r) } == true
 
     private suspend fun computeAndNotify(
         app: FluidTransitApp, r: Routines.Routine, phase: String, day: LocalDate, clock: () -> Instant,
@@ -509,8 +514,9 @@ object RoutineScheduler {
                     if (posted) markNotified(app, id, day, Notice.MISSING)
                 }
                 // Senza il consiglio sul disco onNewTimetable non sa di doverci
-                // richiamare. L'avviso gia' dato resta segnato a parte.
-                if (saved == SaveResult.WRITE_FAILED) {
+                // richiamare. L'avviso gia' dato resta segnato a parte. La pianificazione
+                // invece passa comunque all'avviso: ripeterla vorrebbe dire tacere fino in fondo.
+                if (saved == SaveResult.WRITE_FAILED && phase != RoutineTiming.PLAN) {
                     retryLater(app, r, phase, day)
                     return@synchronized
                 }

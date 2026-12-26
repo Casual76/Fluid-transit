@@ -167,7 +167,7 @@ class Routines(file: File) {
         changes.update { n -> n + 1 }
     }
 
-    internal fun hasStructuralChange(a: Routine, b: Routine): Boolean =
+    private fun hasStructuralChange(a: Routine, b: Routine): Boolean =
         a.label != b.label ||
             a.fromLat != b.fromLat ||
             a.fromLon != b.fromLon ||

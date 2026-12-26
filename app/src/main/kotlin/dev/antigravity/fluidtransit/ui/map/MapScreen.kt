@@ -2336,13 +2336,15 @@ fun MapScreen(
         // La mappa e' la sorgente del vetro: tutto il chrome la rifrange.
         // La camera sopravvive a rotazione e ritorno dall'ultima schermata.
         val savedCamera = rememberSaveable { mutableStateOf<DoubleArray?>(null) }
+        val usciteAllApertura = remember { mapPrefs.wipes }
         controller.onCameraIdle = {
             savedCamera.value = it
             cameraZoom = it[2]
             // Anche sul disco, per la prossima apertura: senza posizione la
             // mappa ripartiva dalla Toscana intera, che e' una vista da cui
-            // non si fa niente.
-            mapPrefs.camera = it
+            // non si fa niente. Non dopo un'uscita da remoto: questa mappa si
+            // sta chiudendo, e riscriverebbe il posto appena dimenticato.
+            if (mapPrefs.wipes == usciteAllApertura) mapPrefs.camera = it
         }
         // Letta SENZA osservarla.
         //

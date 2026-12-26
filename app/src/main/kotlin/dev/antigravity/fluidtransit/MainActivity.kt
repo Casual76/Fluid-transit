@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidtransit.ui.AppRoot
+import dev.antigravity.fluidtransit.ui.FreshAfterWipe
 import dev.antigravity.fluidtransit.ui.nav.Deeplink
 import dev.antigravity.fluidtransit.ui.theme.FluidTransitTheme
 
@@ -60,7 +61,7 @@ class MainActivity : ComponentActivity() {
             val s = settings ?: return@setContent
             SideEffect { ultimeImpostazioni = s }
             FluidTransitTheme(settings = s) {
-                AppRoot(app)
+                FreshAfterWipe { AppRoot(app) }
             }
         }
     }

@@ -209,6 +209,14 @@ guasta, o la memoria piena in quell'istante (`runCatching` prende anche
 `OutOfMemoryError`). I tre archivi passano da `JsonArchive`, che si scrive solo
 dopo una lettura riuscita e di un file guasto tiene i byte originali in `.rotto`.
 
+**Cancellare un file non toglie quello che e' gia' sullo schermo.** Il 26/12/2026,
+dopo un'uscita da remoto coi file gia' vuoti, la ricerca mostrava ancora l'ultima
+fermata cercata: la schermata l'aveva letta una volta sola. E Android conserva lo
+stato delle schermate anche quando chiude l'app. Percio' ogni finestra passa da
+`FreshAfterWipe`, che rifa' tutto quando cambia il numero delle uscite scritto in
+`MapPrefs`; cio' che vive con l'app e non con le schermate (il viaggio in corso,
+Aria) si azzera in `PersonalTraces`.
+
 **La Cache API toglie `content-encoding` a una risposta `encodeBody:
 'manual'`.** Il Worker comprime da se' e dichiara `content-encoding: gzip`;
 rileggendo la voce dalla cache, il runtime considera il corpo gia' decodificato

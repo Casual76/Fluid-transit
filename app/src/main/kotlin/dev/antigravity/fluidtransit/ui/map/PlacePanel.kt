@@ -1,6 +1,8 @@
 package dev.antigravity.fluidtransit.ui.map
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -36,6 +39,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidFloatingTabBarDefaults
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidTextField
 import dev.antigravity.fluidengine.ui.fluid.FluidTextFieldErrorStyle
+import dev.antigravity.fluidengine.ui.fluid.FluidToggleRow
 import dev.antigravity.fluidengine.ui.fluid.GlassBackdropState
 import dev.antigravity.fluidengine.ui.fluid.action.FluidActionState
 import dev.antigravity.fluidengine.ui.fluid.action.FluidDropletActionButton
@@ -62,6 +66,17 @@ class PlaceRef(
 )
 
 /**
+ * «Anche nell'Account Pampa», nel modulo del salvataggio. Null dove non si
+ * puo' proporre: senza Pampa Store, o con l'account chiuso al pubblico.
+ */
+class AccountSaveOption(
+    val checked: Boolean,
+    /** Che cosa succede accendendolo, o perche' adesso non si puo'. */
+    val detail: String,
+    val onChange: (Boolean) -> Unit,
+)
+
+/**
  * Il pannello del luogo: nome, dove sta, e i due gesti decisi — "Portami
  * qui" che avvia gli itinerari e "Salva" che lo mette fra i tuoi posti.
  * Il salvataggio non apre dialoghi: il pannello si trasforma nel modulo,
@@ -75,6 +90,9 @@ fun PlacePanelContent(
     onGo: () -> Unit,
     onSave: (label: String) -> Boolean,
     onRemoveSaved: (() -> Unit)? = null,
+    /** La scheda si apre gia' sul modulo del nome: chi arriva da "Salva qui" ha gia' scelto. */
+    startSaving: Boolean = false,
+    accountSave: AccountSaveOption? = null,
     /** "Parti da qui": mette questo punto come ORIGINE del pianificatore. */
     onStartHere: (() -> Unit)? = null,
     /**
@@ -86,7 +104,7 @@ fun PlacePanelContent(
      */
     onEditing: (Boolean) -> Unit = {},
 ) {
-    var saving by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(startSaving) }
     var customLabel by remember { mutableStateOf("") }
     var blankError by remember { mutableStateOf(false) }
     var errorTrigger by remember { mutableIntStateOf(0) }
@@ -152,35 +170,37 @@ fun PlacePanelContent(
     }
 
     if (!saving) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            FluidButton(
-                text = "Portami qui",
-                style = FluidButtonStyle.Filled,
-                leading = { Icon(FluidIcons.Directions, contentDescription = null) },
-                onClick = onGo,
-                modifier = Modifier.weight(1f),
-            )
-            if (onRemoveSaved != null) {
+        PanelButtons(
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+            main = { m ->
                 FluidButton(
-                    text = "Rimuovi",
-                    style = FluidButtonStyle.Tinted,
-                    leading = { Icon(FluidIcons.Filled.Star, contentDescription = null) },
-                    onClick = onRemoveSaved,
+                    text = "Portami qui",
+                    style = FluidButtonStyle.Filled,
+                    leading = { Icon(FluidIcons.Directions, contentDescription = null) },
+                    onClick = onGo,
+                    modifier = m,
                 )
-            } else {
-                FluidButton(
-                    text = "Salva",
-                    style = FluidButtonStyle.Tinted,
-                    leading = { Icon(FluidIcons.Star, contentDescription = null) },
-                    onClick = { saving = true },
-                )
-            }
-        }
+            },
+            side = { m ->
+                if (onRemoveSaved != null) {
+                    FluidButton(
+                        text = "Rimuovi",
+                        style = FluidButtonStyle.Tinted,
+                        leading = { Icon(FluidIcons.Filled.Star, contentDescription = null) },
+                        onClick = onRemoveSaved,
+                        modifier = m,
+                    )
+                } else {
+                    FluidButton(
+                        text = "Salva",
+                        style = FluidButtonStyle.Tinted,
+                        leading = { Icon(FluidIcons.Star, contentDescription = null) },
+                        onClick = { saving = true },
+                        modifier = m,
+                    )
+                }
+            },
+        )
         // Su una riga sua: e' l'azione meno frequente delle due, ma e'
         // l'unico modo per far partire un viaggio da qui invece che da dove
         // sei — cosa che fino alla Fase 8 non si poteva fare affatto.
@@ -202,81 +222,109 @@ fun PlacePanelContent(
             }
         }
     } else {
-        // --- il modulo del salvataggio: etichetta pronta o nome libero ----
-        Text(
-            text = "Salva come",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            for (label in listOf("Casa", "Lavoro", "Scuola")) {
+        // Scorre, se non ci sta. Col testo al 200%, o in orizzontale, il modulo e'
+        // piu' alto dello schermo: "Salva" usciva dal fondo, e il campo del nome,
+        // rimasto senza neanche un pixel, faceva chiudere l'app (il campo
+        // dell'engine chiede un'altezza minima piu' grande della massima).
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+            // --- il modulo del salvataggio: etichetta pronta o nome libero ----
+            //
+            // L'interruttore sta sopra i nomi: Casa, Lavoro e Scuola salvano al
+            // tocco, e una scelta scritta sotto arriverebbe tardi.
+            if (accountSave != null) {
+                FluidToggleRow(
+                    title = "Anche nell'Account Pampa",
+                    subtitle = accountSave.detail,
+                    checked = accountSave.checked,
+                    onCheckedChange = accountSave.onChange,
+                    // La riga porta 16 dp suoi; qui il resto sta a 20.
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+            }
+            Text(
+                text = "Salva come",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+            )
+            val name: @Composable (String, Modifier) -> Unit = { label, m ->
                 FluidButton(
                     text = label,
                     style = FluidButtonStyle.Tinted,
                     onClick = { salva(label) },
                     fillWidth = true,
-                    modifier = Modifier.weight(1f),
+                    modifier = m,
                 )
             }
-        }
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            // Campo testo R35 dentro il pannello di vetro (`glass = false` ed
-            // `errorStyle = Inline` per evitare vetro-su-vetro e doppie superfici
-            // rifrattive dentro `BottomGlassPanel`), con goccia `x` e scossa
-            // d'errore su invio a nome vuoto.
-            FluidTextField(
-                value = customLabel,
-                onValueChange = {
-                    customLabel = it
-                    if (blankError && it.isNotBlank()) blankError = false
-                },
-                placeholder = "Oppure un nome tuo…",
-                singleLine = true,
-                glass = false,
-                clearDroplet = true,
-                isError = blankError,
-                supportingText = if (blankError) "Scrivi un nome per questo posto" else null,
-                errorTrigger = errorTrigger,
-                errorStyle = FluidTextFieldErrorStyle.Inline,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                // "Fatto" sulla tastiera chiudeva la tastiera e basta: il
-                // nome restava li', scritto, e per salvarlo si doveva
-                // cercare "Salva" — che con la tastiera aperta era
-                // coperto. Ora fa quello che fa il tasto accanto, con la
-                // sua stessa regola: senza un nome mostra la pillola di
-                // errore, con un nome salva subito.
-                keyboardActions = KeyboardActions(
-                    onDone = {
+            val names = listOf("Casa", "Lavoro", "Scuola")
+            if (LocalDensity.current.fontScale > STACK_BUTTONS_ABOVE) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    for (label in names) name(label, Modifier.fillMaxWidth())
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    for (label in names) name(label, Modifier.weight(1f))
+                }
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                // Campo testo R35 dentro il pannello di vetro (`glass = false` ed
+                // `errorStyle = Inline` per evitare vetro-su-vetro e doppie superfici
+                // rifrattive dentro `BottomGlassPanel`), con goccia `x` e scossa
+                // d'errore su invio a nome vuoto.
+                FluidTextField(
+                    value = customLabel,
+                    onValueChange = {
+                        customLabel = it
+                        if (blankError && it.isNotBlank()) blankError = false
+                    },
+                    placeholder = "Oppure un nome tuo…",
+                    singleLine = true,
+                    glass = false,
+                    clearDroplet = true,
+                    isError = blankError,
+                    supportingText = if (blankError) "Scrivi un nome per questo posto" else null,
+                    errorTrigger = errorTrigger,
+                    errorStyle = FluidTextFieldErrorStyle.Inline,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    // "Fatto" sulla tastiera chiudeva la tastiera e basta: il
+                    // nome restava li', scritto, e per salvarlo si doveva
+                    // cercare "Salva" — che con la tastiera aperta era
+                    // coperto. Ora fa quello che fa il tasto accanto, con la
+                    // sua stessa regola: senza un nome mostra la pillola di
+                    // errore, con un nome salva subito.
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            focusManager.clearFocus()
+                            salva(customLabel)
+                        },
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                FluidDropletActionButton(
+                    label = "Salva",
+                    successLabel = "Salvato",
+                    state = FluidActionState.Idle,
+                    icon = FluidIcons.Check,
+                    style = FluidGlassButtonStyle.Filled(fill = MaterialTheme.colorScheme.primary),
+                    backdrop = backdrop,
+                    onClick = {
                         focusManager.clearFocus()
                         salva(customLabel)
                     },
-                ),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            FluidDropletActionButton(
-                label = "Salva",
-                successLabel = "Salvato",
-                state = FluidActionState.Idle,
-                icon = FluidIcons.Check,
-                style = FluidGlassButtonStyle.Filled(fill = MaterialTheme.colorScheme.primary),
-                backdrop = backdrop,
-                onClick = {
-                    focusManager.clearFocus()
-                    salva(customLabel)
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
         // Il modulo sale sopra la tastiera.
         //

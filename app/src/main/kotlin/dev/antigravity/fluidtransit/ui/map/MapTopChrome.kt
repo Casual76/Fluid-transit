@@ -70,6 +70,7 @@ internal fun MapTopChrome(
     onAsk: (() -> Unit)?,
     onPickSuggestion: (Suggestion) -> Unit,
     onPlanRoute: (() -> Unit)?,
+    onPickPoint: (() -> Unit)?,
     onClearRecents: () -> Unit,
     onSelectFilter: (CategoryFilter) -> Unit,
     onOpenDataStatus: () -> Unit,
@@ -166,6 +167,7 @@ internal fun MapTopChrome(
                     // Mentre si compila una riga del pianificatore, l'ingresso al
                     // pianificatore non ha piu' senso: ci siamo dentro.
                     onPlanRoute = onPlanRoute,
+                    onPickPoint = onPickPoint,
                     onClearRecents = onClearRecents,
                     hint = when (plannerField) {
                         "to" -> "Dove vuoi andare?"

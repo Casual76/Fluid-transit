@@ -705,30 +705,57 @@ fun MapScreen(
 
     // Il pannello del luogo: dalla ricerca, da un posto salvato o dal
     // tieni-premuto sulla mappa. Marker + volo + pannello, come deciso.
-    fun showPlace(ref: PlaceRef, fly: Boolean = true) {
+    fun showPlace(ref: PlaceRef, fly: Boolean = true, save: Boolean = false) {
         controller.exitRouteMode()
         controller.setSelectedBus(null)
         controller.clearJourney()
         follow = FollowMode.FREE
         controller.showPlaceMarker(ref.lat, ref.lon, accentArgb)
         if (fly) controller.flyTo(ref.lat, ref.lon, maxOf(15.2, cameraZoom))
-        panel = Panel.Place(ref)
+        panel = Panel.Place(ref, save)
     }
 
+    // "Salva un punto sulla mappa": il segno sta fermo e la mappa si muove.
+    // Da lontano si parte da dove sei, se si sa: dalla Toscana intera un
+    // punto non lo indica nessuno.
+    var pickAnchor by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    fun startPickPoint() {
+        searchOpen = false
+        query = ""
+        exitRouteMode()
+        follow = FollowMode.FREE
+        if (cameraZoom < PICK_MIN_ZOOM) {
+            controller.lastLocation()?.let { (lat, lon) -> controller.flyTo(lat, lon, 16.5) }
+        }
+        panel = Panel.PickPoint
+    }
+    fun savePickedPoint() {
+        val (lat, lon) = pickAnchor?.let { (x, y) -> controller.pointAt(x, y) } ?: return
+        showPlace(PlaceRef("Punto sulla mappa", "", lat, lon), fly = false, save = true)
+    }
+
+    // Mentre si sceglie un punto i tocchi non aprono niente: la mappa si
+    // trascina, e un dito che parte da una fermata portava via la scelta.
     controller.onStopTap = { tap ->
-        // Aprire una fermata chiude la modalita' linea: il pannello torna scheda fermata.
-        controller.exitRouteMode()
-        controller.setSelectedBus(null)
-        panel = Panel.Stop(tap)
+        if (panel != Panel.PickPoint) {
+            // Aprire una fermata chiude la modalita' linea: il pannello torna scheda fermata.
+            controller.exitRouteMode()
+            controller.setSelectedBus(null)
+            panel = Panel.Stop(tap)
+        }
     }
     controller.onEmptyTap = {
         // Il tocco a vuoto e' una delle tre uscite decise.
-        exitRouteMode()
+        if (panel != Panel.PickPoint) exitRouteMode()
     }
     controller.onMapLongPress = { lat, lon ->
         // Tieni premuto = un posto senza nome OSM, pronto da salvare.
         searchOpen = false
-        showPlace(PlaceRef("Punto sulla mappa", "", lat, lon), fly = false)
+        showPlace(
+            PlaceRef("Punto sulla mappa", "", lat, lon),
+            fly = false,
+            save = panel == Panel.PickPoint,
+        )
     }
     controller.onGesture = {
         // In navigazione spanare la mappa non e' un incidente: e' il modo in
@@ -888,7 +915,8 @@ fun MapScreen(
         }
     }
 
-    controller.onBusTap = { tap ->
+    controller.onBusTap = bus@{ tap ->
+        if (panel == Panel.PickPoint) return@bus
         val meta = resolved?.busMetaByKey?.get(tap.vehKey)
         val ref = if (meta != null) {
             TripRef(meta.vehKey, meta.tripHash, meta.routeHash, meta.tripIndex, meta.routeIndex)
@@ -1401,6 +1429,11 @@ fun MapScreen(
                 resetPlanner()
                 exitRouteMode()
                 navEsteso = true
+            }
+
+            MapIntent.PickPoint -> {
+                resetPlanner()
+                startPickPoint()
             }
 
             is MapIntent.Stop -> {
@@ -2415,6 +2448,15 @@ fun MapScreen(
             )
         }
 
+        // Fuori dalla sorgente del vetro: e' un segno sopra la mappa, non la
+        // mappa, e sotto la barra di ricerca si vedrebbe sfocato.
+        if (panel == Panel.PickPoint) {
+            PickPointPin(
+                coveredBottomPx = altezzaPannello,
+                onAnchor = { x, y -> pickAnchor = x to y },
+            )
+        }
+
         // --- chrome in alto: barra espandibile, pianificatore, filtri, capsule ---
         val risultati = rememberSearchResults(
             query = query,
@@ -2546,6 +2588,7 @@ fun MapScreen(
                 }
             },
             onPlanRoute = if (plannerField == null) ({ openPlanner() }) else null,
+            onPickPoint = if (plannerField == null && !plannerOpen) ::startPickPoint else null,
             onClearRecents = {
                 recentStore.clear()
                 recentsVersion++
@@ -2675,6 +2718,8 @@ fun MapScreen(
             avvisiDiLinea = avvisiDiLinea,
             avvisiDiCorsa = avvisiDiCorsa,
             avvisiDiViaggio = avvisiDiViaggio,
+            pickCloseEnough = cameraZoom >= PICK_MIN_ZOOM,
+            onPickHere = ::savePickedPoint,
             whyRow = whyRow,
             whyAt = whyAt,
             whyOrigin = whyOrigin,

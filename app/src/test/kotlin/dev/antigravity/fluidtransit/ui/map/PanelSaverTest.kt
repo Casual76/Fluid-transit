@@ -110,6 +110,20 @@ class PanelSaverTest {
     }
 
     @Test
+    fun `la scelta del punto resta, il modulo aperto no`() {
+        assertSame(Panel.PickPoint, panel(Panel.PickPoint))
+        assertEquals(false, (panel(Panel.Place(luogo, save = true)) as Panel.Place).save)
+    }
+
+    @Test
+    fun `il segno sta al centro, e sale solo se il pannello lo coprirebbe`() {
+        assertEquals(1000, pickAnchorY(heightPx = 2000, coveredBottomPx = 700, marginPx = 40))
+        // In orizzontale il pannello passa la meta'.
+        assertEquals(410, pickAnchorY(heightPx = 1000, coveredBottomPx = 550, marginPx = 40))
+        assertEquals(250, pickAnchorY(heightPx = 1000, coveredBottomPx = 950, marginPx = 40))
+    }
+
+    @Test
     fun `i viaggi e il dettaglio di un viaggio`() {
         assertLuogo((panel(Panel.Journeys(luogo)) as Panel.Journeys).to)
         val d = panel(Panel.JourneyDetail(luogo, viaggio())) as Panel.JourneyDetail

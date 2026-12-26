@@ -91,6 +91,9 @@ internal fun MapBottomPanels(
     avvisiDiLinea: SheetAlerts.View,
     avvisiDiCorsa: SheetAlerts.View,
     avvisiDiViaggio: SheetAlerts.View,
+    /** La mappa e' abbastanza vicina da indicare un punto preciso. */
+    pickCloseEnough: Boolean,
+    onPickHere: () -> Unit,
     whyRow: NextDeparture?,
     whyAt: Long,
     whyOrigin: Rect?,
@@ -133,6 +136,8 @@ internal fun MapBottomPanels(
         },
         label = "panelBottomPad",
     )
+
+    val accountSave = rememberAccountSave(app, scope, notifications)
 
     // "Perche' questo numero", dichiarato qui e disegnato alla radice: si
     // apre SUL numero toccato, non al centro dello schermo.
@@ -189,6 +194,7 @@ internal fun MapBottomPanels(
                     is Panel.TripMini, is Panel.TripFull -> "Corsa"
                     is Panel.Place -> p.ref.name.ifEmpty { "Luogo" }
                     Panel.Nearby -> "Qui intorno"
+                    Panel.PickPoint -> "Scegli il punto"
                     is Panel.Journeys -> "Come arrivare a ${p.to.name}"
                     is Panel.JourneyDetail -> "Il viaggio per ${p.to.name}"
                 },
@@ -202,7 +208,7 @@ internal fun MapBottomPanels(
                 // L'esteso si RIDUCE nel mini e il mini TORNA tab bar:
                 // rimbalzo sul posto piu' trasformazione, mai lo
                 // scivola-via-e-riappari segnalato come "roba strana".
-                transformOnDismiss = p !is Panel.Stop && p !is Panel.Place,
+                transformOnDismiss = p !is Panel.Stop && p !is Panel.Place && p !is Panel.PickPoint,
                 onDragExpand = when (p) {
                     is Panel.RouteMini -> ({ onSetPanel(Panel.RouteFull(p.routeIndex)) })
                     is Panel.TripMini -> ({ onSetPanel(Panel.TripFull(p.ref)) })
@@ -249,6 +255,7 @@ internal fun MapBottomPanels(
                             is Panel.TripFull -> "tfull-${state.ref.vehKey}"
                             is Panel.Place -> "place-${state.ref.lat}-${state.ref.lon}"
                             is Panel.Nearby -> "nearby"
+                            is Panel.PickPoint -> "pick"
                             is Panel.Journeys -> "journeys-${state.to.lat}"
                             is Panel.JourneyDetail -> "jdetail-${state.key}"
                         }
@@ -520,10 +527,21 @@ internal fun MapBottomPanels(
                             )
                         }
 
+                        is Panel.PickPoint -> PickPointContent(
+                            closeEnough = pickCloseEnough,
+                            onSaveHere = onPickHere,
+                            onDismiss = onExitRouteMode,
+                            onMyLocation = controller.lastLocation()?.let { (lat, lon) ->
+                                { controller.flyTo(lat, lon, 16.5) }
+                            },
+                        )
+
                         is Panel.Place -> Column {
                             PlacePanelContent(
                                 ref = state.ref,
                                 backdrop = backdrop,
+                                startSaving = state.save,
+                                accountSave = accountSave?.option,
                                 onEditing = onPlaceEditingChange,
                                 onDismiss = onExitRouteMode,
                                 onGo = { onGoToPlace(state.ref) },
@@ -538,6 +556,7 @@ internal fun MapBottomPanels(
                                 onSave = save@{ label ->
                                     val result = app.savedPlaces.add(label, state.ref.lat, state.ref.lon)
                                     if (!result.savedOrWarn(scope, notifications)) return@save false
+                                    accountSave?.saveIfChosen(label, state.ref)
                                     val id = app.savedPlaces.load()
                                         .firstOrNull { it.label.equals(label.trim(), true) }?.id
                                     onSetPanel(

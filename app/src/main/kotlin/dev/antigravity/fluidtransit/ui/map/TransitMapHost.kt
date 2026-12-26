@@ -98,6 +98,11 @@ class TransitMapController(private val context: Context) {
     fun cameraCenter(): Pair<Double, Double>? =
         map?.cameraPosition?.target?.let { it.latitude to it.longitude }
 
+    /** Che punto della mappa c'e' sotto un pixel. Null senza mappa. */
+    fun pointAt(xPx: Int, yPx: Int): Pair<Double, Double>? =
+        map?.projection?.fromScreenLocation(android.graphics.PointF(xPx.toFloat(), yPx.toFloat()))
+            ?.let { it.latitude to it.longitude }
+
     /**
      * Quanto logo e attribuzione MapLibre devono alzarsi da fondo schermo
      * per non finire sotto la tab bar. In pixel, dalla UI che conosce i dp.

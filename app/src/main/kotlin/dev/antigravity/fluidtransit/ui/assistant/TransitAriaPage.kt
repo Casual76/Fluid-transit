@@ -109,7 +109,8 @@ internal fun buildTransitAriaPage(
     }
 
     return when (panel) {
-        null -> null
+        // Un punto non ancora scelto non e' una pagina da raccontare: ci sono solo coordinate.
+        null, Panel.PickPoint -> null
 
         is Panel.Stop -> {
             val stopName = scrubText(panel.tap.name.ifBlank { stopBoard?.stopName.orEmpty() })

@@ -20,6 +20,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -65,6 +67,7 @@ import dev.antigravity.fluidtransit.data.routines.saveAndSchedule
 import dev.antigravity.fluidtransit.data.store.SaveResult
 import dev.antigravity.fluidtransit.routing.Raptor
 import dev.antigravity.fluidtransit.ui.common.savedOrWarn
+import dev.antigravity.fluidtransit.ui.map.AccountSaveOption
 import dev.antigravity.fluidtransit.ui.map.BottomGlassPanel
 import dev.antigravity.fluidtransit.ui.map.CategoryChipsRow
 import dev.antigravity.fluidtransit.ui.map.CategoryFilter
@@ -73,6 +76,7 @@ import dev.antigravity.fluidtransit.ui.map.JourneyDetailContent
 import dev.antigravity.fluidtransit.ui.map.MapCatalog
 import dev.antigravity.fluidtransit.ui.map.MapControlsGroup
 import dev.antigravity.fluidtransit.ui.map.MapTimeDialog
+import dev.antigravity.fluidtransit.ui.map.PickPointContent
 import dev.antigravity.fluidtransit.ui.map.PlacePanelContent
 import dev.antigravity.fluidtransit.ui.map.PlaceRef
 import dev.antigravity.fluidtransit.ui.map.RoutineForm
@@ -246,6 +250,95 @@ class Fase2MapAndR35Test {
         compose.onNodeWithContentDescription("Salva").performClick()
         compose.waitForIdle()
         assertEquals("Palestra", savedLabel)
+    }
+
+    @Test
+    fun `Salva qui apre subito il nome, e l'interruttore dell'account sta sopra`() {
+        var acceso by mutableStateOf(false)
+        val salvati = mutableListOf<Pair<String, Boolean>>()
+        compose.setContent {
+            FluidTransitTheme(settings = EngineSettings(themeMode = ThemeMode.LIGHT), systemBars = false) {
+                val backdrop = rememberGlassBackdrop()
+                Column(Modifier.fillMaxWidth()) {
+                    PlacePanelContent(
+                        ref = PlaceRef("Punto sulla mappa", "", 43.77310, 11.25560),
+                        backdrop = backdrop,
+                        onDismiss = {},
+                        onGo = {},
+                        startSaving = true,
+                        accountSave = AccountSaveOption(acceso, "Pampa Store ti chiede il permesso") { acceso = it },
+                        onSave = {
+                            salvati += it to acceso
+                            true
+                        },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Portami qui").assertDoesNotExist()
+        val interruttore = compose.onNodeWithContentDescription("Anche nell'Account Pampa", substring = true)
+        interruttore.assertIsOff()
+        val nomi = compose.onNodeWithText("Casa").fetchSemanticsNode().boundsInRoot
+        assertTrue(interruttore.fetchSemanticsNode().boundsInRoot.bottom <= nomi.top)
+        interruttore.performClick()
+        interruttore.assertIsOn()
+        compose.onNodeWithText("Casa").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("Casa" to true), salvati)
+        // Salvato, il modulo si chiude.
+        compose.onNodeWithText("Portami qui").assertIsDisplayed()
+    }
+
+    @Test
+    fun `col testo grande su una finestra bassa il modulo scorre fino a Salva`() {
+        // Visto disegnandolo: al campo del nome non restava un pixel e l'app si chiudeva
+        // (FluidTextField chiede un'altezza minima piu' grande della massima).
+        val salvati = mutableListOf<String>()
+        compose.setContent {
+            val base = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(base.density, fontScale = 2f)) {
+                FluidTransitTheme(settings = EngineSettings(themeMode = ThemeMode.LIGHT), systemBars = false) {
+                    val backdrop = rememberGlassBackdrop()
+                    Column(Modifier.fillMaxWidth().height(230.dp)) {
+                        PlacePanelContent(
+                            ref = PlaceRef("Punto sulla mappa", "", 43.77310, 11.25560),
+                            backdrop = backdrop,
+                            onDismiss = {},
+                            onGo = {},
+                            startSaving = true,
+                            accountSave = AccountSaveOption(false, "Pampa Store ti chiede il permesso") {},
+                            onSave = {
+                                salvati += it
+                                true
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("Oppure un nome tuo…").performScrollTo().performTextInput("Cancello")
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Salva").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("Cancello"), salvati)
+    }
+
+    @Test
+    fun `da lontano un punto non si salva, e il pannello dice perche'`() {
+        var vicino by mutableStateOf(false)
+        var salvato = 0
+        compose.setContent {
+            FluidTransitTheme(settings = EngineSettings(themeMode = ThemeMode.LIGHT), systemBars = false) {
+                PickPointContent(closeEnough = vicino, onSaveHere = { salvato++ }, onDismiss = {})
+            }
+        }
+        compose.onNodeWithText("Avvicina la mappa fino alle strade").assertIsDisplayed()
+        compose.onNodeWithText("Salva qui").performClick()
+        assertEquals(0, salvato)
+        compose.onNodeWithText("Dove sono").assertDoesNotExist()
+        compose.runOnIdle { vicino = true }
+        compose.onNodeWithText("Salva qui").performClick()
+        compose.runOnIdle { assertEquals(1, salvato) }
     }
 
     private fun viaggio(legs: List<UiLeg> = emptyList(), corsa: String = "17") = UiJourney(

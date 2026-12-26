@@ -1,5 +1,7 @@
 package dev.antigravity.fluidtransit.ui.favorites
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Column
@@ -20,6 +22,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.fluidengine.account.AccountSections
+import dev.antigravity.fluidengine.account.PlacesAccess
 import dev.antigravity.fluidengine.map.FluidGeoFormat
 import dev.antigravity.fluidengine.map.FluidGeoPoint
 import dev.antigravity.fluidengine.map.FluidMapPostcard
@@ -35,7 +38,9 @@ import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidNotificationHostState
 import dev.antigravity.fluidengine.ui.fluid.fluidColumns
 import dev.antigravity.fluidengine.ui.fluid.fluidFormatLocale
+import dev.antigravity.fluidengine.ui.fluid.icons.Add
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.Home
 import dev.antigravity.fluidengine.ui.fluid.icons.LocationOn
 import dev.antigravity.fluidengine.ui.fluid.icons.Star
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidScreenMetrics
@@ -71,6 +76,11 @@ fun FavoritesTab(
     val favVersion by app.favorites.version.collectAsStateWithLifecycle()
     val placesVersion by app.savedPlaces.version.collectAsStateWithLifecycle()
     val sharedPlaces by app.sharedPlaces.places.collectAsStateWithLifecycle()
+    val placesAccess by app.sharedPlaces.access.collectAsStateWithLifecycle()
+    val showAccount by app.accountGateway.accountVisible.collectAsStateWithLifecycle()
+    val placesConsent = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { app.sharedPlaces.refreshAccessAsync() }
     val syncStatus by app.syncCoordinator.syncStatus.collectAsStateWithLifecycle()
     val places = remember(placesVersion, sharedPlaces) {
         mergePlacesWithShared(app.savedPlaces.load(), sharedPlaces)
@@ -170,100 +180,125 @@ fun FavoritesTab(
                     style = FluidButtonStyle.Filled,
                     grip = FluidPressGrip.YieldsToScroll,
                 )
+                Spacer(Modifier.height(10.dp))
+                FluidButton(
+                    text = "Aggiungi un posto",
+                    onClick = { onOpenOnMap(MapIntent.PickPoint) },
+                    style = FluidButtonStyle.Tinted,
+                    grip = FluidPressGrip.YieldsToScroll,
+                )
             }
             return@FluidScreen
         }
 
         val sections = buildList {
-            if (places.isNotEmpty()) {
-                add(
-                    FluidColumnSection(key = "places") {
-                        val formatLocale = fluidFormatLocale()
-                        Column {
-                            FluidSectionTitle(eyebrow = "Posti", title = "I tuoi posti")
-                            Spacer(Modifier.height(10.dp))
-                            FluidListGroup(glass = true) {
-                                for ((i, p) in places.withIndex()) {
-                                    if (i > 0) FluidListDivider()
-                                    val point = remember(p.lat, p.lon) {
-                                        runCatching { FluidGeoPoint(p.lat, p.lon) }.getOrNull()
-                                    }
-                                    val coords = remember(point, formatLocale) {
-                                        point?.let { FluidGeoFormat.display(it, formatLocale) }
-                                    }
-                                    val rowSubtitle = if (p.fromAccount) {
-                                        listOfNotNull(p.address ?: coords, "Da Account Pampa").joinToString(" · ")
-                                    } else {
-                                        coords ?: "Portami qui dalla mappa"
-                                    }
-                                    val openPlaceIntent = MapIntent.Place(
-                                        name = p.label,
-                                        lat = p.lat,
-                                        lon = p.lon,
-                                        savedId = if (p.fromAccount) null else p.id,
-                                        isPersonal = true,
-                                    )
-                                    FluidListRow(
-                                        title = p.label,
-                                        subtitle = rowSubtitle,
-                                        leading = {
-                                            Icon(
-                                                imageVector = FluidIcons.LocationOn,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                            )
-                                        },
-                                        onClick = { onOpenOnMap(openPlaceIntent) },
-                                        contextActions = {
-                                            if (p.fromAccount) {
-                                                listOf(
-                                                    FluidContextAction(
-                                                        label = "Gestisci in Pampa Store",
-                                                        onClick = {
-                                                            app.accountGateway.storeIntent(AccountSections.PLACES)
-                                                                ?.let { runCatching { context.startActivity(it) } }
-                                                        },
-                                                    ),
-                                                )
-                                            } else {
-                                                val localEntry = SavedPlaces.Entry(p.id, p.label, p.lat, p.lon)
-                                                listOf(
-                                                    FluidContextAction(
-                                                        label = "Rimuovi",
-                                                        destructive = true,
-                                                        onClick = {
-                                                            app.savedPlaces.remove(p.id).offerUndo(
-                                                                scope, notifications,
-                                                                title = "Posto rimosso",
-                                                                message = p.label,
-                                                                group = "favorites-undo",
-                                                            ) { app.savedPlaces.restore(localEntry) }
-                                                        },
-                                                    ),
-                                                )
-                                            }
-                                        },
-                                    )
-                                    // Cartolina statica (:engine-map): fotografia ferma su cache disco e
-                                    // memoria, zero MapView viva nello scorrimento dei Preferiti (D-02).
-                                    if (point != null) {
-                                        FluidMapPostcard(
-                                            point = point,
-                                            title = p.label,
-                                            zoom = 15.0,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
-                                                .height(108.dp),
-                                            onClick = { onOpenOnMap(openPlaceIntent) },
+            // Sempre, anche senza posti: e' qui che si cerca come aggiungerne uno.
+            add(
+                FluidColumnSection(key = "places") {
+                    val formatLocale = fluidFormatLocale()
+                    Column {
+                        FluidSectionTitle(eyebrow = "Posti", title = "I tuoi posti")
+                        Spacer(Modifier.height(10.dp))
+                        FluidListGroup(glass = true) {
+                            for ((i, p) in places.withIndex()) {
+                                if (i > 0) FluidListDivider()
+                                val point = remember(p.lat, p.lon) {
+                                    runCatching { FluidGeoPoint(p.lat, p.lon) }.getOrNull()
+                                }
+                                val coords = remember(point, formatLocale) {
+                                    point?.let { FluidGeoFormat.display(it, formatLocale) }
+                                }
+                                val rowSubtitle = if (p.fromAccount) {
+                                    listOfNotNull(p.address ?: coords, "Da Account Pampa").joinToString(" · ")
+                                } else {
+                                    coords ?: "Portami qui dalla mappa"
+                                }
+                                val openPlaceIntent = MapIntent.Place(
+                                    name = p.label,
+                                    lat = p.lat,
+                                    lon = p.lon,
+                                    savedId = if (p.fromAccount) null else p.id,
+                                    isPersonal = true,
+                                )
+                                FluidListRow(
+                                    title = p.label,
+                                    subtitle = rowSubtitle,
+                                    leading = {
+                                        Icon(
+                                            imageVector = FluidIcons.LocationOn,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
                                         )
-                                    }
+                                    },
+                                    onClick = { onOpenOnMap(openPlaceIntent) },
+                                    contextActions = {
+                                        if (p.fromAccount) {
+                                            listOf(
+                                                FluidContextAction(
+                                                    label = "Gestisci in Pampa Store",
+                                                    onClick = {
+                                                        app.accountGateway.storeIntent(AccountSections.PLACES)
+                                                            ?.let { runCatching { context.startActivity(it) } }
+                                                    },
+                                                ),
+                                            )
+                                        } else {
+                                            val localEntry = SavedPlaces.Entry(p.id, p.label, p.lat, p.lon)
+                                            listOf(
+                                                FluidContextAction(
+                                                    label = "Rimuovi",
+                                                    destructive = true,
+                                                    onClick = {
+                                                        app.savedPlaces.remove(p.id).offerUndo(
+                                                            scope, notifications,
+                                                            title = "Posto rimosso",
+                                                            message = p.label,
+                                                            group = "favorites-undo",
+                                                        ) { app.savedPlaces.restore(localEntry) }
+                                                    },
+                                                ),
+                                            )
+                                        }
+                                    },
+                                )
+                                // Cartolina statica (:engine-map): fotografia ferma su cache disco e
+                                // memoria, zero MapView viva nello scorrimento dei Preferiti (D-02).
+                                if (point != null) {
+                                    FluidMapPostcard(
+                                        point = point,
+                                        title = p.label,
+                                        zoom = 15.0,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
+                                            .height(108.dp),
+                                        onClick = { onOpenOnMap(openPlaceIntent) },
+                                    )
                                 }
                             }
+                            if (places.isNotEmpty()) FluidListDivider()
+                            FluidListRow(
+                                title = "Aggiungi un posto",
+                                subtitle = "Un punto sulla mappa, anche senza indirizzo",
+                                leading = { Icon(FluidIcons.Add, contentDescription = null) },
+                                onClick = { onOpenOnMap(MapIntent.PickPoint) },
+                            )
+                            if (showAccount && placesAccess == PlacesAccess.NOT_ASKED) {
+                                FluidListDivider()
+                                FluidListRow(
+                                    title = "Mostra i luoghi dell'Account Pampa",
+                                    subtitle = "Qui, nella ricerca e sulla mappa",
+                                    leading = { Icon(FluidIcons.Home, contentDescription = null) },
+                                    onClick = {
+                                        app.sharedPlaces.requestIntent()
+                                            ?.let { runCatching { placesConsent.launch(it) } }
+                                    },
+                                )
+                            }
                         }
-                    },
-                )
-            }
+                    }
+                },
+            )
 
             if (stops.isNotEmpty()) {
                 add(

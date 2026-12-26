@@ -15,7 +15,11 @@ internal sealed interface Panel {
     class RouteFull(val routeIndex: Int) : Panel
     class TripMini(val ref: TripRef) : Panel
     class TripFull(val ref: TripRef) : Panel
-    class Place(val ref: PlaceRef) : Panel
+    /** [save]: la scheda si apre gia' sul modulo del nome. Non si salva: dopo una ricreazione si riparte dalla scheda. */
+    class Place(val ref: PlaceRef, val save: Boolean = false) : Panel
+
+    /** Si sceglie un punto muovendo la mappa sotto un segno fermo. */
+    data object PickPoint : Panel
     data object Nearby : Panel
     class Journeys(val to: PlaceRef) : Panel
     class JourneyDetail(val to: PlaceRef, val key: String, val journey: UiJourney? = null) : Panel {
@@ -139,6 +143,7 @@ internal val PanelSaver = listSaver<Panel?, Any>(
             is Panel.TripFull -> listOf("tfull") + tripOut(p.ref)
             is Panel.Place -> listOf("place") + placeOut(p.ref)
             Panel.Nearby -> listOf("nearby")
+            Panel.PickPoint -> listOf("pick")
             is Panel.Journeys -> listOf("journeys") + placeOut(p.to)
             is Panel.JourneyDetail -> listOf("jdetail", p.key) + placeOut(p.to)
         }
@@ -152,6 +157,7 @@ internal val PanelSaver = listSaver<Panel?, Any>(
             "tfull" -> Panel.TripFull(tripIn(l, 1))
             "place" -> Panel.Place(placeIn(l, 1))
             "nearby" -> Panel.Nearby
+            "pick" -> Panel.PickPoint
             "journeys" -> Panel.Journeys(placeIn(l, 1))
             // Il vecchio indice non dice quale viaggio fosse stato scelto.
             "jdetail" -> (l[1] as? String)?.let { Panel.JourneyDetail(placeIn(l, 2), it) }

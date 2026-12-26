@@ -41,7 +41,7 @@ internal fun panelAfterSwap(
     findRoute: (Long) -> Int,
 ): PanelFate = when (panel) {
     null -> PanelFate.Keep
-    is Panel.Stop, is Panel.Place, Panel.Nearby, is Panel.Journeys -> PanelFate.Keep
+    is Panel.Stop, is Panel.Place, Panel.Nearby, Panel.PickPoint, is Panel.Journeys -> PanelFate.Keep
     is Panel.TripMini -> PanelFate.Replace(Panel.TripMini(reresolve(panel.ref, findTrip, findRoute)))
     is Panel.TripFull -> PanelFate.Replace(Panel.TripFull(reresolve(panel.ref, findTrip, findRoute)))
     is Panel.RouteMini, is Panel.RouteFull -> PanelFate.Drop

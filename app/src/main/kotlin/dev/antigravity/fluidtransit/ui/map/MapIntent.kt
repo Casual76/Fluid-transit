@@ -18,6 +18,9 @@ sealed interface MapIntent {
      */
     data object Home : MapIntent
 
+    /** Scegli un punto muovendo la mappa, e salvalo: "Aggiungi un posto" dei Preferiti. */
+    data object PickPoint : MapIntent
+
     /** Libera il posto alla carta anche se la mappa e' gia' davanti. */
     data object Nav : MapIntent
 

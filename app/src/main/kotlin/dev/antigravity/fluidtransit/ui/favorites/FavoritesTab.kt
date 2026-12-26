@@ -312,14 +312,14 @@ fun FavoritesTab(
                                                 ).short
                                             board == null || board.computedAtEpoch == 0L -> "Leggo gli orari…"
                                             board.rows.isEmpty() ->
-                                                DepartureText.empty(DepartureText.trouble(board))
+                                                DepartureText.empty(board)
                                                     .let { "${it.title} · ${it.short}" }
                                             // I passaggi veri stanno nelle righe qui
                                             // sotto, con la pastiglia della linea, i
                                             // minuti grandi e la loro provenienza: qui
                                             // sopra non serve ripeterla una seconda
                                             // volta per tutta la fermata.
-                                            else -> ""
+                                            else -> DepartureText.warning(board)?.title.orEmpty()
                                         },
                                         leading = {
                                             Icon(

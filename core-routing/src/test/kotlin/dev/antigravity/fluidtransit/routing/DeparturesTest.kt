@@ -2,6 +2,7 @@ package dev.antigravity.fluidtransit.routing
 
 import java.io.File
 import java.time.Instant
+import java.time.LocalDate
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -428,6 +429,26 @@ class DeparturesTest {
             val fuori = Departures.build(r, stopIndex = 0, now = dopo)
             assertTrue(fuori.outsideValidity, "questo giorno non e' coperto")
             assertTrue(fuori.rows.isEmpty())
+        }
+    }
+
+    @Test
+    fun `alle 23 e 30 del 12 avverte del limite e conserva la notturna anche il 13`() {
+        val last = LocalDate.of(2027, 1, 12)
+        val start = last.minusDays(TestBundle.dayCount - 1L)
+        BundleReader(TestBundle.write(tmp, feedStart = start)).use { r ->
+            val now = last.atTime(23, 30).atZone(Ftb.ROME).toInstant()
+            val empty = Departures.build(r, 3, now)
+            assertTrue(empty.outsideValidity)
+            assertEquals(ServiceDays.Extent.PARTIAL, empty.coverage?.extent)
+            assertEquals("Orari disponibili fino al 12 gennaio", DepartureText.empty(empty).title)
+            val board = Departures.merged(r, listOf(0, 1), now)
+            assertEquals("01:30", Times.hhmm(board.rows.single().scheduledEpoch))
+            assertTrue(DepartureText.boardSource(board).contains("12 gennaio"))
+            val after = Departures.build(r, 0, now.plusSeconds(3600))
+            assertEquals(ServiceDays.Extent.NONE, after.coverage?.extent)
+            assertEquals(1, after.rows.size)
+            assertTrue(!Departures.build(r, 0, now.minusSeconds(7200)).outsideValidity)
         }
     }
 

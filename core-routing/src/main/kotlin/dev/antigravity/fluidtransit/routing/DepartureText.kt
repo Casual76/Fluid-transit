@@ -579,7 +579,8 @@ object DepartureText {
      * "Prossimi passaggi · dal bus" ha senso solo se almeno una riga viene dal
      * feed; altrimenti promette una cosa che non c'e'.
      */
-    fun boardSource(board: DepartureBoard): String = boardSource(board.rows)
+    fun boardSource(board: DepartureBoard): String =
+        listOfNotNull(boardSource(board.rows), warning(board)?.title).joinToString(" · ")
 
     /**
      * La stessa cosa, sulle righe che si vedono davvero.
@@ -715,7 +716,38 @@ object DepartureText {
      * [detail] e' la frase intera, per una schermata; [short] e' la riga
      * corta del widget, che ha lo spazio di un sottotitolo.
      */
-    class Empty(val title: String, val detail: String, val short: String)
+    class Empty(val title: String, val detail: String, val short: String) {
+        val message: String get() = "$title. $detail"
+    }
+
+    const val INCOMPLETE_TIMETABLE = "Orari incompleti"
+
+    /** La stessa avvertenza vale anche quando abbiamo trovato qualche corsa. */
+    fun warning(coverage: ServiceDays.Coverage): Empty? {
+        if (coverage.extent == ServiceDays.Extent.FULL) return null
+        val first = Times.dateLabel(coverage.feedStart, coverage.from, relative = false)
+        val last = Times.dateLabel(coverage.feedEnd, coverage.from, relative = false)
+        val limit = when {
+            coverage.from >= coverage.feedStart -> "fino al $last"
+            coverage.to <= coverage.feedEnd -> "dal $first"
+            else -> "dal $first al $last"
+        }
+        return Empty(
+            "Orari disponibili $limit",
+            if (coverage.extent == ServiceDays.Extent.PARTIAL) {
+                "Gli orari coprono solo una parte della fascia richiesta."
+            } else {
+                "Mancano gli orari per il giorno richiesto."
+            },
+            INCOMPLETE_TIMETABLE.lowercase(),
+        )
+    }
+
+    fun warning(board: DepartureBoard): Empty? =
+        board.coverage?.let { warning(it) } ?: if (board.outsideValidity) empty(Trouble.ORARI_SCADUTI) else null
+
+    fun empty(board: DepartureBoard, oneStop: Boolean = true): Empty =
+        warning(board) ?: empty(trouble(board), oneStop)
 
     /**
      * @param oneStop se il tabellone e' di una fermata sola. Cambia solo il

@@ -68,8 +68,8 @@ object OriginText {
      */
     const val NO_JOURNEY_TITLE = "Nessun viaggio trovato"
 
-    fun noJourneyDetail(fromMapCenter: Boolean): String =
-        if (fromMapCenter) {
+    fun noJourneyDetail(fromMapCenter: Boolean, warning: DepartureText.Empty? = null): String =
+        warning?.detail ?: if (fromMapCenter) {
             "Stai partendo dal centro della mappa, non da dove sei: da lì il bus " +
                 "potrebbe non passare. Scegli da dove parti, usa la tua posizione, " +
                 "oppure prova a cambiare orario."

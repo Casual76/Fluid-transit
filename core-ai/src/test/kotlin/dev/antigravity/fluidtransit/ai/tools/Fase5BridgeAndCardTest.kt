@@ -133,8 +133,8 @@ class Fase5BridgeAndCardTest {
         override fun starredStops(): List<StarredStop> = starredStopsList
         override fun starredRoutes(): List<StarredRoute> = starredRoutesList
         override fun routines(): List<RoutineInfo> = routinesList
-        override fun dataStatus(): String = "Orari aggiornati, live attivo (proxy, 15 s fa)"
-        override suspend fun refreshData(): String = refreshResponse
+        override fun dataStatus(nowEpoch: Long): String = "Orari aggiornati, live attivo (proxy, 15 s fa)"
+        override suspend fun refreshData(nowEpoch: Long): String = refreshResponse
     }
 
     private fun ctx(

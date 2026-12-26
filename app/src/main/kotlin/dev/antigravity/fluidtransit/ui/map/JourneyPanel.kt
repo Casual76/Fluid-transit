@@ -267,6 +267,7 @@ fun JourneysContent(
      * altrimenti una lista di due righe sembra la risposta finita.
      */
     searching: Boolean = false,
+    warning: dev.antigravity.fluidtransit.routing.DepartureText.Empty? = null,
     /** Partenza e arrivo sono lo stesso posto: non c'e' niente da calcolare. */
     samePlace: Boolean = false,
     /**
@@ -304,7 +305,9 @@ fun JourneysContent(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = fromLabel,
+                text = if (!journeys.isNullOrEmpty() && !failed && !samePlace && warning != null) {
+                    "$fromLabel · ${warning.title}"
+                } else fromLabel,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -376,8 +379,8 @@ fun JourneysContent(
 
         journeys.isEmpty() -> {
             FluidEmptyState(
-                title = dev.antigravity.fluidtransit.routing.OriginText.NO_JOURNEY_TITLE,
-                detail = dev.antigravity.fluidtransit.routing.OriginText.noJourneyDetail(fromMapCenter),
+                title = warning?.title ?: dev.antigravity.fluidtransit.routing.OriginText.NO_JOURNEY_TITLE,
+                detail = dev.antigravity.fluidtransit.routing.OriginText.noJourneyDetail(fromMapCenter, warning),
                 modifier = Modifier.padding(horizontal = 20.dp),
             )
             UseLocationButton(onUseLocation, backdrop)

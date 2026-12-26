@@ -77,6 +77,7 @@ internal fun MapBottomPanels(
     resolvedAtSec: Long,
     nearbyBoard: DepartureBoard,
     journeys: List<UiJourney>?,
+    journeyWarning: dev.antigravity.fluidtransit.routing.DepartureText.Empty?,
     journeysFailed: Boolean,
     journeysSearching: Boolean,
     journeyOrigin: Pair<Double, Double>?,
@@ -557,6 +558,7 @@ internal fun MapBottomPanels(
                             JourneysContent(
                                 toName = state.to.name,
                                 journeys = journeys,
+                                warning = journeyWarning,
                                 failed = journeysFailed,
                                 searching = journeysSearching,
                                 samePlace = journeyOrigin?.let { (lat, lon) ->

@@ -1572,6 +1572,7 @@ fun MapScreen(
         is Panel.JourneyDetail -> p.to
         else -> null
     }
+    var journeyWarning by remember { mutableStateOf<dev.antigravity.fluidtransit.routing.DepartureText.Empty?>(null) }
     // Il calcolo e' fallito, che e' diverso da "non c'e' niente".
     var journeysFailed by remember { mutableStateOf(false) }
     /** Il calcolo sta ancora andando: la lista che si vede e' parziale. */
@@ -1635,6 +1636,15 @@ fun MapScreen(
         val stessaDomanda = firma == journeysSig && value != null
         journeysSig = firma
         journeysCalcAtMs = System.currentTimeMillis()
+        val now = Instant.ofEpochMilli(journeysCalcAtMs)
+        val requested = Instant.ofEpochSecond(journeyTimeEpoch)
+        journeyWarning = dev.antigravity.fluidtransit.routing.DepartureText.warning(
+            dev.antigravity.fluidtransit.routing.ServiceDays.journeyCoverage(
+                reader, now,
+                departAt = requested.takeIf { journeyTimeMode == "depart" },
+                arriveBy = requested.takeIf { journeyTimeMode == "arrive" },
+            ),
+        )
         journeysHadLive = rtDelays != null || rtPredictions != null
         journeysLiveSig = rtDelays?.generatedAt to rtPredictions
         if (!stessaDomanda) value = null
@@ -1655,7 +1665,7 @@ fun MapScreen(
             // fermata per fermata invecchiano da se'.
             if (fresco) rtNow?.delayByTrip ?: emptyMap() else emptyMap(),
             if (fresco) rtNow?.canceledTrips ?: app.canceledTrips.value else emptySet(),
-            java.time.Instant.now().epochSecond,
+            now.epochSecond,
             // Le stesse previsioni che usa il tabellone della fermata.
             //
             // Senza, il motore applicava a tutta la corsa il primo
@@ -1707,20 +1717,20 @@ fun MapScreen(
                 // parziali sarebbero i viaggi piu' lontani dall'ora chiesta,
                 // cioe' la lista si riempirebbe dalla parte sbagliata.
                 "arrive" -> raptor.planArriveBy(
-                    fromPlace, toPlace, Instant.ofEpochSecond(journeyTimeEpoch), liveData,
+                    fromPlace, toPlace, requested, liveData,
                     // Mai un bus gia' partito.
-                    notBefore = Instant.now(),
+                    notBefore = now,
                     shouldStop = abbandonato,
                 )
 
                 "depart" -> raptor.plan(
-                    fromPlace, toPlace, Instant.ofEpochSecond(journeyTimeEpoch), liveData,
+                    fromPlace, toPlace, requested, liveData,
                     onPartial = if (stessaDomanda) null else { { parziali.trySend(it) } },
                     shouldStop = abbandonato,
                 )
 
                 else -> raptor.plan(
-                    fromPlace, toPlace, Instant.now(), liveData,
+                    fromPlace, toPlace, now, liveData,
                     onPartial = if (stessaDomanda) null else { { parziali.trySend(it) } },
                     shouldStop = abbandonato,
                 )
@@ -2288,6 +2298,7 @@ fun MapScreen(
         routeHashHexForAria,
         tripInfo,
         journeys,
+        journeyWarning,
         journeyFrom,
         originRef?.isPersonal,
         nearbyBoard,
@@ -2308,6 +2319,7 @@ fun MapScreen(
             navDestIsPersonal = navPlan?.destIsPersonal == true,
             nearbyBoard = nearbyBoard,
             savedPlaceLabels = savedPlaceLabelsForAria,
+            journeyWarning = journeyWarning,
         )
     }
     val currentAriaPage by rememberUpdatedState(ariaPage)
@@ -2620,6 +2632,7 @@ fun MapScreen(
             resolvedAtSec = resolvedAtSec,
             nearbyBoard = nearbyBoard,
             journeys = journeys,
+            journeyWarning = journeyWarning,
             journeysFailed = journeysFailed,
             journeysSearching = journeysSearching,
             journeyOrigin = journeyOrigin,

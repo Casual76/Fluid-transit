@@ -240,10 +240,10 @@ interface TransitBridge {
     fun realtimeStatus(): String = "sconosciuto"
 
     /** Lo stato dei dati offline (l'orario scaricato): pronto, in scaricamento, mancante. */
-    fun dataStatus(): String = "sconosciuto"
+    fun dataStatus(nowEpoch: Long): String = "sconosciuto"
 
     /** Riscarica l'orario offline; torna come e' andata, in parole. */
-    suspend fun refreshData(): String = "non disponibile"
+    suspend fun refreshData(nowEpoch: Long): String = "non disponibile"
 
     /** Le routine dell'utente, con l'id per cambiarle. */
     fun routines(): List<RoutineInfo> = emptyList()

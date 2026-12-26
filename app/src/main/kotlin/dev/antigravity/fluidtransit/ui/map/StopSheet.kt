@@ -301,7 +301,7 @@ fun StopPanelContent(
             // stanno con le altre del tabellone, non qui: erano scritte
             // anche in Oggi, quasi uguali ma non uguali.
             val parole = dev.antigravity.fluidtransit.routing.DepartureText
-                .empty(dev.antigravity.fluidtransit.routing.DepartureText.trouble(board))
+                .empty(board)
             FluidEmptyState(
                 title = parole.title,
                 detail = parole.detail,

@@ -828,6 +828,7 @@ internal fun StopWidgetBody(
 ) {
     val board = (esito as? StopBoard.Ready)?.board
     val rows = board?.rows
+    val warning = board?.let { DepartureText.warning(it) }
     val misura = LocalSize.current
     val fontScale = context.resources.configuration.fontScale
     val layout = resolveEngineWidgetLayout(misura, hasFooter = false, fontScale = fontScale)
@@ -842,7 +843,9 @@ internal fun StopWidgetBody(
         onClick = onSurfaceClick,
     ) {
         EngineWidgetHeader(
-            title = stopName.ifEmpty { "Fluid Transit" },
+            title = if (layout.compact && !rows.isNullOrEmpty() && warning != null) {
+                "${warning.short} · $stopName"
+            } else stopName.ifEmpty { "Fluid Transit" },
             palette = palette,
             layout = layout,
             subtitle = when {
@@ -863,7 +866,7 @@ internal fun StopWidgetBody(
                 // piu': un widget disegnato alle sette resta li' a
                 // mostrare le sette fino a quando il sistema decide
                 // di ridisegnarlo, e niente lo dice.
-                else -> "Aggiornato alle " + Times.hhmm(board.computedAtEpoch)
+                else -> warning?.title ?: ("Aggiornato alle " + Times.hhmm(board.computedAtEpoch))
             },
             // Sul widget piccolo il kit nasconde il sottotitolo, e con
             // lui l'unica cosa che diceva di quando sono i numeri:
@@ -897,7 +900,8 @@ internal fun StopWidgetBody(
                             else -> DepartureText.Trouble.ORARI_NON_PRONTI
                         }
                     }
-                    val parole = DepartureText.emptyOnWidget(guaio, canReconfigure = canReconfigure)
+                    val parole = warning
+                        ?: DepartureText.emptyOnWidget(guaio, canReconfigure = canReconfigure)
                     EngineWidgetRow(
                         title = parole.title,
                         subtitle = parole.short,

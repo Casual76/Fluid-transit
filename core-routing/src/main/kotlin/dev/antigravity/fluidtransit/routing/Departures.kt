@@ -145,21 +145,12 @@ class DepartureBoard(
     val stopName: String,
     val computedAtEpoch: Long,
     val rows: List<NextDeparture>,
-    /**
-     * Oggi non e' dentro la validita' degli orari che abbiamo.
-     *
-     * Succede quando il bundle e' scaduto: il job notturno non pubblica da
-     * troppo tempo, e gli orari in tasca non coprono piu' questo giorno.
-     * Senza questo campo il tabellone e' semplicemente vuoto, e "nessun
-     * passaggio nelle prossime due ore" e' la spiegazione sbagliata di un
-     * problema che non ha niente a che fare con gli autobus: lo stesso
-     * messaggio che si vede alle tre di notte, quando invece e' vero.
-     *
-     * A settembre 2026 il cancello del job notturno ha bloccato sette notti
-     * di fila un feed sano: venti giorni non sono impensabili.
-     */
-    val outsideValidity: Boolean = false,
+    outsideValidity: Boolean = false,
+    val coverage: ServiceDays.Coverage? = null,
 ) {
+    /** Anche solo una parte della fascia sconosciuta impedisce di dire che non passa niente. */
+    val outsideValidity: Boolean = coverage?.let { it.extent != ServiceDays.Extent.FULL } ?: outsideValidity
+
     companion object {
         fun empty(stopIndex: Int, stopName: String, nowEpoch: Long) =
             DepartureBoard(stopIndex, stopName, nowEpoch, emptyList())
@@ -186,8 +177,6 @@ object Departures {
     ): DepartureBoard {
         val nowEpoch = now.epochSecond
         val name = reader.stopName(stopIndex)
-        val oggi = now.atZone(Ftb.ROME).toLocalDate()
-        val fuoriValidita = oggi.isBefore(reader.feedStart) || oggi.isAfter(reader.feedEnd)
         // Si interroga il lettore [LOOKBACK_SECONDS] indietro, e senza limite.
         //
         // Il lettore taglia sull'orario di TABELLA, prima che i ritardi
@@ -274,7 +263,7 @@ object Departures {
             stopName = name,
             computedAtEpoch = nowEpoch,
             rows = if (rows.size > limit) rows.subList(0, limit).toList() else rows,
-            outsideValidity = fuoriValidita,
+            coverage = ServiceDays.coverage(reader, now, now.plusSeconds(horizonSeconds.toLong())),
         )
     }
 
@@ -301,11 +290,9 @@ object Departures {
     ): DepartureBoard {
         val nowEpoch = now.epochSecond
         val all = ArrayList<NextDeparture>()
-        var fuoriValidita = false
         for (s in stops) {
             val uno = build(reader, s, now, limit, horizonSeconds, live)
             all.addAll(uno.rows)
-            if (uno.outsideValidity) fuoriValidita = true
         }
         val rank = HashMap<Int, Int>(stops.size * 2)
         stops.forEachIndexed { i, s -> rank.putIfAbsent(s, i) }
@@ -316,7 +303,7 @@ object Departures {
             stopName = "",
             computedAtEpoch = nowEpoch,
             rows = if (rows.size > limit) rows.subList(0, limit).toList() else rows,
-            outsideValidity = fuoriValidita,
+            coverage = ServiceDays.coverage(reader, now, now.plusSeconds(horizonSeconds.toLong())),
         )
     }
 

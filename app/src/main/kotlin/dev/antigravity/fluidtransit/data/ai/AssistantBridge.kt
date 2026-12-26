@@ -17,6 +17,8 @@ import dev.antigravity.fluidtransit.data.places.PlacesManager
 import dev.antigravity.fluidtransit.data.routines.Routines
 import dev.antigravity.fluidtransit.routing.BundleReader
 import dev.antigravity.fluidtransit.routing.DelayModel
+import dev.antigravity.fluidtransit.routing.DepartureText
+import dev.antigravity.fluidtransit.routing.ServiceDays
 import dev.antigravity.fluidtransit.routing.LiveAge
 import dev.antigravity.fluidtransit.routing.PlacesSearch
 import dev.antigravity.fluidtransit.routing.Raptor
@@ -34,6 +36,18 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+
+/** Ready dice che il file si apre. La data dice se risponde ancora per oggi. */
+internal fun timetableStatus(reader: BundleReader, nowEpoch: Long, refreshed: Boolean? = null): String {
+    val now = Instant.ofEpochSecond(nowEpoch)
+    val warning = DepartureText.warning(ServiceDays.coverage(reader, now, now))
+    if (warning != null) return if (refreshed == null) warning.message else "non aggiornati: ${warning.message}"
+    return when (refreshed) {
+        null -> "pronto (versione ${reader.buildId})"
+        true -> "aggiornati: versione ${reader.buildId}"
+        false -> "già aggiornati (versione ${reader.buildId})"
+    }
+}
 
 /**
  * Il ponte fra l'assistente e l'app.
@@ -445,8 +459,8 @@ class AssistantBridge(private val app: FluidTransitApp) : TransitBridge {
         return "$source · $age · $counts$error"
     }
 
-    override fun dataStatus(): String = when (val state = app.bundleManager.state.value) {
-        is BundleState.Ready -> "pronto (versione ${state.buildId})"
+    override fun dataStatus(nowEpoch: Long): String = when (val state = app.bundleManager.state.value) {
+        is BundleState.Ready -> timetableStatus(state.reader, nowEpoch)
         is BundleState.Downloading -> "in scaricamento (${(state.progress * 100).toInt()}%)"
         is BundleState.AskMetered -> "in attesa: servono ${state.bytes / 1_000_000} MB su rete a consumo"
         BundleState.WaitingForWifi -> "in attesa del Wi-Fi"
@@ -467,7 +481,7 @@ class AssistantBridge(private val app: FluidTransitApp) : TransitBridge {
      * "pronto (versione vecchia)" mentre il controllo doveva ancora partire,
      * e l'assistente lo riferiva come "fatto".
      */
-    override suspend fun refreshData(): String {
+    override suspend fun refreshData(nowEpoch: Long): String {
         val prima = (app.bundleManager.state.value as? BundleState.Ready)?.buildId
         val finito = app.bundleManager.awaitRetry(REFRESH_WAIT_MS)
         val dopo = app.bundleManager.state.value
@@ -479,10 +493,9 @@ class AssistantBridge(private val app: FluidTransitApp) : TransitBridge {
             offerta is dev.antigravity.fluidtransit.data.bundle.BundleManager.UpdateOffer.Downloading ->
                 "in scaricamento (${(offerta.progress * 100).toInt()}%)"
             !finito -> "controllo avviato, ancora in corso"
-            dopo is BundleState.Ready && prima != null && dopo.buildId != prima ->
-                "aggiornati: versione ${dopo.buildId}"
-            dopo is BundleState.Ready -> "già aggiornati (versione ${dopo.buildId})"
-            else -> dataStatus()
+            dopo is BundleState.Ready ->
+                timetableStatus(dopo.reader, nowEpoch, refreshed = prima != null && dopo.buildId != prima)
+            else -> dataStatus(nowEpoch)
         }
     }
 

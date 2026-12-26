@@ -30,6 +30,31 @@ class RaptorTest {
         tmp.forEach { it.delete() }
     }
 
+    @Test
+    fun `la ricerca a cavallo del 12 e del 13 non nega i bus fuori calendario`() {
+        val last = LocalDate.of(2027, 1, 12)
+        val now = last.atTime(23, 30).atZone(Ftb.ROME).toInstant()
+        val file = TestBundle.write(tmp, feedStart = last.minusDays(TestBundle.dayCount - 1L), patternStops = listOf(0, 3))
+        BundleReader(file).use { r ->
+            val to = Raptor.Place(r.stopLat(3), r.stopLon(3))
+            val raptor = Raptor(r)
+            val ride = raptor.plan(nearA, to, now).first().legs.filterIsInstance<Raptor.Leg.Ride>().single()
+            assertEquals("01:30", Times.hhmm(ride.departure.epochSecond))
+            assertTrue(raptor.plan(nearA, to, now.plusSeconds(8 * 3600)).isEmpty())
+            val depart = ServiceDays.journeyCoverage(r, now)
+            val deadline = now.plusSeconds(3600)
+            val arrive = ServiceDays.journeyCoverage(r, now, arriveBy = deadline)
+            for (window in listOf(depart, arrive)) {
+                assertEquals(ServiceDays.Extent.PARTIAL, window.extent)
+                val warning = DepartureText.warning(window)
+                assertEquals("Orari disponibili fino al 12 gennaio", warning?.title)
+                assertTrue("non ci arriva" !in OriginText.noJourneyDetail(false, warning))
+            }
+            assertEquals(ServiceDays.Extent.NONE, ServiceDays.journeyCoverage(r, now, deadline).extent)
+            assertEquals(ServiceDays.Extent.FULL, ServiceDays.journeyCoverage(r, now.minusSeconds(7200)).extent)
+        }
+    }
+
     private val stopIds = listOf("stopA", "stopB", "stopC", "stopD")
     private val stopLats = listOf(43.000000, 43.004500, 43.009000, 43.050000)
     private val stopLons = listOf(11.000000, 11.000000, 11.000000, 11.050000)

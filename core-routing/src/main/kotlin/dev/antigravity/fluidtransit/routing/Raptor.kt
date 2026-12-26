@@ -183,7 +183,7 @@ class Raptor(private val reader: BundleReader) {
         to: Place,
         departAt: Instant,
         realtime: Realtime = Realtime.NONE,
-        windowSeconds: Int = 2 * 3600,
+        windowSeconds: Int = ServiceDays.DEPART_WINDOW_SECONDS,
         maxJourneys: Int = 5,
         /**
          * Chiamata dopo ogni scansione con i viaggi trovati FINORA, gia'
@@ -290,7 +290,7 @@ class Raptor(private val reader: BundleReader) {
         to: Place,
         arriveBy: Instant,
         realtime: Realtime = Realtime.NONE,
-        windowSeconds: Int = 3 * 3600,
+        windowSeconds: Int = ServiceDays.ARRIVE_WINDOW_SECONDS,
         maxJourneys: Int = 5,
         notBefore: Instant? = null,
         /** Come in [plan]: il calcolo abbandonato esce con una `CancellationException`. */

@@ -48,10 +48,11 @@ class StartNavigationTool : TransitTool {
     override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
         val q = args.str("a") ?: return "errore: manca la destinazione"
         val t = Resolve.target(ctx, q) ?: return Resolve.notFound(ctx, "non trovo \"$q\"")
-        return outcomeText(
-            ctx.actions.perform(AssistantAction.StartNavigation(t.point)),
-            "navigazione avviata verso ${t.point.name}",
-        )
+        val outcome = ctx.actions.perform(AssistantAction.StartNavigation(t.point))
+        if (outcome == ActionOutcome.NO_ITINERARY) {
+            Resolve.journeyWarning(ctx, null, null)?.let { return "non fatto: ${it.message}" }
+        }
+        return outcomeText(outcome, "navigazione avviata verso ${t.point.name}")
     }
 }
 

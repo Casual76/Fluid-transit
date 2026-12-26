@@ -1190,7 +1190,6 @@ fun MapScreen(
                     ref = ref,
                     now = Instant.now(),
                     delaySec = d?.takeIf { !it.noData }?.delaySec,
-                    canceled = d?.canceled == true,
                     live = app.departureBoards.live(),
                 )
             }.getOrNull()
@@ -1660,11 +1659,10 @@ fun MapScreen(
         // pallino live — mentre la notifica aveva calcolato l'uscita coi
         // ritardi. Le previsioni stanno in `live()`, che non dipende dai mezzi.
         val liveData = dev.antigravity.fluidtransit.routing.Raptor.Realtime(
-            // Il numero unico per corsa e le cancellazioni solo se il
-            // pacchetto e' ancora buono (delaysFresh); le previsioni
-            // fermata per fermata invecchiano da se'.
+            // Il ritardo scade in minuti, la cancellazione vale per
+            // tutta l'occorrenza della corsa.
             if (fresco) rtNow?.delayByTrip ?: emptyMap() else emptyMap(),
-            if (fresco) rtNow?.canceledTrips ?: app.canceledTrips.value else emptySet(),
+            rtNow?.canceledTrips ?: app.canceledTrips.value,
             now.epochSecond,
             // Le stesse previsioni che usa il tabellone della fermata.
             //

@@ -121,7 +121,6 @@ class TripInfo(
             ref: TripRef,
             now: Instant,
             delaySec: Int?,
-            canceled: Boolean,
             live: LiveTimes? = null,
         ): TripInfo {
             val shortName = if (ref.routeIndex >= 0) {
@@ -132,7 +131,7 @@ class TripInfo(
             val color = if (ref.routeIndex >= 0) reader.routeDisplayColor(ref.routeIndex) else 0x8A8A93
 
             if (ref.tripIndex < 0) {
-                return TripInfo(ref, shortName, color, "", delaySec, canceled, emptyList(), 0)
+                return TripInfo(ref, shortName, color, "", delaySec, false, emptyList(), 0)
             }
 
             val pattern = reader.tripPattern(ref.tripIndex)
@@ -173,7 +172,7 @@ class TripInfo(
                 // copre, non una previsione che ha dichiarato.
                 val certainty = at?.certainty
                     ?: if (delaySec != null) Certainty.ESTIMATED else null
-                val skipped = live?.skipped(ref.tripIndex, i) == true
+                val skipped = live?.skipped(ref.tripIndex, i, dayStartSec) == true
                 val s = reader.patternStop(pattern, i)
                 stops.add(
                     NextStop(
@@ -196,7 +195,7 @@ class TripInfo(
                 colorRgb = color,
                 headsign = reader.patternDestination(pattern),
                 delaySec = delaySec,
-                canceled = canceled,
+                canceled = live?.canceled(ref.tripIndex, dayStartSec) == true,
                 stops = stops,
                 stopsTotal = n,
                 spreadStops = ripartite,

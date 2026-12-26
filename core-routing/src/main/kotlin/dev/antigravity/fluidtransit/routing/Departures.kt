@@ -79,11 +79,11 @@ interface LiveTimes {
      */
     fun covers(tripIndex: Int): Boolean = true
 
-    /** Il feed dichiara questa corsa cancellata. */
-    fun canceled(tripIndex: Int): Boolean = false
+    /** L'indice da solo e' anche la corsa di domani: serve l'origine del giorno GTFS. */
+    fun canceled(tripIndex: Int, dayStartEpoch: Long): Boolean = false
 
     /** Il feed dichiara che questa fermata viene saltata. */
-    fun skipped(tripIndex: Int, position: Int): Boolean = false
+    fun skipped(tripIndex: Int, position: Int, dayStartEpoch: Long): Boolean = false
 
     /**
      * Il feed sta seguendo questa corsa.
@@ -208,9 +208,10 @@ object Departures {
             // non dice niente su quando passera' QUI: si mostra l'orario di
             // tabella, che e' l'unica cosa onesta che resta.
             val usable = at?.takeIf { it.certainty != Certainty.SERVED }
-            val skipped = live?.skipped(d.tripIndex, d.positionInPattern) ?: false
-            if (skipped) continue
-            val canceled = live?.canceled(d.tripIndex) ?: false
+            val dayStart = scheduled - reader.tripDeparture0(d.tripIndex) -
+                reader.profileOffset(reader.tripProfile(d.tripIndex), d.positionInPattern)
+            if (live?.skipped(d.tripIndex, d.positionInPattern, dayStart) == true) continue
+            val canceled = live?.canceled(d.tripIndex, dayStart) ?: false
             val effective = scheduled + (usable?.delaySeconds ?: 0)
 
             // Il taglio, prima di costruire la riga: con la finestra larga le

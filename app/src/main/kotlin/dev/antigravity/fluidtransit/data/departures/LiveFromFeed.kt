@@ -21,7 +21,9 @@ import dev.antigravity.fluidtransit.routing.LiveTimes
  */
 class LiveFromFeed(
     private val delays: DelayModel,
-    private val canceled: Set<Int>,
+    // Un 304 sulle previsioni puo' lasciare vivo questo ripiego mentre
+    // il pacchetto delle cancellazioni si aggiorna.
+    private val cancellations: () -> Map<Int, Long>,
     private val withVehicle: Set<Int>,
     /**
      * Il timestamp del feed dei mezzi, per far scadere "e' in strada".
@@ -38,9 +40,9 @@ class LiveFromFeed(
     }
 
     override fun covers(tripIndex: Int): Boolean =
-        delays.knows(tripIndex) || tripIndex in canceled || tripIndex in withVehicle
+        delays.knows(tripIndex) || tripIndex in cancellations() || tripIndex in withVehicle
 
-    override fun canceled(tripIndex: Int): Boolean = tripIndex in canceled
+    override fun canceled(tripIndex: Int, dayStartEpoch: Long): Boolean = cancellations()[tripIndex] == dayStartEpoch
 
     /**
      * Le fermate saltate non arrivano fin QUI.
@@ -52,7 +54,7 @@ class LiveFromFeed(
      * basta, e li' dentro l'informazione non c'e'. Per le corse che le
      * previsioni non coprono, quindi, una fermata saltata resta invisibile.
      */
-    override fun skipped(tripIndex: Int, position: Int): Boolean = false
+    override fun skipped(tripIndex: Int, position: Int, dayStartEpoch: Long): Boolean = false
 
     /** Come il ritardo: una lettura vecchia non dice dov'e' il mezzo adesso. */
     override fun monitored(tripIndex: Int, nowEpoch: Long): Boolean {

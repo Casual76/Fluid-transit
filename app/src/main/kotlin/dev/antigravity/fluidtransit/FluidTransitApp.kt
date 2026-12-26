@@ -91,10 +91,10 @@ class FluidTransitApp : Application(), dev.antigravity.fluidengine.sync.FluidSyn
     val delayModel by lazy { dev.antigravity.fluidtransit.routing.DelayModel() }
 
     /**
-     * Le corse che il feed dichiara cancellate, gia' risolte in indici del
-     * bundle. Popolato dallo stesso collettore dei ritardi.
+     * Dall'indice della corsa cancellata all'origine del giorno GTFS
+     * osservato. Popolato dallo stesso collettore dei ritardi.
      */
-    val canceledTrips = kotlinx.coroutines.flow.MutableStateFlow<Set<Int>>(emptySet())
+    val canceledTrips = kotlinx.coroutines.flow.MutableStateFlow<Map<Int, Long>>(emptyMap())
 
     /**
      * Le corse per cui c'e' un mezzo vivo nel feed.
@@ -581,7 +581,7 @@ class FluidTransitApp : Application(), dev.antigravity.fluidengine.sync.FluidSyn
                     // e tornerebbe la finestra degli indici vecchi.
                     synchronized(risoluzioneLock) {
                         delayModel.clear()
-                        canceledTrips.value = emptySet()
+                        canceledTrips.value = emptyMap()
                         tripsWithVehicle.value = emptySet()
                         livePredictions.value = null
                         runCatching { resolveDelays(realtime.delays.value) }
@@ -728,11 +728,10 @@ class FluidTransitApp : Application(), dev.antigravity.fluidengine.sync.FluidSyn
             // Senza orari o senza snapshot non si sa piu' niente di
             // cosa sia cancellato: meglio nessuna informazione che
             // una vecchia.
-            canceledTrips.value = emptySet()
+            canceledTrips.value = emptyMap()
             return
         }
-        val at = snapshot.feedTimestamp.takeIf { it > 0 }
-            ?: (System.currentTimeMillis() / 1000)
+        val at = snapshot.feedTimestamp.takeIf { it > 0 } ?: snapshot.generatedAt
         for (d in snapshot.byTripHash.values) {
             if (d.canceled || d.noData) continue
             // Lo scambio del bundle non prende il lucchetto mentre pubblica
@@ -768,7 +767,9 @@ class FluidTransitApp : Application(), dev.antigravity.fluidengine.sync.FluidSyn
                         d.startTimeSec,
                     ).takeIf { it >= 0 }
             }
-            .toSet()
+            .associateWith { trip ->
+                dev.antigravity.fluidtransit.routing.ServiceDays.observedStart(reader, trip, at)
+            }
         // Se nel frattempo il bundle e' stato scambiato, questi indici sono
         // gia' vecchi: lo scambio ricostruisce per conto suo, e scrivere qui
         // li rimetterebbe sopra quelli giusti.
@@ -799,11 +800,10 @@ class FluidTransitApp : Application(), dev.antigravity.fluidengine.sync.FluidSyn
                 set = set,
                 fallback = dev.antigravity.fluidtransit.data.departures.LiveFromFeed(
                     delays = delayModel,
-                    canceled = canceledTrips.value,
+                    cancellations = { canceledTrips.value },
                     withVehicle = tripsWithVehicle.value,
                     vehiclesFeedTimestamp = realtime.vehicles.value?.feedTimestamp ?: 0L,
                 ),
-                canceledTrips = canceledTrips.value,
                 withVehicle = tripsWithVehicle.value,
             )
         }.getOrNull()

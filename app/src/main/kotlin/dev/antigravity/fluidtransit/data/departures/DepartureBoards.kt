@@ -222,7 +222,7 @@ class DepartureBoards(private val app: FluidTransitApp) {
     private fun liveTimes(reader: BundleReader?): LiveTimes {
         val base = LiveFromFeed(
             delays = app.delayModel,
-            canceled = app.canceledTrips.value,
+            cancellations = { app.canceledTrips.value },
             withVehicle = app.tripsWithVehicle.value,
             vehiclesFeedTimestamp = app.realtime.vehicles.value?.feedTimestamp ?: 0L,
         )
@@ -267,7 +267,6 @@ class DepartureBoards(private val app: FluidTransitApp) {
                     reader = reader,
                     set = grezzo,
                     fallback = base,
-                    canceledTrips = app.canceledTrips.value,
                     withVehicle = app.tripsWithVehicle.value,
                 )
             }.getOrNull() ?: return@synchronized base

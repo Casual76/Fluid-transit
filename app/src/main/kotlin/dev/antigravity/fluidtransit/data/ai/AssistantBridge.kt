@@ -192,19 +192,13 @@ class AssistantBridge(private val app: FluidTransitApp) : TransitBridge {
         val rt = resolved
         // Il numero unico per corsa solo se e' ancora buono: vedi delaysFresh.
         val fresco = app.realtime.delaysFresh()
-        val live = if (rt != null) {
-            Raptor.Realtime(
-                if (fresco) rt.delayByTrip else emptyMap(),
-                if (fresco) rt.canceledTrips else emptySet(),
-                java.time.Instant.now().epochSecond,
-                // Le stesse previsioni del tabellone e della mappa: se
-                // l'assistente calcolasse su un altro numero, direbbe a voce
-                // un orario diverso da quello scritto due centimetri sopra.
-                live = app.departureBoards.live(),
-            )
-        } else {
-            Raptor.Realtime.NONE
-        }
+        // Cancellazioni e previsioni valgono anche senza posizioni dei mezzi.
+        val live = Raptor.Realtime(
+            if (fresco) rt?.delayByTrip.orEmpty() else emptyMap(),
+            rt?.canceledTrips ?: app.canceledTrips.value,
+            Instant.now().epochSecond,
+            live = app.departureBoards.live(),
+        )
         // RAPTOR e' single-thread per costruzione (lo scratch e' riusato):
         // gli strumenti girano in parallelo, il motore no.
         return withContext(app.routingDispatcher) {

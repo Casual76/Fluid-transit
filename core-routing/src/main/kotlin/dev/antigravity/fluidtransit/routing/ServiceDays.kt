@@ -68,6 +68,26 @@ object ServiceDays {
     fun covers(reader: BundleReader, date: LocalDate): Boolean =
         covers(reader.feedStart, reader.feedEnd, date)
 
+    /**
+     * Il feed non porta la data della corsa. Si data l'osservazione una
+     * volta sola: dopo mezzanotte, finche' la corsa di ieri non e' finita,
+     * le sue cancellazioni e fermate saltate riguardano ancora ieri.
+     */
+    fun observedStart(reader: BundleReader, trip: Int, observedEpoch: Long): Long {
+        val today = Instant.ofEpochSecond(observedEpoch).atZone(Ftb.ROME).toLocalDate()
+        val previous = today.minusDays(1)
+        val start = Ftb.serviceDayStart(previous).epochSecond
+        if (observedEpoch <= start + reader.maxTripEndSeconds) {
+            val day = ChronoUnit.DAYS.between(reader.feedStart, previous).toInt()
+            if (reader.serviceActive(reader.tripService(trip), day)) {
+                val last = reader.patternStopCount(reader.tripPattern(trip)) - 1
+                val end = start + reader.tripDeparture0(trip) + reader.profileOffset(reader.tripProfile(trip), last)
+                if (observedEpoch <= end) return start
+            }
+        }
+        return Ftb.serviceDayStart(today).epochSecond
+    }
+
     const val DEPART_WINDOW_SECONDS = 2 * 3600
     const val ARRIVE_WINDOW_SECONDS = 3 * 3600
 

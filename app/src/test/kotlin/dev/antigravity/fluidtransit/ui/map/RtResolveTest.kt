@@ -1,14 +1,18 @@
 package dev.antigravity.fluidtransit.ui.map
 
+import dev.antigravity.fluidtransit.data.departures.LiveFromFeed
 import dev.antigravity.fluidtransit.data.rt.RtDelay
 import dev.antigravity.fluidtransit.data.rt.RtDelays
 import dev.antigravity.fluidtransit.data.rt.RtVehicle
 import dev.antigravity.fluidtransit.data.rt.RtVehicles
 import dev.antigravity.fluidtransit.routing.BundleReader
+import dev.antigravity.fluidtransit.routing.DelayModel
+import dev.antigravity.fluidtransit.routing.Departures
 import dev.antigravity.fluidtransit.routing.Ftb
 import dev.antigravity.fluidtransit.routing.TestBundle
 import java.io.File
 import java.time.Instant
+import java.time.LocalDate
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -277,6 +281,27 @@ class RtResolveTest {
     }
 
     @Test
+    fun `la cancellazione senza previsioni resta al giorno del feed anche con lo snapshot del 13`() {
+        val day = LocalDate.of(2027, 1, 12)
+        val start = Ftb.serviceDayStart(day)
+        BundleReader(TestBundle.write(tmp, feedStart = day)).use { r ->
+            val update = ritardo(tripMattina, canceled = true)
+            val snapshot = RtDelays(
+                generatedAt = Ftb.serviceDayStart(day.plusDays(1)).epochSecond,
+                feedTimestamp = start.epochSecond + 60,
+                byTripHash = mapOf(tripMattina to update),
+            )
+            val out = resolveRt(r, RtVehicles(0, 0, emptyList()), snapshot)
+            val live = LiveFromFeed(DelayModel(), { out.canceledTrips }, emptySet())
+            fun board(date: LocalDate) = Departures.build(
+                r, 0, date.atTime(7, 50).atZone(Ftb.ROME).toInstant(), live = live,
+            )
+            assertTrue(board(day).rows.single().canceled)
+            assertFalse(board(day.plusDays(1)).rows.single().canceled)
+        }
+    }
+
+    @Test
     fun `una corsa cancellata non porta anche un ritardo`() {
         // Un ritardo su una corsa che non parte e' un numero che promette un
         // bus: le due liste devono restare separate.
@@ -284,7 +309,7 @@ class RtResolveTest {
             val trip = r.findTripByIdHash(tripMattina)
             val d = ritardo(tripMattina, delaySec = 180, canceled = true)
             val out = resolveRt(r, snapshot(), ritardi(d))
-            assertTrue(out.canceledTrips.contains(trip))
+            assertTrue(out.canceledTrips.containsKey(trip))
             assertNull(out.delayByTrip[trip])
         }
     }

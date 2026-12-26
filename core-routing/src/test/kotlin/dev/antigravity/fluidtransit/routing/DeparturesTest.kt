@@ -51,8 +51,8 @@ class DeparturesTest {
         override fun at(tripIndex: Int, position: Int, stopCount: Int, nowEpoch: Long): LiveTimes.At? =
             delays[tripIndex]?.let { LiveTimes.At(it.first, it.second) }
 
-        override fun canceled(tripIndex: Int) = tripIndex in canceled
-        override fun skipped(tripIndex: Int, position: Int) = (tripIndex to position) in skippedAt
+        override fun canceled(tripIndex: Int, dayStartEpoch: Long) = tripIndex in canceled
+        override fun skipped(tripIndex: Int, position: Int, dayStartEpoch: Long) = (tripIndex to position) in skippedAt
         override fun monitored(tripIndex: Int, nowEpoch: Long) = tripIndex in monitored
     }
 

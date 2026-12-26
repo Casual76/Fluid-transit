@@ -308,12 +308,28 @@ class RaptorTest {
             val raptor = Raptor(r)
             // La R2 delle 08:10 (trip 3) e' cancellata: si arriva con quella
             // delle 09:10 anche partendo in perfetto orario.
-            val rt = Raptor.Realtime(canceledTrips = setOf(3))
+            val rt = Raptor.Realtime(canceledTrips = mapOf(3 to Ftb.serviceDayStart(feedStart).epochSecond))
             val journeys = raptor.plan(nearA, nearD, epochAt(feedStart, 7, 50), rt)
             val bus = journeys.first { !it.isWalkOnly }
             val rides = bus.legs.filterIsInstance<Raptor.Leg.Ride>()
             val day = Ftb.serviceDayStart(feedStart).epochSecond
             assertEquals(day + 9 * 3600 + 600 + 600, rides.last().arrival.epochSecond)
+        }
+    }
+
+    @Test
+    fun `la cancellazione del 12 dura tutto il giorno ma il 13 si sale`() {
+        val date = LocalDate.of(2027, 1, 12)
+        val file = TestBundle.write(tmp, feedStart = date, patternStops = listOf(0, 3))
+        BundleReader(file).use { r ->
+            val to = Raptor.Place(r.stopLat(3), r.stopLon(3))
+            val observed = Ftb.serviceDayStart(date).epochSecond + 3600
+            val rt = Raptor.Realtime(canceledTrips = mapOf(0 to ServiceDays.observedStart(r, 0, observed)))
+            val raptor = Raptor(r)
+            fun first(day: LocalDate) = raptor.plan(nearA, to, epochAt(day, 7, 50), rt)
+                .first().legs.filterIsInstance<Raptor.Leg.Ride>().single()
+            assertEquals(1, first(date).trip)
+            assertEquals(0, first(date.plusDays(1)).trip)
         }
     }
 

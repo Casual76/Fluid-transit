@@ -706,12 +706,11 @@ class NavigationService : Service() {
         leg: NavLeg.Ride,
         now: Long,
         earliest: Long,
-        canceled: Set<Int>,
     ): Persa? {
-        if (!stessoGiorno(reader, leg, now)) return null
         val live = app.departureBoards.live()
-        val cancellata = canceled.contains(leg.trip)
-        val passata = !cancellata && dev.antigravity.fluidtransit.routing.NavApproach.passed(
+        val cancellata = live.canceled(leg.trip, leg.dayStartEpoch)
+        val oggi = stessoGiorno(reader, leg, now)
+        val passata = !cancellata && oggi && dev.antigravity.fluidtransit.routing.NavApproach.passed(
             live = live,
             trip = leg.trip,
             stopCount = reader.patternStopCount(leg.pattern),
@@ -721,7 +720,7 @@ class NavigationService : Service() {
         // Il feed dichiara SALTATA la fermata di salita: il bus passa, ma di
         // li' non carica. Non guardarlo voleva dire camminare verso la fermata
         // e sentirsi dire "e' alla tua fermata" per un mezzo che tirava dritto.
-        val saltata = !cancellata && !passata && live.skipped(leg.trip, leg.boardPosition)
+        val saltata = !cancellata && !passata && live.skipped(leg.trip, leg.boardPosition, leg.dayStartEpoch)
         if (!cancellata && !passata && !saltata) return null
         return Persa(
             headline = when {
@@ -809,7 +808,6 @@ class NavigationService : Service() {
         // annunciava un orario e la scheda della stessa corsa ne mostrava un
         // altro, perche' i pannelli passano da DelayModel e sanno che il
         // ritardo si consuma strada facendo.
-        val canceled = app.canceledTrips.value
 
         // Due conti diversi, e servono tutti e due. La barra conta sul viaggio
         // intero — con un cambio ripartiva da capo a meta' viaggio — mentre
@@ -879,7 +877,7 @@ class NavigationService : Service() {
                             // tempo a prendere: da quando si arriva alla
                             // fermata, non da adesso.
                             val arrivo = inizio + leg.seconds
-                            val persa = corsaPersa(app, r, corsa, now, arrivo, canceled)
+                            val persa = corsaPersa(app, r, corsa, now, arrivo)
                             if (persa != null) {
                                 return NavState(
                                     kind = p.kind,
@@ -1049,7 +1047,7 @@ class NavigationService : Service() {
                         // silenzio e' la cosa peggiore che l'app possa fare.
                         // `canceledTrips` era gia' calcolato e non lo leggeva
                         // nessuno.
-                        if (oggi && canceled.contains(leg.trip)) {
+                        if (live.canceled(leg.trip, leg.dayStartEpoch)) {
                             return NavState(
                                 kind = p.kind,
                                 destName = p.destName,
@@ -1076,7 +1074,7 @@ class NavigationService : Service() {
                         // senza questo la card diceva "La 20 e' a 2 fermate" e
                         // partiva "Il tuo bus sta arrivando" per un mezzo che
                         // non si sarebbe fermato.
-                        if (oggi && live.skipped(leg.trip, leg.boardPosition)) {
+                        if (live.skipped(leg.trip, leg.boardPosition, leg.dayStartEpoch)) {
                             return NavState(
                                 kind = p.kind,
                                 destName = p.destName,
@@ -1195,7 +1193,7 @@ class NavigationService : Service() {
                         reader.stopLon(alightStop),
                     )
                     // Il feed dichiara SALTATA la fermata dove devo scendere.
-                    val discesaSaltata = oggi && live.skipped(leg.trip, leg.alightPosition)
+                    val discesaSaltata = live.skipped(leg.trip, leg.alightPosition, leg.dayStartEpoch)
                     // L'orario di discesa e' una previsione, non un fatto:
                     // passato quello si resta a bordo finche' c'e' motivo di
                     // dubitare, invece di dichiarare l'arrivo (e fermare
@@ -1251,7 +1249,7 @@ class NavigationService : Service() {
                         // non si ferma, e nessuno diceva di scendere prima.
                         val alternativa = if (discesaSaltata) {
                             NavArrival.alternativeStop(
-                                skipped = { pos -> live.skipped(leg.trip, pos) },
+                                skipped = { pos -> live.skipped(leg.trip, pos, leg.dayStartEpoch) },
                                 from = maxOf(nextPos, leg.boardPosition + 1),
                                 alight = leg.alightPosition,
                                 stopCount = stops,

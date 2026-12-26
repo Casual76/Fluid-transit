@@ -383,21 +383,12 @@ object RoutineScheduler {
             }
         }.getOrNull()
         val now = clock()
-        val live = if (resolvedDelays != null) {
-            Raptor.Realtime(
-                // Il numero unico per corsa solo se e' ancora buono: vedi delaysFresh.
-                if (app.realtime.delaysFresh()) resolvedDelays.delayByTrip else emptyMap(),
-                if (app.realtime.delaysFresh()) resolvedDelays.canceledTrips else emptySet(),
-                now.epochSecond,
-                // Le previsioni fermata per fermata, come il tabellone, il
-                // pianificatore e l'assistente. Senza, "Esci alle" si
-                // calcolava su un ritardo solo per tutta la corsa, e poteva
-                // dire un minuto diverso dalla scheda dello stesso bus.
-                live = app.departureBoards.live(),
-            )
-        } else {
-            Raptor.Realtime.NONE
-        }
+        val live = Raptor.Realtime(
+            if (app.realtime.delaysFresh(now.epochSecond)) resolvedDelays?.delayByTrip.orEmpty() else emptyMap(),
+            resolvedDelays?.canceledTrips ?: app.canceledTrips.value,
+            now.epochSecond,
+            live = app.departureBoards.live(),
+        )
 
         val result = kotlinx.coroutines.withContext(app.routingDispatcher) {
             RoutineTiming.calculate(r, day, now, reader, app.raptorFor(reader), live)

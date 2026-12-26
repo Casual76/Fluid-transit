@@ -589,6 +589,11 @@ class FluidTransitApp : Application(), dev.antigravity.fluidengine.sync.FluidSyn
                         runCatching { resolvePredictions(realtime.predictions.value) }
                     }
                     liveVersion.value += 1
+                    runCatching {
+                        dev.antigravity.fluidtransit.data.routines.RoutineScheduler.onNewTimetable(
+                            this@FluidTransitApp, java.time.Instant.now().epochSecond,
+                        )
+                    }
                 }
                 lastBuild = id
             }

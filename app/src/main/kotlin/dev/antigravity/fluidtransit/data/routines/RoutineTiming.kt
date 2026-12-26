@@ -1,6 +1,10 @@
 package dev.antigravity.fluidtransit.data.routines
 
+import dev.antigravity.fluidtransit.routing.BundleReader
+import dev.antigravity.fluidtransit.routing.DepartureText
 import dev.antigravity.fluidtransit.routing.Ftb
+import dev.antigravity.fluidtransit.routing.Raptor
+import dev.antigravity.fluidtransit.routing.ServiceDays
 import java.time.Instant
 import java.time.LocalDate
 
@@ -43,6 +47,63 @@ object RoutineTiming {
 
     /** Dentro la finestra si parte subito, ma non nello stesso istante. */
     const val NOW_DELAY_SECONDS = 5L
+
+    class Calculation(val journey: Raptor.Journey?, val warning: DepartureText.Empty?) {
+        val missing: Boolean get() = journey == null && warning != null
+
+        fun withoutBus(r: Routines.Routine, nowEpoch: Long) = Routines.Routine(
+            r.id, r.label, r.fromLat, r.fromLon, r.toLat, r.toLon, r.toName,
+            r.days, r.anchor, r.anchorMinutes, r.enabled,
+            lastAdviceEpoch = 0,
+            lastAdviceText = if (missing) RoutineText.ORARI_MANCANTI else RoutineText.NESSUN_BUS,
+            lastComputeEpoch = nowEpoch,
+            coverageNote = warning?.title.orEmpty(),
+        )
+
+        fun notifyMissing(r: Routines.Routine, day: LocalDate, nowEpoch: Long, alreadyNotified: Boolean): Boolean =
+            missing && (!alreadyNotified ||
+                Routines.adviceState(r, day, nowEpoch) != Routines.Companion.AdviceState.NO_TIMETABLE)
+    }
+
+    /** L'ancora resta quella della routine anche se la sveglia suona in ritardo. */
+    fun calculate(
+        r: Routines.Routine,
+        day: LocalDate,
+        now: Instant,
+        reader: BundleReader,
+        raptor: Raptor,
+        live: Raptor.Realtime,
+    ): Calculation {
+        val anchor = Instant.ofEpochSecond(Routines.anchorEpoch(day, r.anchorMinutes))
+        val from = Raptor.Place(r.fromLat, r.fromLon)
+        val to = Raptor.Place(r.toLat, r.toLon)
+        val depart = r.anchor == "depart"
+        val first = maxOf(anchor, now)
+        val last = anchor.plusSeconds(ServiceDays.DEPART_WINDOW_SECONDS.toLong())
+        val coverage = if (depart) {
+            ServiceDays.coverage(reader, first, maxOf(first, last))
+        } else {
+            ServiceDays.journeyCoverage(reader, now, arriveBy = anchor)
+        }
+        val journey = if (depart) {
+            raptor.plan(from, to, first, live, latestBoard = last).firstOrNull { !it.isWalkOnly }
+        } else {
+            raptor.planArriveBy(from, to, anchor, live, notBefore = now)
+                .filter { !it.isWalkOnly }
+                .maxByOrNull { it.departure }
+        }
+        return Calculation(journey, DepartureText.warning(coverage))
+    }
+
+    /** Si riapre solo l'occorrenza che aspettava gli orari, anche se e' di domani. */
+    fun onNewTimetable(r: Routines.Routine, nowEpoch: Long): Alarm? {
+        if (!r.enabled || !r.waitingForTimetable) return null
+        val day = next(r, nowEpoch)?.day ?: return null
+        val anchor = Routines.anchorEpoch(day, r.anchorMinutes)
+        if (!adviceBelongsTo(r.lastComputeEpoch, anchor)) return null
+        val phase = if (r.anchor == "arrive") PLAN else COMPUTE
+        return Alarm(phase, minOf(nowEpoch + NOW_DELAY_SECONDS, anchor - 1), day)
+    }
 
     /** La prossima sveglia: fase, istante, e di quale giorno e' la routine. */
     data class Alarm(val phase: String, val atEpoch: Long, val day: LocalDate)

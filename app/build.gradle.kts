@@ -40,9 +40,8 @@ android {
         applicationId = "dev.antigravity.fluidtransit"
         minSdk = 29
         targetSdk = 36
-        // La 12 l'hanno le 2.0.0 di prova: con lo stesso numero non si distinguerebbero dall'uscita.
-        versionCode = 13
-        versionName = "2.0.0"
+        versionCode = 14
+        versionName = "2.0.1"
 
         ndk {
             // MapLibre porta le librerie native per quattro ABI. Le due x86

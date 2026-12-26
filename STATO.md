@@ -1,9 +1,8 @@
 # Stato della migrazione — Fluid Transit su Fluid Engine 4.0 (R35 → R39.4)
 
-**Ultimo aggiornamento:** 2026-12-25  
-**Ramo:** `t3/fluid-engine-r35-migration`  
-**Submodule `engine/`:** R39.4, tag `v4.0.0-r39.4`, commit `8ba111a768f9d6b7e8a6a01b7e440d30fae4619e` (`4.0.0`; migrazione fatta su R35 `5616b73c`, poi R36 `9ef28de4` e R39.2 `7ee7333c`). È l'engine dell'uscita  
-**Stato corrente:** **Fluid Transit `2.0.0` (`versionCode = 13`) su Fluid Engine 4.0 (R39.4), pronta per la grande uscita e in attesa del sì scritto di Alessio, su `t3/fluid-engine-r35-migration` (Fasi 0–7 approvate da GPT-6.2 Sol `xhigh` + Claude Opus 5.5 primario e verificate su Galaxy Tab S9)**
+**Ultimo aggiornamento:** 2026-12-26  
+**Uscita:** **Fluid Transit `2.0.0` (`versionCode = 13`), pubblicata il 25/12/2026** su Fluid Engine 4.0 (R39.4, tag `v4.0.0-r39.4`, commit `8ba111a768f9d6b7e8a6a01b7e440d30fae4619e`; migrazione fatta su R35 `5616b73c`, poi R36 `9ef28de4` e R39.2 `7ee7333c`)  
+**In preparazione:** **`2.0.1` (`versionCode = 14`)** sul ramo `t3/fluid-transit-2.0.1`: preferiti al sicuro da una lettura fallita e da un registro rovinato, invii da 40, regole del telefono nuovo, uscita da remoto completa. Riletta da GPT-6.3 Astra e da Gemini 4 Neon; prove nuove verdi, e rosse una per una togliendo le correzioni (27 cadute su 61, in tre gruppi). Appunti in `docs/uscita-2.0.1.md`. Aspetta il sì scritto di Alessio
 
 ---
 

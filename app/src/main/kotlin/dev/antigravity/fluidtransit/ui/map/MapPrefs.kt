@@ -67,6 +67,10 @@ class MapPrefs(context: Context) {
                 .apply()
         }
 
+    /** Dove si guardava l'ultima volta e' una cosa personale. Falso se non si e' salvato. */
+    fun forgetCamera(): Boolean =
+        prefs.edit().remove(KEY_LAT).remove(KEY_LON).remove(KEY_ZOOM).commit()
+
     private companion object {
         const val KEY_FILTER = "filter"
         const val KEY_MODE = "mode"

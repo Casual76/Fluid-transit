@@ -35,6 +35,7 @@ import dev.antigravity.fluidengine.sync.SyncSpace
 import dev.antigravity.fluidengine.sync.SyncSpaceId
 import dev.antigravity.fluidengine.sync.SyncStore
 import dev.antigravity.fluidengine.sync.toSyncStatus
+import dev.antigravity.fluidtransit.data.account.PersonalTraces
 import dev.antigravity.fluidtransit.data.account.TransitAccountGateway
 import dev.antigravity.fluidtransit.data.favorites.Favorites
 import dev.antigravity.fluidtransit.data.places.SavedPlaces
@@ -112,6 +113,8 @@ class TransitSyncCoordinator internal constructor(
     private val cancelBackgroundWorkBlocking: () -> Unit,
     private val onRemoteApplied: (RemoteApplySummary) -> Unit = {},
     private val onWipedCleanup: () -> Unit = {},
+    /** Solo per l'uscita da remoto: il resto che dice della persona. Falso se non se n'e' andato. */
+    private val wipeTraces: suspend () -> Boolean = { true },
 ) {
     /** Pacchetto motore legato a una specifica sessione `(accountId, generation)`. */
     class ManagedEngine(
@@ -160,6 +163,7 @@ class TransitSyncCoordinator internal constructor(
 
     private val ownerFile = File(stateDir, SYNC_OWNER_FILE)
     private val pendingOpsFile = File(stateDir, SYNC_PENDING_OPS_FILE)
+    private val tracesFile = File(stateDir, SYNC_TRACES_FILE)
 
     private val engineLock = Any()
     private val ownerLock = Any()
@@ -416,6 +420,7 @@ class TransitSyncCoordinator internal constructor(
         }
 
         launchOpsWorker()
+        if (tracesFile.isFile) scope.launch(Dispatchers.IO) { forgetTraces() }
 
         // Osserva l'account: gestisce primo accesso, riavvio stesso account e cambio account A -> B.
         scope.launch(Dispatchers.IO) {
@@ -677,33 +682,57 @@ class TransitSyncCoordinator internal constructor(
      * 3. Cancella preferiti, posti, routine, coda mutazioni, file proprietario e TUTTI i file
      *    su disco (`fluid_sync.db`, `-wal`, `-shm`, `fluid_sync_versions.json`, impronta backup)
      *    anche a processo freddo quando `managed == null`.
+     *
+     * Lancia se un archivio non si svuota: e' cosi' che l'engine lo sa, tiene l'uscita in sospeso e richiama
+     * questa funzione piu' tardi. Tornando in silenzio l'uscita risultava finita, e i dati restavano per
+     * sempre sul telefono perso. Per tutto il resto non lancia: vedi [forgetTraces].
      */
     suspend fun handleRemoteWipe() = withContext(Dispatchers.IO) {
         wiping = true
         generation.incrementAndGet()
         cancelInFlightJobs()
         runCatching { cancelBackgroundWorkBlocking() }
+        var emptied = false
         try {
             syncMutex.withLock {
                 // Il proprietario si dimentica solo a archivi vuoti: senza, il prossimo account
                 // prenderebbe per suoi i dati rimasti. Con, li trova intestati a un altro e li svuota.
-                val emptied = listOf(favorites.wipe(), savedPlaces.wipe(), routines.wipe()).all { it }
+                emptied = listOf(favorites.wipe(), savedPlaces.wipe(), routines.wipe()).all { it }
                 clearPendingOps()
                 if (emptied) clearOwner()
                 synchronized(engineLock) { closeEngineLocked() }
                 deleteDiskArtifacts(false)
-                if (!emptied) FluidLog.warn("sync", "archivi locali non svuotati all'uscita da remoto")
                 synchronized(statusLock) {
                     _overview.value = SyncOverview()
                     _syncStatus.value = null
                 }
-                FluidLog.event("sync", "pulizia completa su uscita da remoto")
+                forgetTraces()
             }
         } finally {
             wiping = false
         }
         launchOpsWorker()
         onWipedCleanup()
+        if (!emptied) {
+            FluidLog.warn("sync", "uscita da remoto non finita: un archivio non si svuota")
+            throw LocalStoreWriteException("uscita da remoto")
+        }
+        FluidLog.event("sync", "archivi svuotati su uscita da remoto")
+    }
+
+    /**
+     * Le tracce ci riprovano per conto loro, al prossimo avvio, e non tengono in sospeso l'uscita. L'engine,
+     * a cui si dice che non e' finita, rifa' la pulizia da capo: per una tessera della mappa che non si
+     * cancella se ne andrebbero anche i preferiti messi nel frattempo da chi usa il telefono adesso.
+     */
+    private suspend fun forgetTraces() {
+        // Il segno si mette prima: chi muore a meta' lo ritrova.
+        runCatching { tracesFile.createNewFile() }
+        if (wipeTraces()) {
+            runCatching { tracesFile.delete() }
+        } else {
+            FluidLog.warn("sync", "uscita da remoto: qualche traccia non si cancella, si riprova al prossimo avvio")
+        }
     }
 
     private fun cancelInFlightJobs() {
@@ -1328,6 +1357,9 @@ class TransitSyncCoordinator internal constructor(
         internal const val SYNC_PENDING_OPS_FILE = "fluid_sync_pending.jsonl"
         internal const val BACKUP_FINGERPRINT_FILE = "fluid_backup_fingerprint.txt"
 
+        /** C'e' solo se dopo un'uscita da remoto resta qualche traccia da cancellare. */
+        internal const val SYNC_TRACES_FILE = "fluid_traces_pending"
+
         /**
          * Le modifiche per invio. Il server ne accetta 40 e rifiuta l'invio intero se sono di piu';
          * l'engine di serie ne manda 100. Chi aveva piu' di 40 elementi da spedire in una raccolta
@@ -1438,6 +1470,7 @@ class TransitSyncCoordinator internal constructor(
                 },
                 onRemoteApplied = onRemoteApplied,
                 onWipedCleanup = onWipedCleanup,
+                wipeTraces = { PersonalTraces.clear(app) },
             )
         }
     }

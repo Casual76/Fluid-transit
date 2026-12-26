@@ -71,11 +71,9 @@ class RecentSearches(private val file: File) {
      *
      * Si poteva riempire e non svuotare, e un elenco di posti dove si e'
      * stati e' una cosa personale: doversi disinstallare l'app per toglierlo
-     * e' una risposta che non va data.
+     * e' una risposta che non va data. Falso se il file e' rimasto.
      */
-    fun clear() {
-        runCatching { file.delete() }
-    }
+    fun clear(): Boolean = runCatching { file.delete() || !file.exists() }.getOrDefault(false)
 
     private companion object {
         const val MAX = 10

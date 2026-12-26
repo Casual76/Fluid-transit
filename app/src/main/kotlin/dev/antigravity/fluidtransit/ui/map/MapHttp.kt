@@ -46,6 +46,9 @@ object MapHttp {
     private const val CACHE_BYTES = 128L * 1024 * 1024
     private const val HEAD_BYTES = 16 * 1024
 
+    /** La cartella delle tile, dentro `cacheDir`. */
+    const val FOLDER = "tiles"
+
     private class PmtilesHead(val total: Long, val bytes: ByteArray)
 
     private val heads = HashMap<String, PmtilesHead>()
@@ -58,7 +61,7 @@ object MapHttp {
         synchronized(this) {
             client?.let { return it }
             val built = OkHttpClient.Builder()
-                .cache(Cache(File(context.cacheDir, "tiles"), CACHE_BYTES))
+                .cache(Cache(File(context.cacheDir, FOLDER), CACHE_BYTES))
                 .addInterceptor(pmtilesHeadInterceptor)
                 .addNetworkInterceptor(orthoCacheRewrite)
                 .build()
@@ -66,6 +69,12 @@ object MapHttp {
             return built
         }
     }
+
+    /**
+     * Svuota le tile salvate. Passa dalla cache e non dalla cartella perche' la mappa puo' essere aperta:
+     * togliendole i file da sotto, OkHttp smetterebbe di salvare fino al riavvio. Falso se ne resta una.
+     */
+    fun forget(context: Context): Boolean = runCatching { client(context).cache!!.evictAll() }.isSuccess
 
     /**
      * Le richieste Range dentro i primi 16 KB di un .pmtiles si servono da

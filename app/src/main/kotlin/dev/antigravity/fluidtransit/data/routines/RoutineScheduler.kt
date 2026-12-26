@@ -117,7 +117,8 @@ object RoutineScheduler {
         ids += storeOf(context).list().map { it.id }
         ids += knownAlarmIds(context)
         for (id in ids) cancel(context, id)
-        runCatching { alarmPrefs(context).edit().clear().apply() }
+        // Sul disco subito: la firma di una routine porta le coordinate di partenza e di arrivo.
+        runCatching { alarmPrefs(context).edit().clear().commit() }
     }
 
     private fun knownAlarmIds(context: Context): Set<Long> = runCatching {

@@ -59,6 +59,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -181,6 +182,7 @@ class Fase6SyncAccountBackupTest {
         val relay: SyncRelay,
         val scope: CoroutineScope,
         val store: SyncStore = InMemorySyncStore(),
+        wipeTraces: suspend () -> Boolean = { true },
     ) {
         val favorites = Favorites(File(dir, "favorites.json"))
         val savedPlaces = SavedPlaces(File(dir, "saved-places.json"))
@@ -237,6 +239,7 @@ class Fase6SyncAccountBackupTest {
                 onRemote()
             },
             onWipedCleanup = { wipedCallbackCount++ },
+            wipeTraces = wipeTraces,
         )
 
         fun close(deleteDir: Boolean = true) {
@@ -1827,6 +1830,47 @@ class Fase6SyncAccountBackupTest {
             assertFalse(File(dir, TransitSyncCoordinator.SYNC_OWNER_FILE).exists())
         } finally {
             dev.close()
+        }
+    }
+
+    /**
+     * L'engine, a cui si dice che l'uscita non e' finita, rifa' la pulizia da capo: per un file della mappa
+     * rimasto se ne andavano anche i preferiti messi dopo l'uscita.
+     */
+    @Test
+    fun `una traccia che non si cancella ci riprova al prossimo avvio e non tocca cio' che e' nato dopo`() = runBlocking {
+        val dir = tempDir("ft-wipe-traces")
+        val gw = signedInA()
+        val store = ErasableStore()
+        val marker = File(dir, TransitSyncCoordinator.SYNC_TRACES_FILE)
+        val attempts = java.util.concurrent.atomic.AtomicInteger(0)
+        fun phone() = DeviceRig(
+            dir, "tracce", gw, FakeSyncRelay(MemorySyncRelay()), CoroutineScope(SupervisorJob() + Dispatchers.IO), store,
+            wipeTraces = { attempts.incrementAndGet() > 1 },
+        )
+        val lost = phone()
+        try {
+            lost.favorites.toggleStop("aa01", "Di A")
+            assertNull(lost.coordinator.syncNow()!!.failure)
+            gw.state.value = AccountState.SignedOut
+            // Non lancia: per l'engine l'uscita e' finita, e non la rifa'.
+            lost.coordinator.handleRemoteWipe()
+            assertTrue(lost.favorites.stops().isEmpty())
+            assertTrue("Il segno deve restare", marker.isFile)
+            lost.favorites.toggleStop("bb02", "Di chi lo usa adesso")
+        } finally {
+            lost.scope.coroutineContext.job.cancelAndJoin()
+            lost.close(deleteDir = false)
+        }
+
+        val restarted = phone()
+        try {
+            restarted.coordinator.start()
+            withTimeout(5_000L) { while (marker.exists()) delay(10) }
+            assertEquals(2, attempts.get())
+            assertEquals(listOf("Di chi lo usa adesso"), restarted.favorites.stops().map { it.name })
+        } finally {
+            restarted.close()
         }
     }
 

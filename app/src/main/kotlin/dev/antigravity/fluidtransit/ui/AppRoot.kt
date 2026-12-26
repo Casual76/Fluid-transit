@@ -74,6 +74,7 @@ import dev.antigravity.fluidtransit.routing.AlertText
 import dev.antigravity.fluidtransit.ui.favorites.FavoritesTab
 import dev.antigravity.fluidtransit.ui.map.MapIntent
 import dev.antigravity.fluidtransit.ui.map.MapScreen
+import dev.antigravity.fluidtransit.ui.map.directMapIntent
 import dev.antigravity.fluidtransit.ui.nav.Deeplink
 import dev.antigravity.fluidtransit.ui.settings.DataStatusScreen
 import dev.antigravity.fluidtransit.ui.settings.SettingsTab
@@ -346,8 +347,6 @@ private fun AppShell(app: FluidTransitApp) {
     LaunchedEffect(pendingLink) {
         when (val link = pendingLink) {
             null -> return@LaunchedEffect
-            is Deeplink.Stop -> openOnMap(MapIntent.Stop(link.idHashHex, link.name))
-            is Deeplink.Route -> openOnMap(MapIntent.Route(link.idHashHex))
             is Deeplink.Journey -> {
                 // Il viaggio di una routine: la notifica dice "esci alle
                 // 8:12", e toccarla deve mostrare *quel* viaggio, non la
@@ -366,12 +365,6 @@ private fun AppShell(app: FluidTransitApp) {
                     )
                 }
             }
-            // La navigazione in corso vive sulla mappa e si mostra da se'
-            // appena e' davanti: qui basta portarci.
-            Deeplink.Nav -> {
-                setSingleDetail(null)
-                route = RouteMap
-            }
             Deeplink.Today -> {
                 setSingleDetail(null)
                 route = RouteToday
@@ -382,6 +375,7 @@ private fun AppShell(app: FluidTransitApp) {
             Deeplink.Alerts -> {
                 setSingleDetail(RouteAlerts)
             }
+            else -> link.directMapIntent()?.let(openOnMap)
         }
         app.pendingLink.value = null
     }

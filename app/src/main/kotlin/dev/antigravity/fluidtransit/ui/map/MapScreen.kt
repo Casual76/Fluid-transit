@@ -1388,13 +1388,18 @@ fun MapScreen(
     // generica e doversi cercare la fermata a mano.
     LaunchedEffect(intent, ready?.buildId) {
         val reader = ready?.reader
-        val i = intent
-        if (i == null || reader == null) return@LaunchedEffect
+        val i = intent ?: return@LaunchedEffect
+        // La carta legge il servizio e puo' riaprirsi anche senza orari.
+        if (reader == null && i != MapIntent.Nav) return@LaunchedEffect
         when (i) {
-            // Arrivare qui era tutto quello che chiedeva.
             MapIntent.Home -> Unit
+            MapIntent.Nav -> {
+                exitRouteMode()
+                navEsteso = true
+            }
 
             is MapIntent.Stop -> {
+                reader ?: return@LaunchedEffect
                 controller.exitRouteMode()
                 controller.setSelectedBus(null)
                 val hash = i.idHashHex.toULongOrNull(16)?.toLong()
@@ -1407,6 +1412,7 @@ fun MapScreen(
             }
 
             is MapIntent.Route -> {
+                reader ?: return@LaunchedEffect
                 val hash = i.idHashHex.toULongOrNull(16)?.toLong()
                 val idx = hash?.let { reader.findRouteByIdHash(it) } ?: -1
                 if (idx >= 0) showRoute(idx)

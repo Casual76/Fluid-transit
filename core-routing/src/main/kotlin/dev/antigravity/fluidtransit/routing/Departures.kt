@@ -45,6 +45,11 @@ enum class Certainty {
     ESTIMATED,
 }
 
+/** Lo stesso indice puo' essere un'altra corsa anche nello stesso giorno, dopo lo scambio. */
+class CanceledTrips(val buildId: Long, private val starts: Map<Int, Long>) {
+    fun forBuild(id: Long): Map<Int, Long> = if (id == buildId) starts else emptyMap()
+}
+
 /** Cosa il tempo reale sa di una corsa. L'implementazione sta nell'app. */
 interface LiveTimes {
 

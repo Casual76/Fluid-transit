@@ -2,6 +2,7 @@ package dev.antigravity.fluidtransit.ui.map
 
 import dev.antigravity.fluidtransit.data.rt.RtDelays
 import dev.antigravity.fluidtransit.data.rt.RtVehicles
+import dev.antigravity.fluidtransit.routing.CanceledTrips
 import dev.antigravity.fluidtransit.routing.BundleReader
 import dev.antigravity.fluidtransit.routing.ServiceDays
 
@@ -16,7 +17,7 @@ class ResolvedRt(
     val busMetaByKey: Map<Int, BusMeta>,
     /** tripIndex → ritardo in secondi, dal feed trip-updates. */
     val delayByTrip: Map<Int, Int>,
-    val canceledTrips: Map<Int, Long>,
+    val canceledTrips: CanceledTrips,
     /** tripIndex → vehKey del bus vivo che sta facendo quella corsa. */
     val vehicleByTrip: Map<Int, Int>,
     /** Percentuale di trip_id del feed riconosciuti nel bundle: diagnostica. */
@@ -217,7 +218,7 @@ fun resolveRt(reader: BundleReader, vehicles: RtVehicles, delays: RtDelays?): Re
         buses = buses,
         busMetaByKey = metaByKey,
         delayByTrip = delayByTrip,
-        canceledTrips = canceled,
+        canceledTrips = CanceledTrips(reader.buildId, canceled),
         vehicleByTrip = vehicleByTrip,
         resolvedPercent = if (withTripId > 0) resolved * 100 / withTripId else null,
         buildId = reader.buildId,

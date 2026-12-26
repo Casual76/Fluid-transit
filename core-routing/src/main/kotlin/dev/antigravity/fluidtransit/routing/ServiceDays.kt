@@ -68,6 +68,9 @@ object ServiceDays {
     fun covers(reader: BundleReader, date: LocalDate): Boolean =
         covers(reader.feedStart, reader.feedEnd, date)
 
+    // Dopo la fine prevista una notturna in ritardo puo' essere ancora in strada.
+    private const val NIGHT_GRACE_SECONDS = 60 * 60L
+
     /**
      * Il feed non porta la data della corsa. Si data l'osservazione una
      * volta sola: dopo mezzanotte, finche' la corsa di ieri non e' finita,
@@ -77,12 +80,12 @@ object ServiceDays {
         val today = Instant.ofEpochSecond(observedEpoch).atZone(Ftb.ROME).toLocalDate()
         val previous = today.minusDays(1)
         val start = Ftb.serviceDayStart(previous).epochSecond
-        if (observedEpoch <= start + reader.maxTripEndSeconds) {
+        if (observedEpoch <= start + reader.maxTripEndSeconds + NIGHT_GRACE_SECONDS) {
             val day = ChronoUnit.DAYS.between(reader.feedStart, previous).toInt()
             if (reader.serviceActive(reader.tripService(trip), day)) {
                 val last = reader.patternStopCount(reader.tripPattern(trip)) - 1
                 val end = start + reader.tripDeparture0(trip) + reader.profileOffset(reader.tripProfile(trip), last)
-                if (observedEpoch <= end) return start
+                if (observedEpoch <= end + NIGHT_GRACE_SECONDS) return start
             }
         }
         return Ftb.serviceDayStart(today).epochSecond

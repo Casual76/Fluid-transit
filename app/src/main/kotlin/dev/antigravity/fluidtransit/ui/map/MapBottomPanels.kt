@@ -146,7 +146,7 @@ internal fun MapBottomPanels(
                 null
             } else {
                 withContext(Dispatchers.Default) {
-                    Coverage.now(reader, Instant.now(), app.departureBoards.live())
+                    Coverage.now(reader, Instant.now(), app.departureBoards.live(reader))
                 }
             }
         },
@@ -437,7 +437,7 @@ internal fun MapBottomPanels(
                                             ?.get(info.ref.tripIndex) ?: 0
                                         val plan = buildBusNavPlan(
                                             reader, info.ref.tripIndex, delay,
-                                            app.departureBoards.live(),
+                                            app.departureBoards.live(reader),
                                         )
                                         if (plan != null) {
                                             onStartNav(plan)

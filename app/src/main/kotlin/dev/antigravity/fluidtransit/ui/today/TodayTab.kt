@@ -751,7 +751,7 @@ fun TodayTab(
             } else {
                 withContext(Dispatchers.Default) {
                     dev.antigravity.fluidtransit.routing.Coverage
-                        .now(r, Instant.now(), app.departureBoards.live())
+                        .now(r, Instant.now(), app.departureBoards.live(r))
                 }
             }
         },

@@ -387,7 +387,7 @@ object RoutineScheduler {
             if (app.realtime.delaysFresh(now.epochSecond)) resolvedDelays?.delayByTrip.orEmpty() else emptyMap(),
             resolvedDelays?.canceledTrips ?: app.canceledTrips.value,
             now.epochSecond,
-            live = app.departureBoards.live(),
+            live = app.departureBoards.live(reader),
         )
 
         val result = kotlinx.coroutines.withContext(app.routingDispatcher) {

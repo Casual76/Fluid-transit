@@ -68,7 +68,7 @@ class Raptor(private val reader: BundleReader) {
     class Realtime(
         val delayByTrip: Map<Int, Int> = emptyMap(),
         /** Indice di corsa -> origine del giorno di servizio osservato. */
-        val canceledTrips: Map<Int, Long> = emptyMap(),
+        val canceledTrips: CanceledTrips? = null,
         /**
          * Quando quei ritardi sono stati osservati. 0 = ignoto, e allora si
          * applicano senza guardare l'orologio (com'era prima).
@@ -724,6 +724,7 @@ class Raptor(private val reader: BundleReader) {
         val first = reader.patternFirstTrip(pattern)
         val count = reader.patternTripCount(pattern)
         if (first < 0 || count == 0) return null
+        val canceled = rt.canceledTrips?.forBuild(reader.buildId)
         var best: Board? = null
         for (day in days) {
             val target = notBefore - day.startEpoch
@@ -748,7 +749,7 @@ class Raptor(private val reader: BundleReader) {
                 // Oltre questo dep0 nessuna corsa puo' battere la migliore.
                 if (bestSoFar != null && day.startEpoch + dep0 > bestSoFar.dep) break
                 if (!reader.serviceActive(reader.tripService(trip), day.dayIndex)) continue
-                if (rt.canceledTrips[trip] == day.startEpoch ||
+                if (canceled?.get(trip) == day.startEpoch ||
                     rt.live?.canceled(trip, day.startEpoch) == true ||
                     rt.live?.skipped(trip, pos, day.startEpoch) == true ||
                     (alight != null && rt.live?.skipped(trip, alight, day.startEpoch) == true)

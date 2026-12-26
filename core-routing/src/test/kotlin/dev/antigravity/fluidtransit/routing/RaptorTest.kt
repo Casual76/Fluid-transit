@@ -308,7 +308,8 @@ class RaptorTest {
             val raptor = Raptor(r)
             // La R2 delle 08:10 (trip 3) e' cancellata: si arriva con quella
             // delle 09:10 anche partendo in perfetto orario.
-            val rt = Raptor.Realtime(canceledTrips = mapOf(3 to Ftb.serviceDayStart(feedStart).epochSecond))
+            val canceled = CanceledTrips(r.buildId, mapOf(3 to Ftb.serviceDayStart(feedStart).epochSecond))
+            val rt = Raptor.Realtime(canceledTrips = canceled)
             val journeys = raptor.plan(nearA, nearD, epochAt(feedStart, 7, 50), rt)
             val bus = journeys.first { !it.isWalkOnly }
             val rides = bus.legs.filterIsInstance<Raptor.Leg.Ride>()
@@ -324,7 +325,8 @@ class RaptorTest {
         BundleReader(file).use { r ->
             val to = Raptor.Place(r.stopLat(3), r.stopLon(3))
             val observed = Ftb.serviceDayStart(date).epochSecond + 3600
-            val rt = Raptor.Realtime(canceledTrips = mapOf(0 to ServiceDays.observedStart(r, 0, observed)))
+            val canceled = CanceledTrips(r.buildId, mapOf(0 to ServiceDays.observedStart(r, 0, observed)))
+            val rt = Raptor.Realtime(canceledTrips = canceled)
             val raptor = Raptor(r)
             fun first(day: LocalDate) = raptor.plan(nearA, to, epochAt(day, 7, 50), rt)
                 .first().legs.filterIsInstance<Raptor.Leg.Ride>().single()

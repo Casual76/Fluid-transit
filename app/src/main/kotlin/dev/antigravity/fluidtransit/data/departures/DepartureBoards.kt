@@ -168,7 +168,7 @@ class DepartureBoards(private val app: FluidTransitApp) {
         // calcolato. Resta a zero, e le schede dicono "Leggo gli orari";
         // appena il bundle arriva, `bundleManager.state` lo ricalcola.
         if (reader == null) return empty(key)
-        val live = liveTimes(reader)
+        val live = live(reader)
         if (key.stops.size != 1) {
             return Departures.merged(reader, key.stops, now, key.limit, key.horizon, live)
         }
@@ -217,11 +217,10 @@ class DepartureBoards(private val app: FluidTransitApp) {
      * fermata. Lo stesso bus, alla stessa fermata, poteva dire due numeri
      * diversi a seconda di quale scheda avevi aperto.
      */
-    fun live(): LiveTimes = liveTimes(readerOrNull())
-
-    private fun liveTimes(reader: BundleReader?): LiveTimes {
+    fun live(reader: BundleReader): LiveTimes {
         val base = LiveFromFeed(
             delays = app.delayModel,
+            buildId = reader.buildId,
             cancellations = { app.canceledTrips.value },
             withVehicle = app.tripsWithVehicle.value,
             vehiclesFeedTimestamp = app.realtime.vehicles.value?.feedTimestamp ?: 0L,
@@ -231,7 +230,6 @@ class DepartureBoards(private val app: FluidTransitApp) {
         // Lo snapshot uguale non basta: dopo lo scambio del bundle e' lo
         // stesso per un paio di minuti (i 304 non ne pubblicano uno nuovo),
         // ma gli indici di corsa dentro la risoluzione sono quelli di ieri.
-        if (reader == null) return base
         if (gia != null && gia.valeAncora(grezzo, reader.buildId)) return gia
         return risolvi(reader, grezzo, base)
     }

@@ -197,7 +197,7 @@ class AssistantBridge(private val app: FluidTransitApp) : TransitBridge {
             if (fresco) rt?.delayByTrip.orEmpty() else emptyMap(),
             rt?.canceledTrips ?: app.canceledTrips.value,
             Instant.now().epochSecond,
-            live = app.departureBoards.live(),
+            live = app.departureBoards.live(r),
         )
         // RAPTOR e' single-thread per costruzione (lo scratch e' riusato):
         // gli strumenti girano in parallelo, il motore no.
@@ -333,7 +333,7 @@ class AssistantBridge(private val app: FluidTransitApp) : TransitBridge {
         // che e' diverso da "non ce ne sono". La mappa a queste condizioni li
         // toglie dallo schermo.
         if (LiveAge.snapshotStale(generatedAt, resolvedAtEpoch, now)) return null
-        val live = app.departureBoards.live()
+        val live = app.departureBoards.live(r)
         // Il numero unico per corsa solo se e' ancora buono, come in plan().
         val fresco = app.realtime.delaysFresh()
         return rt.busMetaByKey.values

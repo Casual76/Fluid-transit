@@ -1001,7 +1001,7 @@ fun MapScreen(
         // ripartire il calcolo col bundle nuovo.
         val built = withContext(Dispatchers.Default) {
             runCatching {
-                RouteInfo.build(reader, idx, Instant.now(), app.departureBoards.live())
+                RouteInfo.build(reader, idx, Instant.now(), app.departureBoards.live(reader))
             }.getOrNull()
         }
         // Un ricalcolo fallito non butta la scheda che c'era: e' la stessa
@@ -1189,8 +1189,8 @@ fun MapScreen(
                     reader = reader,
                     ref = ref,
                     now = Instant.now(),
-                    delaySec = d?.takeIf { !it.noData }?.delaySec,
-                    live = app.departureBoards.live(),
+                    freshUpdate = d,
+                    live = app.departureBoards.live(reader),
                 )
             }.getOrNull()
         }
@@ -1671,7 +1671,7 @@ fun MapScreen(
             // fermata giusta: sul feed delle 07:30 le due cose
             // divergevano in media di 78 secondi, oltre il minuto su un
             // terzo delle corse. Stesso bus, stessa fermata, due orari.
-            live = app.departureBoards.live(),
+            live = app.departureBoards.live(reader),
         )
         journeysFailed = false
         journeysSearching = !stessaDomanda

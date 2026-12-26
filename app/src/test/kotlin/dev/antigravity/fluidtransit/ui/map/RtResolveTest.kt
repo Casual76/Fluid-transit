@@ -9,6 +9,7 @@ import dev.antigravity.fluidtransit.routing.BundleReader
 import dev.antigravity.fluidtransit.routing.DelayModel
 import dev.antigravity.fluidtransit.routing.Departures
 import dev.antigravity.fluidtransit.routing.Ftb
+import dev.antigravity.fluidtransit.routing.Raptor
 import dev.antigravity.fluidtransit.routing.TestBundle
 import java.io.File
 import java.time.Instant
@@ -276,7 +277,7 @@ class RtResolveTest {
             val trip = r.findTripByIdHash(tripMattina)
             val out = resolveRt(r, snapshot(), ritardi(ritardo(tripMattina, delaySec = 180)))
             assertEquals(180, out.delayByTrip[trip])
-            assertTrue(out.canceledTrips.isEmpty())
+            assertTrue(out.canceledTrips.forBuild(r.buildId).isEmpty())
         }
     }
 
@@ -292,12 +293,50 @@ class RtResolveTest {
                 byTripHash = mapOf(tripMattina to update),
             )
             val out = resolveRt(r, RtVehicles(0, 0, emptyList()), snapshot)
-            val live = LiveFromFeed(DelayModel(), { out.canceledTrips }, emptySet())
+            val live = LiveFromFeed(DelayModel(), r.buildId, { out.canceledTrips }, emptySet())
             fun board(date: LocalDate) = Departures.build(
                 r, 0, date.atTime(7, 50).atZone(Ftb.ROME).toInstant(), live = live,
             )
             assertTrue(board(day).rows.single().canceled)
             assertFalse(board(day.plusDays(1)).rows.single().canceled)
+        }
+    }
+
+    @Test
+    fun `dopo lo scambio la cancellazione non passa alla nuova corsa con lo stesso indice`() {
+        val day = LocalDate.of(2027, 1, 12)
+        val now = day.atTime(7, 50).atZone(Ftb.ROME).toInstant()
+        val d = ritardo(tripMattina, canceled = true)
+        val delays = RtDelays(now.epochSecond, now.epochSecond, mapOf(tripMattina to d))
+        val old = TestBundle.write(tmp, feedStart = day, patternStops = listOf(0, 3))
+        val new = TestBundle.write(
+            tmp, feedStart = day, patternStops = listOf(0, 3), tripIds = listOf("nuova", "R1-night"),
+        )
+        BundleReader(old).use { a ->
+            val canceled = resolveRt(a, RtVehicles(0, 0, emptyList()), delays).canceledTrips
+            fun live(r: BundleReader) = LiveFromFeed(DelayModel(), r.buildId, { canceled }, emptySet())
+            assertTrue(Departures.build(a, 0, now, live = live(a)).rows.single().canceled)
+            BundleReader(new).use { b ->
+                assertFalse(Departures.build(b, 0, now, live = live(b)).rows.single().canceled)
+                val rt = Raptor.Realtime(canceledTrips = canceled, live = live(b))
+                val journey = Raptor(b).plan(Raptor.Place(43.0, 11.0), Raptor.Place(43.5, 11.5), now, rt).first()
+                assertEquals(0, journey.legs.filterIsInstance<Raptor.Leg.Ride>().single().trip)
+            }
+        }
+    }
+
+    @Test
+    fun `la corsa fuori bundle cancellata per hash non risulta in orario`() {
+        val day = LocalDate.of(2027, 1, 12)
+        BundleReader(TestBundle.write(tmp, feedStart = day)).use { r ->
+            val now = day.atTime(8, 0).atZone(Ftb.ROME).toInstant()
+            val ref = TripRef(7, Ftb.hash64("assente"), routeAlfa, -1, 0)
+            val update = ritardo(ref.tripHash, delaySec = 0, canceled = true)
+            val info = TripInfo.build(r, ref, now, freshUpdate = update)
+            assertTrue(info.canceled)
+            assertNull(info.delaySec)
+            assertFalse(TripInfo.build(r, ref, now, freshUpdate = null).canceled)
+            assertEquals(0, TripInfo.build(r, ref, now, ritardo(ref.tripHash)).delaySec)
         }
     }
 
@@ -309,7 +348,7 @@ class RtResolveTest {
             val trip = r.findTripByIdHash(tripMattina)
             val d = ritardo(tripMattina, delaySec = 180, canceled = true)
             val out = resolveRt(r, snapshot(), ritardi(d))
-            assertTrue(out.canceledTrips.containsKey(trip))
+            assertTrue(out.canceledTrips.forBuild(r.buildId).containsKey(trip))
             assertNull(out.delayByTrip[trip])
         }
     }

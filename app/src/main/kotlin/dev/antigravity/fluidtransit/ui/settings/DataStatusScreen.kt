@@ -404,7 +404,7 @@ fun DataStatusScreen(app: FluidTransitApp, onBack: () -> Unit) {
                                 withContext(Dispatchers.Default) {
                                     runCatching {
                                         dev.antigravity.fluidtransit.routing.Coverage
-                                            .now(r, Instant.now(), app.departureBoards.live())
+                                            .now(r, Instant.now(), app.departureBoards.live(r))
                                     }.getOrNull()
                                 }
                             }

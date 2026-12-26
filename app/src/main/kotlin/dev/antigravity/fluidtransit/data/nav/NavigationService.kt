@@ -707,7 +707,7 @@ class NavigationService : Service() {
         now: Long,
         earliest: Long,
     ): Persa? {
-        val live = app.departureBoards.live()
+        val live = app.departureBoards.live(reader)
         val cancellata = live.canceled(leg.trip, leg.dayStartEpoch)
         val oggi = stessoGiorno(reader, leg, now)
         val passata = !cancellata && oggi && dev.antigravity.fluidtransit.routing.NavApproach.passed(
@@ -1020,7 +1020,7 @@ class NavigationService : Service() {
                     // le previsioni per fermata che il feed pubblica. Il bus
                     // che stai aspettando poteva dire due minuti diversi a
                     // seconda che guardassi la capsula o la sua fermata.
-                    val live = app.departureBoards.live()
+                    val live = app.departureBoards.live(reader)
                     val boardAt = live.at(leg.trip, leg.boardPosition, stops, now)
                     val boardDelay = boardAt?.delaySeconds ?: 0
                     val alightAt = live.at(leg.trip, leg.alightPosition, stops, now)

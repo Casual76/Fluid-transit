@@ -137,7 +137,7 @@ internal fun MapBottomPanels(
         label = "panelBottomPad",
     )
 
-    val accountSave = rememberAccountSave(app, scope, notifications)
+    val accountSave = rememberAccountSave(app, scope, notifications, (panel as? Panel.Place)?.ref)
 
     // "Perche' questo numero", dichiarato qui e disegnato alla radice: si
     // apre SUL numero toccato, non al centro dello schermo.

@@ -85,6 +85,9 @@ class AssistantToolsTest {
         override fun findRoutes(query: String, limit: Int): List<RouteHit> = emptyList()
         override fun vehiclesOfRoute(routeIndex: Int): List<LiveVehicle>? = null
         override fun savedPlaces(): List<NamedPoint> = saved
+        override fun savedPlacesWithId(): List<SavedPlaceInfo> =
+            saved.filterNot { it.context == "Da Account Pampa" }
+                .mapIndexed { i, p -> SavedPlaceInfo(i + 1L, p.name, p.lat, p.lon) }
         override fun favouriteStops(): List<NamedPoint> = emptyList()
         override fun favouriteRouteNames(): List<String> = emptyList()
         override suspend fun alerts(): List<String> = emptyList()
@@ -261,6 +264,18 @@ class AssistantToolsTest {
         val a = sink.actions.single() as AssistantAction.SavePlace
         assertEquals("Careggi", a.point.name)
         assertEquals("Casa", a.replaces)
+    }
+
+    @Test
+    fun `una Casa che sta solo nell'Account Pampa non viene spostata, e la scheda non lo dice`() = runBlocking {
+        val sink = Sink()
+        val bridge = Bridge(
+            here0 = 43.0 to 11.0,
+            stops = listOf(careggi()),
+            saved = listOf(NamedPoint("Casa", "Da Account Pampa", 43.1, 11.1)),
+        )
+        SavePlaceTool().answer(args("nome" to "casa", "dove" to "Careggi"), ctx(bridge, sink))
+        assertNull((sink.actions.single() as AssistantAction.SavePlace).replaces)
     }
 
     @Test

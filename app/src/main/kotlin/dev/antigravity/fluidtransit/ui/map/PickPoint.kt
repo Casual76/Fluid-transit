@@ -16,7 +16,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,7 +75,9 @@ internal fun PickPointPin(coveredBottomPx: Int, onAnchor: (x: Int, y: Int) -> Un
     val density = LocalDensity.current
     val y = pickAnchorY(area.height, coveredBottomPx, with(density) { 16.dp.roundToPx() })
     val x = area.width / 2
-    LaunchedEffect(x, y) { if (area != IntSize.Zero) onAnchor(x, y) }
+    // A ogni fotogramma disegnato, non quello dopo: chi tocca "Salva qui" mentre il
+    // pannello si assesta deve salvare il punto che sta vedendo.
+    SideEffect { if (area != IntSize.Zero) onAnchor(x, y) }
     Box(Modifier.fillMaxSize().onSizeChanged { area = it }) {
         if (area != IntSize.Zero) {
             Pin(

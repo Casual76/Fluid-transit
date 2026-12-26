@@ -229,9 +229,11 @@ private fun RigaPartenza(
     }
     val colore = colorePartenza(phrase.tone, palette)
     // Il ritardo in cifre dove il sottotitolo non c'e': li' lo diceva solo il
-    // colore dei minuti. Sotto la destinazione, e non accanto ai minuti, per la
-    // stessa ragione della nota qui sopra: su 190 dp li spingerebbe fuori.
-    val ritardo = if (layout.showSubtitle) null else DepartureText.shortDelay(row)
+    // colore dei minuti.
+    val ritardo = ritardoSulWidget(row, layout.showSubtitle, layout.stacked, larghezza, fontScale)
+    val ritardoAccanto = ritardo != null && !layout.stacked && vecchio == null &&
+        ritardoAccantoAiMinuti(larghezza, fontScale)
+    val ritardoSotto = ritardo.takeUnless { ritardoAccanto }
     if (layout.stacked) {
         // Taglia piccola (< 170 dp, F8.25c): pastiglia + destinazione su tutta
         // la prima riga, e stato live + minuti (+ eventuale eta' "15 min fa")
@@ -333,16 +335,16 @@ private fun RigaPartenza(
                     style = engineWidgetTextStyle(color = palette.onSurfaceVariant, size = 12.sp),
                     maxLines = 1,
                 )
-            } else if (ritardo != null || vecchioSottoDest != null) {
+            } else if (ritardoSotto != null || vecchioSottoDest != null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (ritardo != null) {
+                    if (ritardoSotto != null) {
                         Text(
-                            text = ritardo,
+                            text = ritardoSotto,
                             style = engineWidgetTextStyle(color = colore, size = 11.sp, weight = FontWeight.Bold),
                             maxLines = 1,
                         )
                     }
-                    if (ritardo != null && vecchioSottoDest != null) Spacer(GlanceModifier.width(5.dp))
+                    if (ritardoSotto != null && vecchioSottoDest != null) Spacer(GlanceModifier.width(5.dp))
                     if (vecchioSottoDest != null) {
                         Text(
                             text = vecchioSottoDest,
@@ -380,6 +382,14 @@ private fun RigaPartenza(
                 maxLines = 1,
             )
             Spacer(GlanceModifier.width(6.dp))
+        }
+        if (ritardo != null && ritardoAccanto) {
+            Text(
+                text = ritardo,
+                style = engineWidgetTextStyle(color = colore, size = 12.sp, weight = FontWeight.Medium),
+                maxLines = 1,
+            )
+            Spacer(GlanceModifier.width(5.dp))
         }
         Text(
             text = phrase.headline,
@@ -426,6 +436,67 @@ internal fun notaEtaSulWidget(
     if (!stacked && larghezza < LARGHEZZA_MINIMA_NOTA_ETA) return null
     val note = DepartureText.oldAgeNote(row) ?: return null
     return if (stacked) note.removePrefix("visto ") else note
+}
+
+/**
+ * Il ritardo in cifre per la riga di un widget, o null.
+ *
+ * Nel formato impilato segue i minuti, e c'e' solo se ci sta intero: "+15"
+ * tagliato a "+1" e' un altro ritardo. Con la nota dell'eta' accanto non ci sta
+ * mai, e vale piu' quella: il ritardo lo dice ancora il colore, che il dato sia
+ * vecchio non lo direbbe piu' niente.
+ */
+internal fun ritardoSulWidget(
+    row: NextDeparture,
+    mostraSottotitolo: Boolean,
+    stacked: Boolean,
+    larghezza: Dp,
+    fontScale: Float,
+): String? {
+    if (mostraSottotitolo) return null
+    val ritardo = DepartureText.shortDelay(row) ?: return null
+    if (!stacked) return ritardo
+    if (DepartureText.oldAgeNote(row) != null) return null
+    // Margini 44, pallino 10, spazio 5; minuti e ritardo a 11 sp, circa 62.
+    return ritardo.takeIf { larghezza >= (59 + 62 * maxOf(fontScale, 1f)).dp }
+}
+
+/**
+ * Se il ritardo sta accanto ai minuti, sulla stessa riga.
+ *
+ * Il conto: margini 44, pastiglia 34, spazi 16, pallino 11, piu' ritardo e
+ * minuti (67 a 12 sp), e almeno 60 dp per la destinazione. Sotto, va a capo.
+ */
+internal fun ritardoAccantoAiMinuti(larghezza: Dp, fontScale: Float): Boolean =
+    larghezza >= (165 + 67 * maxOf(fontScale, 1f)).dp
+
+/** Se una partenza porta una seconda riga sotto la destinazione. Le stesse regole di [RigaPartenza]. */
+private fun rigaDoppia(row: NextDeparture, layout: EngineWidgetLayout, larghezza: Dp, fontScale: Float): Boolean {
+    if (layout.showSubtitle || layout.stacked) return false
+    val notaInRiga = notaEtaSulWidget(row, layout.showSubtitle, larghezza) != null
+    if (!notaInRiga && DepartureText.oldAgeNote(row) != null) return true
+    return ritardoSulWidget(row, layout.showSubtitle, false, larghezza, fontScale) != null &&
+        (notaInRiga || !ritardoAccantoAiMinuti(larghezza, fontScale))
+}
+
+/**
+ * Quante partenze si disegnano per intero.
+ *
+ * [limite] e' quello del kit, che conta righe da una riga di testo: con una
+ * seconda riga sotto la destinazione l'ultima partenza usciva dal fondo, tagliata
+ * a meta' insieme ai suoi minuti. Meglio una partenza in meno che una a meta'.
+ */
+internal fun righeIntere(limite: Int, doppie: List<Boolean>, fontScale: Float): Int {
+    val riga = 34f * maxOf(fontScale, 1f)
+    val inPiu = 14f * maxOf(fontScale, 1f)
+    var resta = limite * riga
+    var n = 0
+    for (doppia in doppie.take(limite)) {
+        resta -= if (doppia) riga + inPiu else riga
+        if (resta < 0f) break
+        n++
+    }
+    return n.coerceAtLeast(minOf(1, doppie.size))
 }
 
 /**
@@ -995,7 +1066,12 @@ internal fun StopWidgetBody(
                 }
 
                 else -> {
-                    rows.take(layout.rowLimit).forEachIndexed { i, r ->
+                    val visibili = righeIntere(
+                        limite = layout.rowLimit,
+                        doppie = rows.map { rigaDoppia(it, layout, misura.width, fontScale) },
+                        fontScale = fontScale,
+                    )
+                    rows.take(visibili).forEachIndexed { i, r ->
                         if (i > 0) EngineWidgetHairline(palette, layout)
                         RigaPartenza(
                             row = r,

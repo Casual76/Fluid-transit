@@ -3,11 +3,14 @@ package dev.antigravity.fluidtransit.ui.map
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.fluidengine.account.AccountSections
 import dev.antigravity.fluidengine.account.PlacesAccess
@@ -59,25 +62,41 @@ internal fun accountSaveNotice(outcome: AccountPlaceSave, label: String): FluidN
  * Salvare un posto anche fra i luoghi dell'Account Pampa (chiesto da Alessio il
  * 26/12/2026: fino ad allora i luoghi dell'account si potevano solo leggere).
  *
- * Spento ogni volta che si apre la mappa: mandare un indirizzo a tutte le app
- * e' una scelta, non un'abitudine da ricordare. Null dove non si propone.
+ * Spento per ogni posto ([place]): mandare un indirizzo a tutte le app e' una
+ * scelta, non un'abitudine da ricordare. Acceso per uno e chiuso senza salvare,
+ * restava acceso per il successivo, e "Casa" salva al primo tocco. Null dove
+ * non si propone.
  */
 @Composable
 internal fun rememberAccountSave(
     app: FluidTransitApp,
     scope: CoroutineScope,
     notifications: FluidNotificationHostState?,
+    /** Il posto aperto, o null se la scheda e' un'altra. */
+    place: PlaceRef?,
 ): AccountSave? {
     val context = LocalContext.current
     val access by app.sharedPlaces.access.collectAsStateWithLifecycle()
     val visible by app.accountGateway.accountVisible.collectAsStateWithLifecycle()
-    var chosen by rememberSaveable { mutableStateOf(false) }
+    var chosen by rememberSaveable(place?.lat, place?.lon) { mutableStateOf(false) }
+    // Mandato nella pagina dei luoghi dello Store: se torna col permesso, si accende.
+    var awaited by rememberSaveable(place?.lat, place?.lon) { mutableStateOf(false) }
     // Il permesso si chiede qui e non al salvataggio: la richiesta e' una
     // schermata dello Store, e in mezzo a "Salva" sembrerebbe un errore.
     val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         scope.launch { chosen = app.sharedPlaces.refreshAccess() == PlacesAccess.READ_WRITE }
     }
-    if (!offersAccountSave(access, visible)) return null
+    // Il permesso si cambia in Pampa Store, cioe' con quest'app in pausa.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (place != null) app.sharedPlaces.refreshAccessAsync()
+    }
+    LaunchedEffect(awaited, access) {
+        if (awaited && access == PlacesAccess.READ_WRITE) {
+            awaited = false
+            chosen = true
+        }
+    }
+    if (place == null || !offersAccountSave(access, visible)) return null
     return AccountSave(
         option = AccountSaveOption(
             checked = chosen && access == PlacesAccess.READ_WRITE,
@@ -87,9 +106,12 @@ internal fun rememberAccountSave(
                     !on -> chosen = false
                     access == PlacesAccess.READ_WRITE -> chosen = true
                     // Dopo un «no» lo Store non richiede piu': si cambia dalla sua pagina.
-                    access == PlacesAccess.DENIED ->
-                        app.accountGateway.storeIntent(AccountSections.PLACES)
-                            ?.let { runCatching { consent.launch(it) } }
+                    // Si apre senza aspettare un risultato: e' un'altra attivita' in un altro
+                    // task, e Android risponderebbe subito «annullato».
+                    access == PlacesAccess.DENIED -> {
+                        val page = app.accountGateway.storeIntent(AccountSections.PLACES)
+                        awaited = page != null && runCatching { context.startActivity(page) }.isSuccess
+                    }
                     else ->
                         app.sharedPlaces.requestIntent(write = true)
                             ?.let { runCatching { consent.launch(it) } }

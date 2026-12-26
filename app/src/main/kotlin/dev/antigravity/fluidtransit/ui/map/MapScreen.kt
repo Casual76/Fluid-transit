@@ -724,12 +724,22 @@ fun MapScreen(
         query = ""
         exitRouteMode()
         follow = FollowMode.FREE
+        attendiPosizione = false
+        pickAnchor = null
+        // Lo stato sa solo l'ultima sosta: appena aperta, la mappa e' gia' sulla
+        // camera di ieri e lui dice ancora "tutta la Toscana".
+        cameraZoom = controller.cameraZoom() ?: mapPrefs.camera?.getOrNull(2) ?: cameraZoom
         if (cameraZoom < PICK_MIN_ZOOM) {
             controller.lastLocation()?.let { (lat, lon) -> controller.flyTo(lat, lon, 16.5) }
         }
         panel = Panel.PickPoint
     }
     fun savePickedPoint() {
+        // In volo, o pizzicata fuori un attimo fa: si ferma dov'e' e si guarda lo
+        // zoom vero, non quello dell'ultima sosta.
+        controller.stopCamera()
+        controller.cameraZoom()?.let { cameraZoom = it }
+        if (cameraZoom < PICK_MIN_ZOOM) return
         val (lat, lon) = pickAnchor?.let { (x, y) -> controller.pointAt(x, y) } ?: return
         showPlace(PlaceRef("Punto sulla mappa", "", lat, lon), fly = false, save = true)
     }
@@ -763,7 +773,8 @@ fun MapScreen(
         // subito il sopravvento e non c'era nessun tasto per uscirne, quindi
         // l'unico modo di guardare dove si stava andando era terminare il
         // viaggio.
-        if (navActive) navManuale = true
+        // Scegliere un punto non e' guardare avanti sul percorso: finito, si torna a seguire.
+        if (navActive && panel != Panel.PickPoint) navManuale = true
         if (follow != FollowMode.FREE) follow = FollowMode.FREE
         // Chi prende in mano la mappa non sta piu' aspettando la posizione:
         // accenderla dopo non deve strapparla da dove l'ha portata.
@@ -1392,6 +1403,7 @@ fun MapScreen(
      * per quando non e' scontata.
      */
     fun openPlanner() {
+        if (panel == Panel.PickPoint) panel = null
         query = ""
         plannerOpen = true
         plannerField = "to"
@@ -2251,7 +2263,8 @@ fun MapScreen(
     // mostrare l'icona "passa alla bussola" su una mappa ferma. Se e' spenta
     // si resta liberi e si aspetta: appena si accende, sotto, si segue.
     LaunchedEffect(Unit) {
-        if (locationGranted && navState == null) {
+        // Non se si arriva qui per scegliere un punto: seguirebbe te, via dal segno.
+        if (locationGranted && navState == null && panel != Panel.PickPoint) {
             if (serviceOn) {
                 follow = FollowMode.FOLLOW
             } else {
@@ -2450,7 +2463,8 @@ fun MapScreen(
 
         // Fuori dalla sorgente del vetro: e' un segno sopra la mappa, non la
         // mappa, e sotto la barra di ricerca si vedrebbe sfocato.
-        if (panel == Panel.PickPoint) {
+        // Senza orari il pannello non c'e', e il segno da solo non avrebbe un'uscita.
+        if (panel == Panel.PickPoint && ready != null && !searchOpen && !ariaState.isOpen) {
             PickPointPin(
                 coveredBottomPx = altezzaPannello,
                 onAnchor = { x, y -> pickAnchor = x to y },
@@ -2588,7 +2602,7 @@ fun MapScreen(
                 }
             },
             onPlanRoute = if (plannerField == null) ({ openPlanner() }) else null,
-            onPickPoint = if (plannerField == null && !plannerOpen) ::startPickPoint else null,
+            onPickPoint = if (plannerField == null && !plannerOpen && ready != null) ::startPickPoint else null,
             onClearRecents = {
                 recentStore.clear()
                 recentsVersion++

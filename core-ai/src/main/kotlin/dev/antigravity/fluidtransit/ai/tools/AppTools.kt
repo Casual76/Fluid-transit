@@ -87,9 +87,10 @@ class SavePlaceTool : TransitTool {
             (Resolve.target(ctx, q) ?: return Resolve.notFound(ctx, "non trovo \"$q\"")).point
         }
         // Un'etichetta esiste una volta sola: salvarla di nuovo sposta quella che c'e', e la
-        // scheda di conferma lo deve dire.
-        val replaces = ctx.transit.savedPlaces()
-            .firstOrNull { it.name.equals(label, ignoreCase = true) }?.name
+        // scheda di conferma lo deve dire. Solo fra quelle salvate qui: un luogo dell'Account
+        // Pampa con lo stesso nome non si tocca.
+        val replaces = ctx.transit.savedPlacesWithId()
+            .firstOrNull { it.label.equals(label, ignoreCase = true) }?.label
         return outcomeText(
             ctx.actions.perform(AssistantAction.SavePlace(label, point, replaces)),
             "salvato come \"$label\"",

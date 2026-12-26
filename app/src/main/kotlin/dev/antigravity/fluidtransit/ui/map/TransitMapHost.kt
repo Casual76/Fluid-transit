@@ -98,6 +98,15 @@ class TransitMapController(private val context: Context) {
     fun cameraCenter(): Pair<Double, Double>? =
         map?.cameraPosition?.target?.let { it.latitude to it.longitude }
 
+    /** Lo zoom di adesso, anche a meta' di un volo. Null senza mappa. */
+    fun cameraZoom(): Double? = map?.cameraPosition?.zoom
+
+    /** Ferma un volo o uno scivolo dove si trova. */
+    fun stopCamera() {
+        pendingCamera = null
+        map?.cancelTransitions()
+    }
+
     /** Che punto della mappa c'e' sotto un pixel. Null senza mappa. */
     fun pointAt(xPx: Int, yPx: Int): Pair<Double, Double>? =
         map?.projection?.fromScreenLocation(android.graphics.PointF(xPx.toFloat(), yPx.toFloat()))

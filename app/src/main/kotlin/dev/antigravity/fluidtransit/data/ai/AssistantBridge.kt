@@ -387,17 +387,12 @@ class AssistantBridge(private val app: FluidTransitApp) : TransitBridge {
     }
 
     override fun savedPlaces(): List<NamedPoint> =
-        dev.antigravity.fluidtransit.data.account.mergePlacesWithShared(
-            app.savedPlaces.load(),
-            app.sharedPlaces.allowedPlaces(),
-        ).map { place ->
-            NamedPoint(
-                name = place.label,
-                context = if (place.fromAccount) "Da Account Pampa" else "Il tuo posto",
-                lat = place.lat,
-                lon = place.lon,
-            )
-        }
+        assistantPlaces(
+            dev.antigravity.fluidtransit.data.account.mergePlacesWithShared(
+                app.savedPlaces.load(),
+                app.sharedPlaces.allowedPlaces(),
+            ),
+        )
 
     override fun favouriteStops(): List<NamedPoint> {
         val r = reader ?: return emptyList()
@@ -660,3 +655,25 @@ private const val MAP_LISTEN_WAIT_MS = 8_000L
 
 /** Quanto si aspetta che la mappa risponda a un'azione. */
 private const val MAP_ANSWER_WAIT_MS = 15_000L
+
+/**
+ * I posti salvati come li vede l'assistente.
+ *
+ * Un luogo dell'account con lo stesso nome di uno salvato qui porta la sua
+ * provenienza nel nome: con due "Casa" uguali l'elenco sarebbe ambiguo e, fra
+ * le due, `Resolve.target` prenderebbe sempre la prima senza dirlo.
+ */
+internal fun assistantPlaces(
+    merged: List<dev.antigravity.fluidtransit.data.account.MergedSavedPlace>,
+): List<NamedPoint> {
+    val here = merged.filterNot { it.fromAccount }.map { it.label.trim().lowercase(java.util.Locale.ITALY) }.toSet()
+    return merged.map { place ->
+        val twin = place.fromAccount && place.label.trim().lowercase(java.util.Locale.ITALY) in here
+        NamedPoint(
+            name = if (twin) "${place.label} (Account Pampa)" else place.label,
+            context = if (place.fromAccount) "Da Account Pampa" else "Il tuo posto",
+            lat = place.lat,
+            lon = place.lon,
+        )
+    }
+}

@@ -8,6 +8,7 @@ import dev.antigravity.fluidtransit.data.places.SavedPlaces
 import dev.antigravity.fluidtransit.routing.BundleReader
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,6 +16,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Un posto salvato mostrato in Preferiti, Ricerca e Aria: puo' venire
@@ -105,15 +108,12 @@ enum class AccountPlaceSave { SAVED, NOT_ALLOWED, NO_STORE }
 /**
  * Se ha senso proporre di salvare un posto anche nell'Account Pampa.
  *
- * Con l'account chiuso al pubblico non si nomina: Pampa Store risponde
- * «mai chiesto» anche a chi un account non puo' averlo (R39.4). Un permesso
- * gia' dato continua invece a valere.
+ * Con l'account chiuso al pubblico non si nomina, nemmeno a chi in Pampa Store
+ * un permesso l'ha gia' dato: i luoghi dello Store funzionano anche senza
+ * account (R39.4). Chi e' dentro ha [accountVisible] sempre vero.
  */
-fun offersAccountSave(access: PlacesAccess, accountVisible: Boolean): Boolean = when (access) {
-    PlacesAccess.READ, PlacesAccess.READ_WRITE -> true
-    PlacesAccess.NOT_ASKED, PlacesAccess.DENIED -> accountVisible
-    PlacesAccess.NEVER, PlacesAccess.NO_STORE -> false
-}
+fun offersAccountSave(access: PlacesAccess, accountVisible: Boolean): Boolean =
+    accountVisible && access != PlacesAccess.NEVER && access != PlacesAccess.NO_STORE
 
 /**
  * Il luogo comune da scrivere per un posto salvato qui.
@@ -170,6 +170,16 @@ class TransitSharedPlaces(
     @Volatile
     private var started = false
 
+    /**
+     * Quante uscite da remoto ci sono state. Una risposta dello Store chiesta
+     * prima dell'uscita e arrivata dopo rimetterebbe permesso e luoghi appena
+     * cancellati, e un salvataggio a meta' direbbe «salvato».
+     */
+    private val wipes = AtomicInteger(0)
+
+    /** Due «Palestra» salvate di fila devono vedersi, o diventano due luoghi. */
+    private val saving = Mutex()
+
     fun hasReadPermission(current: PlacesAccess = _access.value): Boolean =
         current == PlacesAccess.READ || current == PlacesAccess.READ_WRITE
 
@@ -184,7 +194,9 @@ class TransitSharedPlaces(
         }
         scope.launch {
             gateway.places().collect { result ->
+                val before = wipes.get()
                 val currentAccess = runCatching { gateway.placesAccess() }.getOrDefault(PlacesAccess.NO_STORE)
+                if (before != wipes.get()) return@collect
                 _access.value = currentAccess
                 _places.value = if (hasReadPermission(currentAccess) && result is PlacesResult.Ok) {
                     result.places
@@ -205,7 +217,9 @@ class TransitSharedPlaces(
      * dei luoghi se il permesso non e' piu' concesso.
      */
     suspend fun refreshAccess(): PlacesAccess {
+        val before = wipes.get()
         val current = runCatching { gateway.placesAccess() }.getOrDefault(PlacesAccess.NO_STORE)
+        if (before != wipes.get()) return PlacesAccess.NO_STORE
         _access.value = current
         if (!hasReadPermission(current)) {
             _places.value = emptyList()
@@ -226,37 +240,43 @@ class TransitSharedPlaces(
      * Store con la scheda aperta.
      */
     suspend fun save(label: String, lat: Double, lon: Double, address: String?): AccountPlaceSave =
-        scope.async {
-            when (refreshAccess()) {
-                PlacesAccess.READ_WRITE -> Unit
-                PlacesAccess.NO_STORE -> return@async AccountPlaceSave.NO_STORE
-                else -> return@async AccountPlaceSave.NOT_ALLOWED
+        scope.async { saving.withLock { write(label, lat, lon, address) } }.await()
+
+    private suspend fun write(label: String, lat: Double, lon: Double, address: String?): AccountPlaceSave {
+        val before = wipes.get()
+        when (refreshAccess()) {
+            PlacesAccess.READ_WRITE -> Unit
+            PlacesAccess.NO_STORE -> return AccountPlaceSave.NO_STORE
+            else -> return AccountPlaceSave.NOT_ALLOWED
+        }
+        // L'elenco si rilegge: con quello in memoria ancora vuoto, una Casa che
+        // c'e' gia' sembrerebbe nuova e ne nascerebbe una seconda.
+        val existing = when (val now = runCatching { gateway.places().first() }.getOrNull()) {
+            is PlacesResult.Ok -> now.places
+            PlacesResult.NotAllowed -> return AccountPlaceSave.NOT_ALLOWED
+            PlacesResult.NoStore, null -> return AccountPlaceSave.NO_STORE
+        }
+        if (before != wipes.get()) return AccountPlaceSave.NOT_ALLOWED
+        val result = runCatching {
+            gateway.putPlace(accountPlaceFor(existing, label, lat, lon, address))
+        }.getOrDefault(PlacesResult.NoStore)
+        if (before != wipes.get()) return AccountPlaceSave.NOT_ALLOWED
+        return when (result) {
+            is PlacesResult.Ok -> {
+                // Lo Store avvisa anche noi, ma un attimo dopo: senza, il
+                // posto appena salvato non sarebbe ancora sulla mappa.
+                if (hasReadPermission()) _places.value = result.places
+                AccountPlaceSave.SAVED
             }
-            // L'elenco si rilegge: con quello in memoria ancora vuoto, una Casa che
-            // c'e' gia' sembrerebbe nuova e ne nascerebbe una seconda.
-            val existing = when (val now = runCatching { gateway.places().first() }.getOrNull()) {
-                is PlacesResult.Ok -> now.places
-                PlacesResult.NotAllowed -> return@async AccountPlaceSave.NOT_ALLOWED
-                PlacesResult.NoStore, null -> return@async AccountPlaceSave.NO_STORE
-            }
-            val result = runCatching {
-                gateway.putPlace(accountPlaceFor(existing, label, lat, lon, address))
-            }.getOrDefault(PlacesResult.NoStore)
-            when (result) {
-                is PlacesResult.Ok -> {
-                    // Lo Store avvisa anche noi, ma un attimo dopo: senza, il
-                    // posto appena salvato non sarebbe ancora sulla mappa.
-                    if (hasReadPermission()) _places.value = result.places
-                    AccountPlaceSave.SAVED
-                }
-                PlacesResult.NotAllowed -> AccountPlaceSave.NOT_ALLOWED
-                PlacesResult.NoStore -> AccountPlaceSave.NO_STORE
-            }
-        }.await()
+            PlacesResult.NotAllowed -> AccountPlaceSave.NOT_ALLOWED
+            PlacesResult.NoStore -> AccountPlaceSave.NO_STORE
+        }
+    }
 
     fun requestIntent(write: Boolean = false): Intent? = gateway.placesRequestIntent(write)
 
     fun clearOnWipe() {
+        wipes.incrementAndGet()
         _places.value = emptyList()
         _access.value = PlacesAccess.NO_STORE
     }

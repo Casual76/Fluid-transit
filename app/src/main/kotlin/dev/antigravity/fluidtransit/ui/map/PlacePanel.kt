@@ -37,6 +37,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleAction
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingTabBarDefaults
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassButtonStyle
+import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
 import dev.antigravity.fluidengine.ui.fluid.FluidTextField
 import dev.antigravity.fluidengine.ui.fluid.FluidTextFieldErrorStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidToggleRow
@@ -254,6 +255,9 @@ fun PlacePanelContent(
                     onClick = { salva(label) },
                     fillWidth = true,
                     modifier = m,
+                    // Dentro una colonna che scorre: impilati riempiono il modulo, e un
+                    // dito che parte da un tasto deve poterlo trascinare.
+                    grip = FluidPressGrip.YieldsToScroll,
                 )
             }
             val names = listOf("Casa", "Lavoro", "Scuola")

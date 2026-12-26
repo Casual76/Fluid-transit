@@ -40,6 +40,11 @@ otto casi da chiudere. Si riprende col disegno del cambio di account.
 
 L'account non si nomina nelle note finché è chiuso al pubblico.
 
+## Noto e lasciato com'è
+
+- Se il telefono ruota nel secondo in cui Pampa Store risponde, il posto resta salvato ma l'avviso «Salvato anche nell'Account Pampa» non si vede.
+- «Aggiungi un posto» dai Preferiti, senza orari scaricati, apre la scelta del punto quando gli orari arrivano, come le altre richieste alla mappa.
+
 ## Da guardare sull'emulatore
 
 - «Salva un punto sulla mappa» in verticale, in orizzontale e col testo al 200%: la punta del segno deve stare sul punto salvato, e il pannello non deve coprirla.

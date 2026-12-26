@@ -417,6 +417,7 @@ class FluidTransitApp : Application(), dev.antigravity.fluidengine.sync.FluidSyn
                 states = dev.antigravity.fluidengine.foundation.FluidDeviceConditions.state,
                 onOnlineChange = { online.value = it },
                 onNetworkReturned = {
+                    bundleManager.retryFirstDownload(networkReturned = true)
                     updates.checkIfDue(reteTornata = true)
                     syncNow()
                 },

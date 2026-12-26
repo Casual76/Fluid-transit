@@ -133,6 +133,30 @@ class PanelSaverTest {
     }
 
     @Test
+    fun `cambiando dalle otto alle diciassette si lascia il dettaglio delle otto`() {
+        val detail = Panel.JourneyDetail(luogo, viaggio())
+        val eight = 8 * 3600L
+        val list = panelAfterTimeChoice(detail, "depart", eight, "depart", 17 * 3600L)
+        assertSame(luogo, (list as Panel.Journeys).to)
+        assertTrue(panelAfterTimeChoice(detail, "depart", eight, "arrive", eight) is Panel.Journeys)
+        assertTrue(panelAfterTimeChoice(detail, "depart", eight, "now", 0L) is Panel.Journeys)
+        assertSame(detail, panelAfterTimeChoice(detail, "depart", eight, "depart", eight))
+    }
+
+    @Test
+    fun `un ritardo nuovo non riavvia l'inquadratura dello stesso viaggio`() {
+        val detail = Panel.JourneyDetail(luogo, viaggio())
+        val updated = detail.updated(listOf(viaggio(delay = 90)), false)
+        val frame = journeyFrameKey(detail, 1L)
+        assertEquals(detail.key to 1L, frame)
+        assertEquals(frame, journeyFrameKey(updated, 1L))
+        assertTrue(frame != journeyFrameKey(updated, 2L))
+        assertTrue(frame != journeyFrameKey(Panel.JourneyDetail(luogo, viaggio(trip = 2)), 1L))
+        assertNull(journeyFrameKey(panel(detail), 1L))
+        assertNull(journeyFrameKey(Panel.Journeys(luogo), 1L))
+    }
+
+    @Test
     fun `il dettaglio ritrova la corsa spostata e in ritardo anche dopo la rotazione`() {
         val scelto = viaggio()
         val aperto = Panel.JourneyDetail(luogo, scelto)

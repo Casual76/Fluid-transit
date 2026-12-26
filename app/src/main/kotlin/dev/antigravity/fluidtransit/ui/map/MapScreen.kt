@@ -1881,11 +1881,11 @@ fun MapScreen(
         if (attesa > 0) kotlinx.coroutines.delay(attesa)
         nowRefresh++
     }
-    LaunchedEffect(panel, navState) {
-        val p = panel
+    val frame = journeyFrameKey(panel, ready?.buildId?.takeIf { it == panelBuild })
+    LaunchedEffect(frame) {
+        val j = (panel as? Panel.JourneyDetail)?.journey
         val r2 = ready?.reader
-        if (p is Panel.JourneyDetail && r2 != null) {
-            val j = p.journey ?: return@LaunchedEffect
+        if (frame != null && j != null && r2 != null) {
             val (shape, bbox) = withContext(Dispatchers.Default) {
                 buildJourneyGeometry(r2, j.raw)
             }
@@ -2239,19 +2239,18 @@ fun MapScreen(
 
     // Il selettore d'orario: "Parti alle / Arriva entro" col TimePicker
     // dentro FluidAlert concentrico R35 con icona e FluidGlassTabs.
+    fun chooseTime(mode: String, epoch: Long) {
+        panel = panelAfterTimeChoice(panel, journeyTimeMode, journeyTimeEpoch, mode, epoch)
+        journeyTimeMode = mode
+        journeyTimeEpoch = epoch
+        showTimeDialog = false
+    }
     MapTimeDialog(
         visible = showTimeDialog,
         journeyTimeMode = journeyTimeMode,
         journeyTimeEpoch = journeyTimeEpoch,
-        onNow = {
-            journeyTimeMode = "now"
-            showTimeDialog = false
-        },
-        onChoose = { modeChosen, epoch ->
-            journeyTimeMode = modeChosen
-            journeyTimeEpoch = epoch
-            showTimeDialog = false
-        },
+        onNow = { chooseTime("now", 0L) },
+        onChoose = ::chooseTime,
         onDismiss = { showTimeDialog = false },
     )
 

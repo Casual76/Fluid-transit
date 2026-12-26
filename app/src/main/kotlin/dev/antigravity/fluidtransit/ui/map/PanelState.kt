@@ -34,6 +34,25 @@ internal sealed interface Panel {
     }
 }
 
+// Partenza e arrivo passano da runPlanner, che riapre gia' l'elenco.
+// Cambiando solo l'ora, il viaggio di prima restava invece avviabile.
+internal fun panelAfterTimeChoice(
+    panel: Panel?,
+    oldMode: String,
+    oldEpoch: Long,
+    mode: String,
+    epoch: Long,
+): Panel? = if (panel is Panel.JourneyDetail && (oldMode != mode || mode != "now" && oldEpoch != epoch)) {
+    Panel.Journeys(panel.to)
+} else {
+    panel
+}
+
+// Dopo una rotazione la chiave e' gia' nota, ma si puo' inquadrare
+// solo quando il calcolo ha ritrovato il viaggio. I ritardi non lo spostano.
+internal fun journeyFrameKey(panel: Panel?, buildId: Long?): Pair<String, Long>? =
+    if (panel is Panel.JourneyDetail && panel.journey != null && buildId != null) panel.key to buildId else null
+
 // A parita' di corsa e posizione, la salita di tabella identifica il giorno
 // di servizio anche oltre le 24 e col cambio d'ora. Le posizioni distinguono
 // i passaggi ripetuti. Gli indici valgono fino a panelAfterSwap. Fra gli

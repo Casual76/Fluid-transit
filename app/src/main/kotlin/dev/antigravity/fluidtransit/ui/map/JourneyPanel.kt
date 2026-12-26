@@ -28,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +50,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleAction
@@ -67,6 +71,7 @@ import dev.antigravity.fluidengine.ui.fluid.icons.Check
 import dev.antigravity.fluidengine.ui.theme.FluidEmptyState
 import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
 import dev.antigravity.fluidengine.ui.theme.FluidTone
+import dev.antigravity.fluidtransit.data.routines.Routines
 import dev.antigravity.fluidtransit.routing.BundleReader
 import dev.antigravity.fluidtransit.routing.DepartureText
 import dev.antigravity.fluidtransit.routing.Ftb
@@ -525,8 +530,8 @@ fun JourneyDetailContent(
     toName: String,
     onDismiss: () -> Unit,
     backdrop: GlassBackdropState? = null,
-    /** (giorni 1-7, "arrive"|"depart", minuti dalla mezzanotte). */
-    onCreateRoutine: ((Set<Int>, String, Int) -> Boolean)? = null,
+    /** Giorni, ancoraggio e minuti dalla mezzanotte. Torna l'id salvato, o null se non si e' salvato. */
+    onCreateRoutine: ((Set<Int>, String, Int) -> Long?)? = null,
     onStart: (() -> Unit)? = null,
     /** Gli avvisi in corso sulle linee di QUESTO viaggio, gia' filtrati. */
     alerts: List<String>? = emptyList(),
@@ -837,19 +842,32 @@ fun JourneyDetailContent(
 
 internal class RoutineDraft {
     var open by mutableStateOf(false)
-    var created by mutableStateOf(false)
-    var days by mutableStateOf(setOf(1, 2, 3, 4, 5))
+    var createdId by mutableStateOf<Long?>(null)
+    var days by mutableStateOf(weekdays)
     var anchor by mutableStateOf("arrive")
 
+    fun created(id: Long) {
+        open = false
+        days = weekdays
+        anchor = "arrive"
+        createdId = id
+    }
+
     companion object {
+        private val weekdays = setOf(1, 2, 3, 4, 5)
         val Saver = listSaver<RoutineDraft, Any>(
-            save = { listOf(it.open, it.created, it.days.toIntArray(), it.anchor) },
+            save = { draft ->
+                draft.createdId?.let { listOf(it) } ?: listOf(draft.open, draft.days.toIntArray(), draft.anchor)
+            },
             restore = { values ->
                 RoutineDraft().apply {
-                    open = values[0] as Boolean
-                    created = values[1] as Boolean
-                    days = (values[2] as IntArray).toSet()
-                    anchor = values[3] as String
+                    if (values.size == 1) {
+                        createdId = values[0] as Long
+                    } else {
+                        open = values[0] as Boolean
+                        days = (values[1] as IntArray).toSet()
+                        anchor = values[2] as String
+                    }
                 }
             },
         )
@@ -865,18 +883,30 @@ private fun rememberRoutineDraft(j: UiJourney, toName: String = "") = key(toName
 internal fun RoutineForm(
     j: UiJourney,
     backdrop: GlassBackdropState,
-    onCreateRoutine: (Set<Int>, String, Int) -> Boolean,
+    onCreateRoutine: (Set<Int>, String, Int) -> Long?,
     /** Il margine ai lati: zero dentro la lista, che ha gia' il suo. */
     inset: androidx.compose.ui.unit.Dp = 20.dp,
     draft: RoutineDraft = rememberRoutineDraft(j),
 ) {
-    if (draft.created) {
+    val createdId = draft.createdId
+    if (createdId != null) {
         // La promessa dipende da Android, non da noi: si fa solo se l'avviso
         // puo' arrivare. Si rilegge a ogni ritorno nell'app, perche' la
         // risposta alla richiesta delle notifiche arriva dopo che questa
         // frase e' gia' comparsa, e chi le accende dalle impostazioni torna
         // e trova la frase giusta invece di quella del rifiuto.
         val context = androidx.compose.ui.platform.LocalContext.current
+        // Oggi puo' eliminare la routine mentre la scheda Mappa e' ferma.
+        // Come il widget, rileggo anche dopo un cambio fatto da un'altra istanza.
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        LaunchedEffect(lifecycle, draft, createdId) {
+            val store = Routines(context)
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                Routines.changes.collect {
+                    if (store.list().none { it.id == createdId } && store.readable) draft.createdId = null
+                }
+            }
+        }
         var alertsOn by remember {
             mutableStateOf(NotifMotivo.ROUTINE.canPost(context))
         }
@@ -977,7 +1007,7 @@ internal fun RoutineForm(
                 // "Arriva entro" si arrotonda in su ai 5 minuti: un margine
                 // onesto, non una promessa al secondo.
                 val anchorMinutes = if (anchor == "arrive") ((minutes + 4) / 5) * 5 else minutes
-                draft.created = onCreateRoutine(draft.days, anchor, anchorMinutes)
+                onCreateRoutine(draft.days, anchor, anchorMinutes)?.let(draft::created)
             },
             modifier = Modifier
                 .fillMaxWidth()

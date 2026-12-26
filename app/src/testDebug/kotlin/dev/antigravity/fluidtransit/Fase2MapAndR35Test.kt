@@ -62,6 +62,7 @@ import dev.antigravity.fluidtransit.data.notify.TransitNotify
 import dev.antigravity.fluidtransit.data.routines.RoutineText
 import dev.antigravity.fluidtransit.data.routines.Routines
 import dev.antigravity.fluidtransit.data.routines.saveAndSchedule
+import dev.antigravity.fluidtransit.data.store.SaveResult
 import dev.antigravity.fluidtransit.routing.Raptor
 import dev.antigravity.fluidtransit.ui.common.savedOrWarn
 import dev.antigravity.fluidtransit.ui.map.BottomGlassPanel
@@ -277,7 +278,7 @@ class Fase2MapAndR35Test {
                         backdrop = rememberGlassBackdrop(),
                         onCreateRoutine = { days, anchor, minutes ->
                             saved = Triple(days, anchor, minutes)
-                            false
+                            null
                         },
                     )
                 }
@@ -306,7 +307,7 @@ class Fase2MapAndR35Test {
     @Test
     fun `una scrittura fallita non conferma non arma la sveglia e lascia il modulo compilato`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val file = File(context.filesDir, "prova-routine.json")
+        val file = File(context.filesDir, "routines.json")
         // Il file puo' nascere, ma la scrittura di Durable accanto e' impossibile.
         assertTrue(File(file.path + ".part").mkdir())
         val store = Routines(file)
@@ -321,7 +322,8 @@ class Fase2MapAndR35Test {
                     RoutineForm(viaggio(), rememberGlassBackdrop(), onCreateRoutine = { days, anchor, minutes ->
                         attempts += Triple(days, anchor, minutes)
                         val r = Routines.Routine(id, "Casa", 43.7, 11.2, 43.8, 11.3, "Casa", days, anchor, minutes, true)
-                        store.saveAndSchedule(context, r).savedOrWarn(scope, null) { confirmed = true }
+                        val saved = store.saveAndSchedule(context, r).savedOrWarn(scope, null) { confirmed = true }
+                        if (saved) id else null
                     })
                 }
             }
@@ -343,6 +345,48 @@ class Fase2MapAndR35Test {
     }
 
     @Test
+    fun `la conferma resta se non si legge e sparisce quando Oggi elimina la routine`() {
+        val restore = StateRestorationTester(compose)
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = Routines(context)
+        val file = File(context.filesDir, "routines.json")
+        val backup = File(context.filesDir, "temporaneo.json")
+        val attempts = mutableListOf<Triple<Set<Int>, String, Int>>()
+        restore.setContent {
+            FluidTransitTheme(settings = EngineSettings(themeMode = ThemeMode.LIGHT), systemBars = false) {
+                Column(Modifier.fillMaxWidth()) {
+                    RoutineForm(viaggio(), rememberGlassBackdrop(), onCreateRoutine = { days, anchor, minutes ->
+                        attempts += Triple(days, anchor, minutes)
+                        val r = Routines.Routine(1, "Casa", 43.7, 11.2, 43.8, 11.3, "Casa", days, anchor, minutes, true)
+                        if (store.add(r) == SaveResult.SAVED) r.id else null
+                    })
+                }
+            }
+        }
+        compose.onNodeWithText("Fanne una routine").performClick()
+        compose.onNodeWithContentDescription("lunedì").performClick()
+        compose.onNodeWithText("Parti alle 07:45").performClick()
+        compose.onNodeWithContentDescription("Crea la routine").performClick()
+        compose.onNodeWithText("Routine creata", substring = true).assertIsDisplayed()
+
+        // La lettura al ripristino fallisce, ma il file non e' stato cancellato.
+        assertTrue(file.renameTo(backup))
+        assertTrue(file.mkdir())
+        restore.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("Routine creata", substring = true).assertIsDisplayed()
+        assertTrue(file.delete())
+        assertTrue(backup.renameTo(file))
+
+        compose.runOnIdle { assertEquals(SaveResult.SAVED, store.remove(1)) }
+        compose.onNodeWithText("Routine creata", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Fanne una routine").performClick()
+        compose.onNodeWithContentDescription("Crea la routine").performClick()
+        compose.waitForIdle()
+        assertEquals(Triple(setOf(2, 3, 4, 5), "depart", 465), attempts.first())
+        assertEquals(Triple(setOf(1, 2, 3, 4, 5), "arrive", 495), attempts.last())
+    }
+
+    @Test
     fun `la routine non promette l'avviso se e' spento solo il suo canale`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val nm = context.getSystemService(NotificationManager::class.java)
@@ -353,7 +397,10 @@ class Fase2MapAndR35Test {
         compose.setContent {
             FluidTransitTheme(settings = EngineSettings(themeMode = ThemeMode.LIGHT), systemBars = false) {
                 Column(Modifier.fillMaxWidth()) {
-                    RoutineForm(viaggio(), rememberGlassBackdrop(), onCreateRoutine = { _, _, _ -> true })
+                    RoutineForm(viaggio(), rememberGlassBackdrop(), onCreateRoutine = { days, anchor, minutes ->
+                        val r = Routines.Routine(1, "Casa", 43.7, 11.2, 43.8, 11.3, "Casa", days, anchor, minutes, true)
+                        if (Routines(context).add(r) == SaveResult.SAVED) r.id else null
+                    })
                 }
             }
         }
@@ -381,7 +428,7 @@ class Fase2MapAndR35Test {
                             createdDays = days
                             createdAnchor = anchor
                             createdMinutes = minutes
-                            true
+                            null
                         },
                     )
                 }

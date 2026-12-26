@@ -630,8 +630,8 @@ internal fun MapBottomPanels(
                                             val summary = "${DaysText.short(days)} · " +
                                                 (if (anchor == "arrive") "entro le " else "parti alle ") +
                                                 Times.clockOfDay(minutes)
-                                            onCreateRoutine(routine, summary)
-                                        } else false
+                                            if (onCreateRoutine(routine, summary)) routine.id else null
+                                        } else null
                                     }.takeIf { !partenzaDalCentro },
                                 )
                             }

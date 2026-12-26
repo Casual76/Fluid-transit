@@ -22,6 +22,21 @@ class PlannerOriginTest {
     }
 
     @Test
+    fun `il primo rilevamento oltre duecento metri conta solo se successivo al rientro`() {
+        val list = Panel.Journeys(place)
+        val stale = 43.78 to 11.25
+        val fixes = listOf(stale to 900L, moved to 1_100L)
+        val accepted = fixes.firstNotNullOfOrNull { (point, time) ->
+            locationIfNewer(point, time, afterElapsedNanos = 1_000L)?.takeIf {
+                movedSincePlanning(list, null, OriginText.HERE, start, it)
+            }
+        }
+        assertEquals(moved, accepted)
+        assertEquals(null, locationIfNewer(stale, 1_000L, afterElapsedNanos = 1_000L))
+        assertEquals(stale, locationIfNewer(stale, 900L, afterElapsedNanos = null))
+    }
+
+    @Test
     fun `al rientro si aggiorna solo un elenco dalla propria posizione oltre duecento metri`() {
         val list = Panel.Journeys(place)
         assertTrue(movedSincePlanning(list, null, OriginText.HERE, start, moved))

@@ -1153,12 +1153,14 @@ class TransitMapController(private val context: Context) {
 
     /** L'ultima posizione nota del GPS, se il componente e' attivo. */
     @SuppressLint("MissingPermission")
-    fun lastLocation(): Pair<Double, Double>? {
+    fun lastLocation(afterElapsedNanos: Long? = null): Pair<Double, Double>? {
         val m = map ?: return null
         if (!locationEnabled) return null
         val c = m.locationComponent
         if (!c.isLocationComponentActivated) return null
-        return c.lastKnownLocation?.let { it.latitude to it.longitude }
+        return c.lastKnownLocation?.let {
+            locationIfNewer(it.latitude to it.longitude, it.elapsedRealtimeNanos, afterElapsedNanos)
+        }
     }
 
     private fun pushBusFeatures(style: Style) {

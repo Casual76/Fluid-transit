@@ -19,6 +19,14 @@ internal fun swappedDestination(
     return PlaceRef(OriginText.MAP_CENTER, "", point.first, point.second)
 }
 
+// L'orologio monotono di Location e' lo stesso del rientro, anche
+// se il telefono ha cambiato l'ora durante la pausa.
+internal fun locationIfNewer(
+    point: Pair<Double, Double>,
+    measuredAtNanos: Long,
+    afterElapsedNanos: Long?,
+): Pair<Double, Double>? = point.takeIf { afterElapsedNanos == null || measuredAtNanos > afterElapsedNanos }
+
 internal fun movedSincePlanning(
     panel: Panel?,
     origin: PlaceRef?,

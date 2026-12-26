@@ -1321,13 +1321,14 @@ fun MapScreen(
             // MapLibre puo' ripartire con l'ultimo rilevamento di prima della
             // pausa. Aspettiamo quello nuovo come al primo avvio, una volta
             // per rientro e solo sull'elenco che era gia' aperto.
+            val resumedAtNanos = android.os.SystemClock.elapsedRealtimeNanos()
             val aperto = panel as? Panel.Journeys ?: return@repeatOnLifecycle
             if (originRef != null || journeyFrom != dev.antigravity.fluidtransit.routing.OriginText.HERE) {
                 return@repeatOnLifecycle
             }
             repeat(30) {
                 if (panel !== aperto || !locationGranted || !serviceOn) return@repeatOnLifecycle
-                val loc = controller.lastLocation()
+                val loc = controller.lastLocation(afterElapsedNanos = resumedAtNanos)
                 if (movedSincePlanning(panel, originRef, journeyFrom, journeyOrigin, loc)) {
                     journeyOrigin = loc
                     return@repeatOnLifecycle

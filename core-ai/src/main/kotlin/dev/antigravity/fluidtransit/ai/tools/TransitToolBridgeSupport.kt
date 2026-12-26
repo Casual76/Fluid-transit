@@ -248,6 +248,8 @@ object TransitToolBridgeSupport {
                 error = ToolError("timeout", raw.text, retryable = false),
             )
             ActionOutcome.FAILED,
+            ActionOutcome.READ_FAILED,
+            ActionOutcome.WRITE_FAILED,
             ActionOutcome.REJECTED,
             ActionOutcome.UNAVAILABLE,
             ActionOutcome.NO_ITINERARY,

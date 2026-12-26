@@ -13,8 +13,13 @@ import dev.antigravity.fluidtransit.ai.tools.StarredStop
 import dev.antigravity.fluidtransit.ai.tools.StopHit
 import dev.antigravity.fluidtransit.ai.tools.TransitBridge
 import dev.antigravity.fluidtransit.data.bundle.BundleManager.BundleState
+import dev.antigravity.fluidtransit.data.favorites.Favorites
 import dev.antigravity.fluidtransit.data.places.PlacesManager
 import dev.antigravity.fluidtransit.data.routines.Routines
+import dev.antigravity.fluidtransit.data.routines.removeAndCancel
+import dev.antigravity.fluidtransit.data.routines.saveAndSchedule
+import dev.antigravity.fluidtransit.data.routines.setEnabledAndSchedule
+import dev.antigravity.fluidtransit.data.store.SaveResult
 import dev.antigravity.fluidtransit.routing.BundleReader
 import dev.antigravity.fluidtransit.routing.DelayModel
 import dev.antigravity.fluidtransit.routing.LiveAge
@@ -486,6 +491,10 @@ class AssistantBridge(private val app: FluidTransitApp) : TransitBridge {
         }
     }
 
+    override val savedPlacesReadable: Boolean get() = app.savedPlaces.readable
+    override val routinesReadable: Boolean get() = app.routines.readable
+    override val favoritesReadable: Boolean get() = app.favorites.readable
+
     override fun routines(): List<RoutineInfo> = app.routines.list().map { r ->
         RoutineInfo(
             id = r.id,
@@ -520,63 +529,32 @@ class AssistantBridge(private val app: FluidTransitApp) : TransitBridge {
      * un messaggio verso chi la mappa ce l'ha in mano.
      */
     suspend fun execute(action: AssistantAction): ActionOutcome = when (action) {
-        is AssistantAction.UnstarStop -> {
-            if (app.favorites.isStopFavorite(action.idHashHex)) app.favorites.toggleStop(action.idHashHex, action.name)
-            dataChangedFlow.tryEmit(Unit)
-            ActionOutcome.DONE
-        }
-        is AssistantAction.UnstarRoute -> {
-            if (app.favorites.isRouteFavorite(action.idHashHex)) app.favorites.toggleRoute(action.idHashHex, action.shortName, 0)
-            dataChangedFlow.tryEmit(Unit)
-            ActionOutcome.DONE
-        }
-        is AssistantAction.RemoveSavedPlace -> {
-            app.savedPlaces.remove(action.id)
-            dataChangedFlow.tryEmit(Unit)
-            ActionOutcome.DONE
-        }
-        // Salvare un posto e mettere una stella sono scritture di dati: stavano nella
-        // mappa, e da un assistente esterno (PampAI) l'azione si perdeva senza una parola
-        // mentre la risposta diceva "salvato". Si fanno qui, e la mappa ne riceve solo la
-        // notizia per rileggere i suoi suggerimenti.
-        is AssistantAction.SavePlace -> {
-            app.savedPlaces.add(action.label, action.point.lat, action.point.lon)
-            dataChangedFlow.tryEmit(Unit)
-            ActionOutcome.DONE
-        }
-        is AssistantAction.StarStop -> {
-            // `toggleStop` inverte: una fermata che la stella ce l'ha gia' se la
-            // vedrebbe togliere da un "mettila fra i preferiti".
-            if (!app.favorites.isStopFavorite(action.idHashHex)) {
-                app.favorites.toggleStop(action.idHashHex, action.name)
-            }
-            dataChangedFlow.tryEmit(Unit)
-            ActionOutcome.DONE
-        }
+        is AssistantAction.UnstarStop -> app.favorites.removeStop(action.idHashHex).mapChange()
+        is AssistantAction.UnstarRoute -> app.favorites.removeRoute(action.idHashHex).mapChange()
+        is AssistantAction.RemoveSavedPlace -> app.savedPlaces.remove(action.id).mapChange()
+        is AssistantAction.SavePlace ->
+            app.savedPlaces.add(action.label, action.point.lat, action.point.lon).mapChange()
+        // Una richiesta di mettere la stella non deve toglierla se c'e' gia'.
+        is AssistantAction.StarStop ->
+            app.favorites.addStop(Favorites.Stop(action.idHashHex, action.name)).mapChange(adding = true)
         is AssistantAction.StarRoute -> {
             val r = reader
             if (r == null) {
                 ActionOutcome.NO_DATA
             } else {
                 val hash = java.lang.Long.toHexString(r.routeIdHash(action.routeIndex))
-                if (!app.favorites.isRouteFavorite(hash)) {
-                    app.favorites.toggleRoute(hash, action.shortName, r.routeDisplayColor(action.routeIndex))
-                }
-                dataChangedFlow.tryEmit(Unit)
-                ActionOutcome.DONE
+                val route = Favorites.Route(hash, action.shortName, r.routeDisplayColor(action.routeIndex))
+                app.favorites.addRoute(route).mapChange(adding = true)
             }
         }
         AssistantAction.StopNavigation -> {
             app.navigation.stop(app)
             ActionOutcome.DONE
         }
-        is AssistantAction.SetRoutineEnabled -> setRoutineEnabled(action)
+        is AssistantAction.SetRoutineEnabled ->
+            app.routines.setEnabledAndSchedule(app, action.id, action.enabled).outcome()
         is AssistantAction.CreateRoutine -> createRoutine(action)
-        is AssistantAction.RemoveRoutine -> {
-            app.routines.remove(action.id)
-            dev.antigravity.fluidtransit.data.routines.RoutineScheduler.cancel(app, action.id)
-            ActionOutcome.DONE
-        }
+        is AssistantAction.RemoveRoutine -> app.routines.removeAndCancel(app, action.id).outcome()
         AssistantAction.RefreshData -> {
             app.bundleManager.retry()
             ActionOutcome.DONE
@@ -584,24 +562,17 @@ class AssistantBridge(private val app: FluidTransitApp) : TransitBridge {
         else -> onMap(action)
     }
 
-    /**
-     * Accende o spegne una routine, e arma o toglie la sveglia.
-     *
-     * Cambiava solo il flag: dopo "metti in pausa" la sveglia gia' armata
-     * scattava, trovava la routine spenta e non ne armava un'altra; il
-     * "riattivala" detto dopo lasciava la routine "attiva" in Oggi e nessuna
-     * sveglia in nessun posto, fino al prossimo avvio a freddo. La scheda
-     * Oggi fa gia' cosi' (aggiorna, poi arma o cancella): qui lo stesso.
-     * Ricostruita a mano perche' `Routine` non e' una data class, con
-     * `lastComputeEpoch` incluso — senza, un "oggi nessun bus utile" tornava
-     * "il consiglio arriva da solo".
-     */
-    private fun setRoutineEnabled(action: AssistantAction.SetRoutineEnabled): ActionOutcome {
-        if (app.routines.list().none { it.id == action.id }) return ActionOutcome.NOT_FOUND
-        // La stessa strada di Oggi: spegnere toglie avviso e sveglia,
-        // riaccendere ne arma una. Due copie si erano gia' staccate una volta.
-        dev.antigravity.fluidtransit.data.routines.RoutineScheduler.setEnabled(app, action.id, action.enabled)
-        return ActionOutcome.DONE
+    private fun SaveResult.outcome(): ActionOutcome = when (this) {
+        SaveResult.SAVED -> ActionOutcome.DONE
+        SaveResult.UNCHANGED -> ActionOutcome.NOT_FOUND
+        SaveResult.READ_FAILED -> ActionOutcome.READ_FAILED
+        SaveResult.WRITE_FAILED -> ActionOutcome.WRITE_FAILED
+    }
+
+    private fun SaveResult.mapChange(adding: Boolean = false): ActionOutcome {
+        if (this == SaveResult.SAVED) dataChangedFlow.tryEmit(Unit)
+        if (adding && this == SaveResult.UNCHANGED) return ActionOutcome.DONE
+        return outcome()
     }
 
     /**
@@ -629,8 +600,8 @@ class AssistantBridge(private val app: FluidTransitApp) : TransitBridge {
             anchorMinutes = action.anchorMinutes,
             enabled = true,
         )
-        app.routines.add(routine)
-        dev.antigravity.fluidtransit.data.routines.RoutineScheduler.scheduleNextCompute(app, routine)
+        val result = app.routines.saveAndSchedule(app, routine)
+        if (result != SaveResult.SAVED) return result.outcome()
         // Il permesso delle notifiche lo chiede la mappa, se c'e': la strada manuale lo chiedeva,
         // e senza una routine "attiva" in Oggi non avverte mai.
         routineCreatedFlow.tryEmit(Unit)

@@ -4,6 +4,7 @@ import dev.antigravity.fluidtransit.routing.BundleReader
 import dev.antigravity.fluidtransit.routing.DelayModel
 import dev.antigravity.fluidtransit.routing.PlacesSearch
 import dev.antigravity.fluidtransit.routing.Raptor
+import dev.antigravity.fluidtransit.routing.SaveText
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -201,6 +202,20 @@ class AssistantToolsTest {
     }
 
     // ------------------------------------------------ salva_posto
+
+    @Test
+    fun `un posto non salvato dice se e' mancata la lettura o la scrittura`() = runBlocking {
+        val sink = Sink()
+        val bridge = Bridge(here0 = 43.77 to 11.25)
+        for ((outcome, message) in listOf(
+            ActionOutcome.READ_FAILED to SaveText.READ_FAILED,
+            ActionOutcome.WRITE_FAILED to SaveText.WRITE_FAILED,
+        )) {
+            sink.outcome = outcome
+            val out = SavePlaceTool().answer(args("nome" to "Casa"), ctx(bridge, sink))
+            assertEquals("${SaveText.TITLE}. $message", out)
+        }
+    }
 
     @Test
     fun `salva questo posto senza dove usa la posizione`() = runBlocking {

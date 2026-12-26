@@ -2,6 +2,8 @@ package dev.antigravity.fluidtransit.data.routines
 
 import android.content.Context
 import dev.antigravity.fluidtransit.data.store.JsonArchive
+import dev.antigravity.fluidtransit.data.store.SaveResult
+import dev.antigravity.fluidtransit.data.store.afterWrite
 import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -96,29 +98,29 @@ class Routines(file: File) {
     // scheduler scrive dal suo thread mentre Oggi scrive dal principale), e un
     // leggi-modifica-scrivi interrotto a meta' perderebbe l'una o l'altra.
     @Synchronized
-    fun add(r: Routine) {
-        val before = archive.read() ?: return
-        if (write(before, before.value.filter { it.id != r.id } + r)) {
+    fun add(r: Routine): SaveResult {
+        val before = archive.read() ?: return SaveResult.READ_FAILED
+        return afterWrite(write(before, before.value.filter { it.id != r.id } + r)) {
             onMutation?.invoke(Mutation.Upserted(r))
         }
     }
 
     @Synchronized
-    fun remove(id: Long) {
-        val before = archive.read() ?: return
+    fun remove(id: Long): SaveResult {
+        val before = archive.read() ?: return SaveResult.READ_FAILED
         val current = before.value
         val next = current.filter { it.id != id }
-        if (next.size == current.size) return
-        if (write(before, next)) {
+        if (next.size == current.size) return SaveResult.UNCHANGED
+        return afterWrite(write(before, next)) {
             onMutation?.invoke(Mutation.Removed(id))
         }
     }
 
     @Synchronized
-    fun update(id: Long, transform: (Routine) -> Routine) {
-        val before = archive.read() ?: return
+    fun update(id: Long, transform: (Routine) -> Routine): SaveResult {
+        val before = archive.read() ?: return SaveResult.READ_FAILED
         val current = before.value
-        if (current.none { it.id == id }) return
+        if (current.none { it.id == id }) return SaveResult.UNCHANGED
         var structuralChange: Routine? = null
         val updated = current.map { existing ->
             if (existing.id == id) {
@@ -129,7 +131,7 @@ class Routines(file: File) {
                 existing
             }
         }
-        if (write(before, updated)) {
+        return afterWrite(write(before, updated)) {
             structuralChange?.let { onMutation?.invoke(Mutation.Upserted(it)) }
         }
     }

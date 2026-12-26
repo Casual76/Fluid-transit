@@ -60,7 +60,7 @@ class PanelAfterSwapTest {
 
     @Test
     fun `il dettaglio di un viaggio torna all'elenco della stessa destinazione`() {
-        val r = fate(Panel.JourneyDetail(luogo, 2)) as PanelFate.Replace
+        val r = fate(Panel.JourneyDetail(luogo, "1:3:2:5:4:1234")) as PanelFate.Replace
         val p = r.panel as Panel.Journeys
         assertSame(luogo, p.to)
     }

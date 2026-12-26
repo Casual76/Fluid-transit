@@ -286,7 +286,7 @@ fun JourneysContent(
     timeLabel: String,
     backdrop: GlassBackdropState,
     onTimeTap: () -> Unit,
-    onPick: (Int) -> Unit,
+    onPick: (UiJourney) -> Unit,
     onDismiss: () -> Unit,
 ) {
     Row(
@@ -400,7 +400,7 @@ fun JourneysContent(
             ) {
                 items(journeys.size) { i ->
                     if (i > 0) FluidHairline()
-                    JourneyRow(journeys[i]) { onPick(i) }
+                    JourneyRow(journeys[i]) { onPick(journeys[i]) }
                 }
                 // Ne stanno ancora arrivando: senza questa riga una lista di
                 // due viaggi sembra la risposta finita, e chi la legge se ne

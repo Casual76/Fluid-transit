@@ -65,7 +65,7 @@ class PanelOnMapTest {
             Panel.Stop(StopTap("abc", "Duomo")),
             Panel.Nearby,
             Panel.Journeys(luogo),
-            Panel.JourneyDetail(luogo, 0),
+            Panel.JourneyDetail(luogo, "1:3:2:5:4:1234"),
         )
         for (p in nessuno) {
             val m = PanelOnMap.of(p)

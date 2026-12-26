@@ -247,7 +247,7 @@ internal fun MapBottomPanels(
                             is Panel.Place -> "place-${state.ref.lat}-${state.ref.lon}"
                             is Panel.Nearby -> "nearby"
                             is Panel.Journeys -> "journeys-${state.to.lat}"
-                            is Panel.JourneyDetail -> "jdetail-${state.index}"
+                            is Panel.JourneyDetail -> "jdetail-${state.key}"
                         }
                     },
                     label = "panelContent",
@@ -574,13 +574,13 @@ internal fun MapBottomPanels(
                                 },
                                 backdrop = backdrop,
                                 onTimeTap = onOpenTimeDialog,
-                                onPick = { i -> onSetPanel(Panel.JourneyDetail(state.to, i)) },
+                                onPick = { onSetPanel(Panel.JourneyDetail(state.to, it)) },
                                 onDismiss = { onSetPanel(Panel.Place(state.to)) },
                             )
                         }
 
                         is Panel.JourneyDetail -> Column {
-                            val j = journeys?.getOrNull(state.index)
+                            val j = state.journey
                             if (j != null) {
                                 JourneyDetailContent(
                                     j = j,

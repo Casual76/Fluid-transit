@@ -1738,8 +1738,8 @@ fun MapScreen(
         // orario" — e cambiare orario non serviva a niente.
         parziali.close()
         mostraParziali.join()
-        journeysSearching = false
         if (raw == null) {
+            journeysSearching = false
             // Un ricalcolo che non riesce non butta la lista buona: i ritardi
             // restano quelli di un minuto fa, che e' meglio di "non sono
             // riuscito" su viaggi che c'erano.
@@ -1754,6 +1754,7 @@ fun MapScreen(
             val liveTrips = rtNow?.delayByTrip?.keys.orEmpty()
             runCatching { raw.map { UiJourney.of(reader, it, liveTrips) } }.getOrNull()
         }
+        journeysSearching = false
         if (nuovi == null) {
             if (!stessaDomanda) {
                 journeysFailed = true
@@ -1761,16 +1762,12 @@ fun MapScreen(
             }
             return@produceState
         }
-        // Col dettaglio di un viaggio aperto l'elenco non cambia: il dettaglio
-        // punta a una riga per indice, e un elenco rifatto gli metterebbe sotto
-        // un altro viaggio (il ricalcolo puo' essere partito prima del tocco).
-        // Si dimentica la firma dei ritardi, cosi' quando si torna all'elenco
-        // il ricalcolo riparte.
-        if (stessaDomanda && panel is Panel.JourneyDetail) {
-            journeysLiveSig = null
-            return@produceState
-        }
         value = nuovi
+    }
+
+    LaunchedEffect(panel, journeys, journeysSearching) {
+        val detail = panel as? Panel.JourneyDetail ?: return@LaunchedEffect
+        panel = detail.updated(journeys, journeysSearching)
     }
 
     // I ritardi nuovi rifanno l'elenco, al massimo una volta al minuto e solo
@@ -1802,7 +1799,7 @@ fun MapScreen(
     // Il motore calcola sul percorso di tabella: se una delle linee oggi e'
     // deviata, il viaggio proposto puo' non esistere come e' scritto.
     val currentJourneyRoutes = (panel as? Panel.JourneyDetail)
-        ?.let { journeys?.getOrNull(it.index) }
+        ?.journey
         ?.raw?.legs
         ?.filterIsInstance<dev.antigravity.fluidtransit.routing.Raptor.Leg.Ride>()
         ?.map { it.route }
@@ -1854,11 +1851,11 @@ fun MapScreen(
         if (attesa > 0) kotlinx.coroutines.delay(attesa)
         nowRefresh++
     }
-    LaunchedEffect(panel, journeys, navState) {
+    LaunchedEffect(panel, navState) {
         val p = panel
         val r2 = ready?.reader
         if (p is Panel.JourneyDetail && r2 != null) {
-            val j = journeys?.getOrNull(p.index) ?: return@LaunchedEffect
+            val j = p.journey ?: return@LaunchedEffect
             val (shape, bbox) = withContext(Dispatchers.Default) {
                 buildJourneyGeometry(r2, j.raw)
             }

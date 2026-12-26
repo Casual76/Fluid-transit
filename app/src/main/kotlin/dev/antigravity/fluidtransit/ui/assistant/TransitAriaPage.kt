@@ -185,7 +185,7 @@ internal fun buildTransitAriaPage(
         }
 
         is Panel.JourneyDetail -> {
-            val selected = journeys?.getOrNull(panel.index)
+            val selected = panel.journey
             val safeFrom = sanitizePersonalPlace(
                 journeyFrom,
                 normalizedSaved,

@@ -2497,4 +2497,40 @@ class Fase6SyncAccountBackupTest {
         assertTrue(report.contains("412 mezzi"))
         assertFalse("Il filtro PII deve rimuovere eventuali email", report.contains("alessio@example.com"))
     }
+
+    /**
+     * I file sono quelli che la 2.0.0 lascia a chi e' dentro con l'account (`dati-2.0.0/conto`). Il
+     * registro qui e' vuoto, il caso peggiore: il proprietario dice «semina finita» e nessuno sa piu' di
+     * chi siano le voci.
+     */
+    @Test
+    fun `chi aggiorna dalla 2_0_0 con l'account dentro tiene le sue cose e l'altro telefono le riceve`() = runBlocking {
+        val dati = File(requireNotNull(javaClass.classLoader!!.getResource("dati-2.0.0/conto")).toURI())
+        val dir = tempDir("ft-da-200")
+        dati.copyRecursively(dir, overwrite = true)
+        val prima = JSONObject(File(dir, TransitSyncCoordinator.SYNC_OWNER_FILE).readText())
+        assertEquals(profileA.id, prima.getString("accountId"))
+        assertTrue(prima.getBoolean("seedComplete"))
+        val relay = MemorySyncRelay()
+        fun gateway() = FakeAccountGateway(
+            initialState = AccountState.SignedIn(profileA),
+            appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyEpoch1)),
+        )
+        val aggiornato = DeviceRig(dir, "genera", gateway(), FakeSyncRelay(relay), CoroutineScope(SupervisorJob()))
+        val altro = DeviceRig(tempDir("ft-altro"), "altro", gateway(), FakeSyncRelay(relay), CoroutineScope(SupervisorJob()))
+        try {
+            assertNull(aggiornato.coordinator.syncNow()!!.failure)
+            assertNull(altro.coordinator.syncNow()!!.failure)
+            for (dev in listOf(aggiornato, altro)) {
+                assertEquals(listOf("ab12cd"), dev.favorites.stops().map { it.idHashHex })
+                assertEquals(listOf("ff0012"), dev.favorites.routes().map { it.idHashHex })
+                assertEquals(listOf("Casa"), dev.savedPlaces.load().map { it.label })
+                assertEquals(listOf("Mattina"), dev.routines.list().map { it.label })
+            }
+            assertEquals(0, aggiornato.wipedCallbackCount)
+        } finally {
+            aggiornato.close()
+            altro.close()
+        }
+    }
 }

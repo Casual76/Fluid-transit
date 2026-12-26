@@ -1,0 +1,20 @@
+    @Test
+    fun `genera i file di chi e' dentro con l'account`() = runBlocking<Unit> {
+        val gw = FakeAccountGateway(
+            initialState = AccountState.SignedIn(profileA),
+            appKeyResult = AppKeyResult.Ok(1, mapOf(1 to appKeyEpoch1)),
+        )
+        val dev = DeviceRig(tempDir("ft-genera-200"), "genera", gw, FakeSyncRelay(), CoroutineScope(SupervisorJob()))
+        try {
+            dev.favorites.toggleStop("ab12cd", "Soderini")
+            dev.favorites.toggleRoute("ff0012", "12", 0xE67E22)
+            dev.savedPlaces.add("Casa", 43.775, 11.255)
+            dev.routines.add(newRoutine(101L, "Mattina"))
+            assertNull(dev.coordinator.syncNow()!!.failure)
+            val uscita = File(System.getenv("DATI_200") ?: error("manca DATI_200"), "conto")
+            uscita.deleteRecursively()
+            dev.dir.copyRecursively(uscita)
+        } finally {
+            dev.close()
+        }
+    }

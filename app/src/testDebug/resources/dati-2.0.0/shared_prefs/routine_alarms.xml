@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <string name="1730000000002">compute|1798323300|20814|0</string>
+    <string name="1730000000001">plan|1798431000|20815|0</string>
+    <long name="notified:1730000000001" value="20030" />
+    <string name="signature:1730000000002">depart|0|[6, 7]|43.8|11.25|43.7764|11.2478</string>
+    <string name="signature:1730000000001">arrive|490|[1, 2, 3, 4, 5]|43.7764|11.2478|43.782|11.26</string>
+</map>

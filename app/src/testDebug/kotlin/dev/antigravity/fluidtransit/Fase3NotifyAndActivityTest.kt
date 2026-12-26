@@ -2,7 +2,6 @@ package dev.antigravity.fluidtransit
 
 import android.app.Application
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.os.Looper
@@ -145,8 +144,11 @@ class Fase3NotifyAndActivityTest {
             NotifMotivo.ROUTINE to TransitNotify.ChannelRoutine,
             NotifMotivo.VIAGGIO to TransitNotify.ChannelNavAlert,
         )) {
-            nm.deleteNotificationChannel(channel.id)
-            nm.createNotificationChannel(NotificationChannel(channel.id, channel.name, NotificationManager.IMPORTANCE_NONE))
+            // Robolectric 4.17 recupera il canale cancellato e alla ricreazione
+            // accetta solo un'importanza piu' bassa. Qui e' l'utente a cambiarla.
+            val systemChannel = requireNotNull(nm.getNotificationChannel(channel.id))
+            val original = systemChannel.importance
+            systemChannel.importance = NotificationManager.IMPORTANCE_NONE
             assertTrue(nm.areNotificationsEnabled())
             assertFalse(motivo.canPost(context))
             assertTrue(NotifMotivo.entries.single { it != motivo }.canPost(context))
@@ -155,8 +157,7 @@ class Fase3NotifyAndActivityTest {
             assertEquals(context.packageName, intent.getStringExtra(Settings.EXTRA_APP_PACKAGE))
             assertEquals(channel.id, intent.getStringExtra(Settings.EXTRA_CHANNEL_ID))
 
-            nm.deleteNotificationChannel(channel.id)
-            nm.createNotificationChannel(NotificationChannel(channel.id, channel.name, NotificationManager.IMPORTANCE_HIGH))
+            systemChannel.importance = original
             assertTrue(motivo.canPost(context))
             assertNull(motivo.impostazioni(context, perSempre = true))
         }

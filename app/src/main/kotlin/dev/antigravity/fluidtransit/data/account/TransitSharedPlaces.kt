@@ -5,11 +5,15 @@ import dev.antigravity.fluidengine.account.Place
 import dev.antigravity.fluidengine.account.PlacesAccess
 import dev.antigravity.fluidengine.account.PlacesResult
 import dev.antigravity.fluidtransit.data.places.SavedPlaces
+import dev.antigravity.fluidtransit.routing.BundleReader
 import java.util.Locale
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -28,20 +32,23 @@ data class MergedSavedPlace(
 
 /**
  * Unisce i posti locali con quelli condivisi di Pampa Store senza doppioni:
- * un'etichetta gia' salvata localmente in Fluid Transit vince su quella
- * condivisa, mentre i luoghi dell'account con etichetta distinta compaiono in
- * coda con [MergedSavedPlace.fromAccount] = true e un id negativo deterministico
- * che non collide mai con i timestamp positivi di [SavedPlaces].
+ * stesso nome nello stesso punto e' lo stesso posto, e vince quello locale. I
+ * luoghi dell'account compaiono in coda con [MergedSavedPlace.fromAccount] =
+ * true e un id negativo deterministico che non collide mai con i timestamp
+ * positivi di [SavedPlaces].
+ *
+ * Fino alla 2.0.1 bastava il nome uguale: la Casa dell'account spariva dalla
+ * mappa se qui ce n'era un'altra, anche dall'altra parte della citta', e niente
+ * diceva perche'. Due posti diversi si vedono tutti e due (Alessio, 26/12/2026).
  */
 fun mergePlacesWithShared(
     local: List<SavedPlaces.Entry>,
     shared: List<Place>,
 ): List<MergedSavedPlace> {
     val out = ArrayList<MergedSavedPlace>(local.size + shared.size)
-    val seenLabels = HashSet<String>(local.size + shared.size)
+    val seen = HashMap<String, MutableList<Pair<Double, Double>>>(local.size + shared.size)
     for (entry in local) {
-        val norm = entry.label.trim().lowercase(Locale.ITALY)
-        seenLabels += norm
+        seen.getOrPut(labelKey(entry.label)) { ArrayList(2) } += entry.lat to entry.lon
         out += MergedSavedPlace(
             id = entry.id,
             label = entry.label,
@@ -56,8 +63,14 @@ fun mergePlacesWithShared(
         if (label.isEmpty()) continue
         if (!place.latitude.isFinite() || !place.longitude.isFinite()) continue
         if (place.latitude == 0.0 && place.longitude == 0.0) continue
-        val norm = label.lowercase(Locale.ITALY)
-        if (!seenLabels.add(norm)) continue
+        val omonimi = seen.getOrPut(labelKey(label)) { ArrayList(2) }
+        if (omonimi.any { (lat, lon) ->
+                BundleReader.haversine(lat, lon, place.latitude, place.longitude) <= SAME_ACCOUNT_PLACE_M
+            }
+        ) {
+            continue
+        }
+        omonimi += place.latitude to place.longitude
         out += MergedSavedPlace(
             id = -((place.id.hashCode().toLong() and 0x7FFF_FFFFL) + 1L),
             label = label,
@@ -70,6 +83,11 @@ fun mergePlacesWithShared(
     return out
 }
 
+/** Entro qui lo stesso nome e' lo stesso posto: nessuno segna due volte Casa sullo stesso portone. */
+private const val SAME_ACCOUNT_PLACE_M = 250.0
+
+private fun labelKey(label: String): String = label.trim().lowercase(Locale.ITALY)
+
 private fun displayLabelForSharedPlace(place: Place): String {
     val trimmed = place.name.trim()
     if (trimmed.isNotEmpty()) return trimmed
@@ -79,6 +97,55 @@ private fun displayLabelForSharedPlace(place: Place): String {
         Place.SCHOOL -> "Scuola"
         else -> ""
     }
+}
+
+/** Com'e' andato il salvataggio di un posto fra i luoghi dell'Account Pampa. */
+enum class AccountPlaceSave { SAVED, NOT_ALLOWED, NO_STORE }
+
+/**
+ * Se ha senso proporre di salvare un posto anche nell'Account Pampa.
+ *
+ * Con l'account chiuso al pubblico non si nomina: Pampa Store risponde
+ * «mai chiesto» anche a chi un account non puo' averlo (R39.4). Un permesso
+ * gia' dato continua invece a valere.
+ */
+fun offersAccountSave(access: PlacesAccess, accountVisible: Boolean): Boolean = when (access) {
+    PlacesAccess.READ, PlacesAccess.READ_WRITE -> true
+    PlacesAccess.NOT_ASKED, PlacesAccess.DENIED -> accountVisible
+    PlacesAccess.NEVER, PlacesAccess.NO_STORE -> false
+}
+
+/**
+ * Il luogo comune da scrivere per un posto salvato qui.
+ *
+ * Un nome gia' usato nell'account si sposta e tiene il suo id, come fa
+ * [SavedPlaces.add] con quelli locali: con un id nuovo l'utente si troverebbe
+ * due Case in tutte le app Pampa.
+ */
+internal fun accountPlaceFor(
+    existing: List<Place>,
+    label: String,
+    lat: Double,
+    lon: Double,
+    address: String?,
+    newId: () -> String = { UUID.randomUUID().toString() },
+): Place {
+    val name = label.trim()
+    val same = existing.firstOrNull { labelKey(displayLabelForSharedPlace(it)) == labelKey(name) }
+    val kind = when (labelKey(name)) {
+        "casa" -> Place.HOME
+        "lavoro" -> Place.WORK
+        "scuola" -> Place.SCHOOL
+        else -> same?.kind ?: Place.OTHER
+    }
+    return Place(
+        id = same?.id ?: newId(),
+        name = name,
+        kind = kind,
+        latitude = lat,
+        longitude = lon,
+        address = address?.trim()?.takeIf { it.isNotEmpty() },
+    )
 }
 
 /**
@@ -149,6 +216,43 @@ class TransitSharedPlaces(
     fun refreshAccessAsync() {
         scope.launch { refreshAccess() }
     }
+
+    /**
+     * Scrive un posto fra i luoghi dell'Account Pampa.
+     *
+     * Gira nello scope dell'app: chi salva e ruota il telefono, o cambia
+     * scheda, non deve lasciare la scrittura a meta'. Il permesso si rilegge
+     * adesso e non si prende da [access]: puo' essere stato tolto in Pampa
+     * Store con la scheda aperta.
+     */
+    suspend fun save(label: String, lat: Double, lon: Double, address: String?): AccountPlaceSave =
+        scope.async {
+            when (refreshAccess()) {
+                PlacesAccess.READ_WRITE -> Unit
+                PlacesAccess.NO_STORE -> return@async AccountPlaceSave.NO_STORE
+                else -> return@async AccountPlaceSave.NOT_ALLOWED
+            }
+            // L'elenco si rilegge: con quello in memoria ancora vuoto, una Casa che
+            // c'e' gia' sembrerebbe nuova e ne nascerebbe una seconda.
+            val existing = when (val now = runCatching { gateway.places().first() }.getOrNull()) {
+                is PlacesResult.Ok -> now.places
+                PlacesResult.NotAllowed -> return@async AccountPlaceSave.NOT_ALLOWED
+                PlacesResult.NoStore, null -> return@async AccountPlaceSave.NO_STORE
+            }
+            val result = runCatching {
+                gateway.putPlace(accountPlaceFor(existing, label, lat, lon, address))
+            }.getOrDefault(PlacesResult.NoStore)
+            when (result) {
+                is PlacesResult.Ok -> {
+                    // Lo Store avvisa anche noi, ma un attimo dopo: senza, il
+                    // posto appena salvato non sarebbe ancora sulla mappa.
+                    if (hasReadPermission()) _places.value = result.places
+                    AccountPlaceSave.SAVED
+                }
+                PlacesResult.NotAllowed -> AccountPlaceSave.NOT_ALLOWED
+                PlacesResult.NoStore -> AccountPlaceSave.NO_STORE
+            }
+        }.await()
 
     fun requestIntent(write: Boolean = false): Intent? = gateway.placesRequestIntent(write)
 

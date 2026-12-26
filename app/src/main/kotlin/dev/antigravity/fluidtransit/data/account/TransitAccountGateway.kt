@@ -7,6 +7,7 @@ import dev.antigravity.fluidengine.account.AppKeyResult
 import dev.antigravity.fluidengine.account.BackupInfo
 import dev.antigravity.fluidengine.account.KeyPurpose
 import dev.antigravity.fluidengine.account.PampaAccount
+import dev.antigravity.fluidengine.account.Place
 import dev.antigravity.fluidengine.account.PlacesAccess
 import dev.antigravity.fluidengine.account.PlacesResult
 import dev.antigravity.fluidengine.account.TokenResult
@@ -36,6 +37,9 @@ interface TransitAccountGateway {
     suspend fun availableBackups(): List<BackupInfo> = emptyList()
     fun places(): Flow<PlacesResult>
     suspend fun placesAccess(): PlacesAccess
+
+    /** Aggiunge o sposta un luogo comune, se l'utente ha dato il permesso di scrivere. */
+    suspend fun putPlace(place: Place): PlacesResult = PlacesResult.NoStore
     fun placesRequestIntent(write: Boolean = false): Intent?
     fun storeIntent(section: String): Intent?
     fun onWiped(handler: suspend () -> Unit)
@@ -68,6 +72,8 @@ class PampaAccountGateway(context: Context) : TransitAccountGateway {
     override fun places(): Flow<PlacesResult> = PampaAccount.places(appContext)
 
     override suspend fun placesAccess(): PlacesAccess = PampaAccount.placesAccess(appContext)
+
+    override suspend fun putPlace(place: Place): PlacesResult = PampaAccount.putPlace(appContext, place)
 
     override fun placesRequestIntent(write: Boolean): Intent? =
         PampaAccount.placesRequestIntent(appContext, write)

@@ -1,7 +1,7 @@
 package dev.antigravity.fluidtransit.data.routines
 
 import android.content.Context
-import dev.antigravity.fluidtransit.data.store.Durable
+import dev.antigravity.fluidtransit.data.store.JsonArchive
 import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -17,7 +17,7 @@ import org.json.JSONObject
  * `lastAdvice*` e' l'ultimo consiglio calcolato dalle sveglie: la scheda
  * Oggi lo mostra senza rifare il calcolo.
  */
-class Routines(private val file: File) {
+class Routines(file: File) {
 
     /** Quello di tutti i giorni; l'altro prende il file, e si puo' provare. */
     constructor(context: Context) : this(File(context.filesDir, "routines.json"))
@@ -67,11 +67,8 @@ class Routines(private val file: File) {
 
     val version = MutableStateFlow(0)
 
-    fun list(): List<Routine> = runCatching {
-        if (!file.isFile) return emptyList()
-        val a = JSONArray(file.readText())
-        (0 until a.length()).map { i ->
-            val o = a.getJSONObject(i)
+    private val archive = JsonArchive(file, emptyList<Routine>()) { json ->
+        rows(JSONArray(json)) { o ->
             Routine(
                 id = o.getLong("id"),
                 label = o.optString("label"),
@@ -89,31 +86,39 @@ class Routines(private val file: File) {
                 lastComputeEpoch = o.optLong("computeEpoch"),
             )
         }
-    }.getOrElse { emptyList() }
+    }
+
+    val readable: Boolean get() = archive.readable
+
+    fun list(): List<Routine> = archive.read()?.value.orEmpty()
 
     // Sincronizzati: adesso l'archivio e' uno solo per tutta l'app (lo
     // scheduler scrive dal suo thread mentre Oggi scrive dal principale), e un
     // leggi-modifica-scrivi interrotto a meta' perderebbe l'una o l'altra.
     @Synchronized
     fun add(r: Routine) {
-        if (write(list().filter { it.id != r.id } + r)) {
+        val before = archive.read() ?: return
+        if (write(before, before.value.filter { it.id != r.id } + r)) {
             onMutation?.invoke(Mutation.Upserted(r))
         }
     }
 
     @Synchronized
     fun remove(id: Long) {
-        val current = list()
+        val before = archive.read() ?: return
+        val current = before.value
         val next = current.filter { it.id != id }
         if (next.size == current.size) return
-        if (write(next)) {
+        if (write(before, next)) {
             onMutation?.invoke(Mutation.Removed(id))
         }
     }
 
     @Synchronized
     fun update(id: Long, transform: (Routine) -> Routine) {
-        val current = list()
+        val before = archive.read() ?: return
+        val current = before.value
+        if (current.none { it.id == id }) return
         var structuralChange: Routine? = null
         val updated = current.map { existing ->
             if (existing.id == id) {
@@ -124,24 +129,27 @@ class Routines(private val file: File) {
                 existing
             }
         }
-        if (write(updated)) {
+        if (write(before, updated)) {
             structuralChange?.let { onMutation?.invoke(Mutation.Upserted(it)) }
         }
     }
 
     /** Sostituisce le routine locali senza generare mutazioni verso engine-sync. Falso se non si e' salvato. */
     @Synchronized
-    fun replaceAll(routines: List<Routine>): Boolean = write(routines)
+    fun replaceAll(routines: List<Routine>): Boolean {
+        val before = archive.read() ?: return false
+        return write(before, routines)
+    }
 
     @Synchronized
-    fun clear(): Boolean = write(emptyList())
+    fun clear(): Boolean = write(archive.nothing, emptyList()) && archive.removeCopies()
 
     /**
      * Come [clear], ma se il disco e' pieno e il file vuoto non si scrive toglie il file: cancellare
      * riesce anche li'. Per l'uscita da remoto, che non ha un secondo tentativo.
      */
     @Synchronized
-    fun wipe(): Boolean = clear() || (file.delete() || !file.exists()).also {
+    fun wipe(): Boolean = clear() || archive.wipe().also {
         version.value++
         changes.update { n -> n + 1 }
     }
@@ -158,7 +166,7 @@ class Routines(private val file: File) {
             a.anchorMinutes != b.anchorMinutes ||
             a.enabled != b.enabled
 
-    private fun write(routines: List<Routine>): Boolean {
+    private fun write(before: JsonArchive.Read<*>, routines: List<Routine>): Boolean {
         val scritto = runCatching {
             val a = JSONArray()
             for (r in routines) {
@@ -180,7 +188,7 @@ class Routines(private val file: File) {
                         .put("computeEpoch", r.lastComputeEpoch),
                 )
             }
-            Durable.write(file, a.toString())
+            archive.write(before, a.toString())
         }.getOrDefault(false)
         version.value++
         changes.update { it + 1 }

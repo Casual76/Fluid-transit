@@ -16,7 +16,7 @@ fatto perdere tempo una volta. Il *cosa* sta nel codice; i commenti dicono il
 | `:core-routing` | formato `.ftb`, lettore mmap, RAPTOR, orari | **Kotlin/JVM puro, niente Android**: i golden test girano in CI sulla JVM |
 | `:core-ai` | ponte verso PampAI / Aria sopra `engine-ai-bridge`: 27 strumenti, scheda `bus/departures`, `describe()` | niente Compose, niente BYOK/chiavi locali ne' voce (D-01: solo PampAI/Aria via `FluidAskAria`) |
 | `:bundler` (`tools/bundler`) | GTFS CSV -> `.ftb`, overlay PMTiles, luoghi | gira in CI di notte |
-| `engine/` | Fluid Engine 4.0 (R39.4), submodule | ventuno moduli (fino a `engine-map`, `engine-account`, `engine-sync`, `engine-feedback`, `engine-diagnostics`), versione in `engine.properties`; `engine-account-sync` ed `engine-account-testing` ci sono solo per le prove, **mai in `implementation`** |
+| `engine/` | Fluid Engine 4.0.1 (R39.5), submodule | ventuno moduli (fino a `engine-map`, `engine-account`, `engine-sync`, `engine-feedback`, `engine-diagnostics`), versione in `engine.properties`; `engine-account-sync` ed `engine-account-testing` ci sono solo per le prove, **mai in `implementation`** |
 | `worker/` | proxy realtime su Cloudflare, JavaScript | nessuna dipendenza a runtime |
 
 Due backend, non uno:
@@ -124,6 +124,14 @@ l'account chiuso e nessuno dentro non si disegna niente, nemmeno il titolo.
 Finche' resta cosi', l'account non si nomina nelle note di versione, nel
 manifest e nella schermata di benvenuto. Chi e' gia' dentro vede tutto.
 
+**Al telefono nuovo passa solo cio' che e' in elenco.** `data_extraction_rules.xml`
+(Android 12+) e `backup_rules.xml` (10 e 11) dicono la stessa cosa e sono elenchi
+di cio' che passa: un file nuovo resta fuori finche' non ce lo si mette. Dentro
+non vanno mai la copia dell'account, le sveglie armate e gli orari scaricati, che
+da soli superano i 25 MB del backup di Google e lo facevano scartare intero. A
+Google si manda solo da un telefono col blocco schermo, cioe' cifrato. Lo
+controlla `PassaggioDiTelefonoTest`, con la classe che usa Android.
+
 **Solo `arm64-v8a` e `armeabi-v7a`.** Le due ABI x86 di MapLibre pesavano 22,5
 dei 50 MB dell'APK e servono solo agli emulatori, che usano la build di debug.
 
@@ -182,6 +190,24 @@ mette in calendario le feste anche il giorno prima (l'8 dicembre e' passato da
 27.865 a 9.121 fra il feed del 6 e quello del 7). La regola sta in
 `tools/gate/corse-per-giorno.mjs`, coi suoi test: stessa data, feste libere di
 muoversi, mai un giorno quasi vuoto.
+
+**Un registro vuoto non e' un elenco vuoto.** Android cancella da se' un
+database rovinato e ne apre uno nuovo, mentre `fluid_sync_owner.json` dice
+ancora «semina finita». Fino alla 2.0.0 il registro si copiava nei preferiti
+dopo ogni giro, anche fallito: senza rete sparivano fermate, linee, posti e
+routine, e con la rete tornava solo cio' che era gia' arrivato al server.
+Adesso uno spazio si copia solo se ha finito almeno un giro, e cio' che non
+conosce ci entra invece di uscire dai file: togliere, qui, vuol dire spegnere
+(`active = false`), quindi un elemento sconosciuto non e' mai uno tolto. L'unica
+eccezione e' mezzo ripristino, e lo dice il segno `applying` nel file del
+proprietario, scritto prima di toccare gli archivi.
+
+**Un file che non si legge non e' un file vuoto.** Fino alla 2.0.0 ogni errore di
+lettura di `favorites.json`, `saved-places.json` e `routines.json` diventava un
+elenco vuoto, e la prima stella toccata lo scriveva sopra tutto: bastava una voce
+guasta, o la memoria piena in quell'istante (`runCatching` prende anche
+`OutOfMemoryError`). I tre archivi passano da `JsonArchive`, che si scrive solo
+dopo una lettura riuscita e di un file guasto tiene i byte originali in `.rotto`.
 
 **La Cache API toglie `content-encoding` a una risposta `encodeBody:
 'manual'`.** Il Worker comprime da se' e dichiara `content-encoding: gzip`;

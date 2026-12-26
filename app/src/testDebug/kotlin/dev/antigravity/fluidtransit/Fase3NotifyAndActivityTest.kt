@@ -501,7 +501,10 @@ class Fase3NotifyAndActivityTest {
         assertEquals("L'avviso gia' dato resta ricordato", 20_000L, prefs.getLong("notified:1", -1L))
         assertEquals("La sveglia gia' armata non si tocca", armed[1L], prefs.getString("1", null))
         assertFalse("Con un'ora nuova l'avviso va ridato", prefs.contains("notified:2"))
-        assertTrue(prefs.getString("2", null).let { it != null && it != armed[2L] })
+        // Si guarda la firma e non la sveglia: fra le 8:30 e le 8:59 le nove e le nove e un quarto
+        // danno tutt'e due "fra cinque secondi", cioe' la stessa.
+        assertNotNull(prefs.getString("2", null))
+        assertTrue(prefs.getString("signature:2", null)!!.startsWith("depart|555|"))
         assertFalse(prefs.contains("3"))
         assertFalse(prefs.contains("notified:3"))
         assertNotNull(prefs.getString("4", null))

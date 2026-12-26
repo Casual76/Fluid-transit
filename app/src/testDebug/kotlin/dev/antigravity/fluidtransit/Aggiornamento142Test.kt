@@ -103,6 +103,15 @@ internal object Istantanea142 {
 }
 
 /**
+ * Il file delle impostazioni si apre una volta per processo: senza, si leggerebbe quello di un altro test.
+ * Il campo e' dell'engine e puo' cambiare nome (e' successo con la 4.0.1): allora qui si cade subito.
+ */
+internal fun dimenticaImpostazioniAperte() {
+    Class.forName("dev.antigravity.fluidengine.storage.EngineStoreKt")
+        .getDeclaredField("engineStore").apply { isAccessible = true }.set(null, null)
+}
+
+/**
  * L'aggiornamento dalla versione pubblicata. I file in `dati-1.4.2` non sono scritti a mano: li ha
  * prodotti il codice della 1.4.2 (tag `stable-fluid-transit-v1.4.2`), e `attesi.txt` e' quello che lei
  * stessa ci rileggeva. Come rifarli sta in `dati-1.4.2/LEGGIMI.md`.
@@ -127,14 +136,6 @@ class Aggiornamento142Test {
 
     @After
     fun tearDown() = dimenticaImpostazioniAperte()
-
-    /** Il file delle impostazioni si apre una volta per processo: senza, si leggerebbe quello di un altro test. */
-    private fun dimenticaImpostazioniAperte() {
-        val campo = Class.forName("dev.antigravity.fluidengine.storage.EngineStoreKt")
-            .getDeclaredField("fluidEngineStore\$delegate").apply { isAccessible = true }
-        val delegato = campo.get(null)
-        delegato.javaClass.getDeclaredField("INSTANCE").apply { isAccessible = true }.set(delegato, null)
-    }
 
     @Test
     fun `chi aggiorna dalla 1_4_2 ritrova tutto, voce per voce`() {

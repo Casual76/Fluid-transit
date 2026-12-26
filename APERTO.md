@@ -127,6 +127,23 @@ ora non le userebbe nessuno. Il lavoro sta sul ramo
 sparire niente (voce E-256). Chi ha installato una 2.0.0 di prova fa la strada
 al contrario, e l'icona puo' sparire a lui. — 24/12/2026
 
+**Chi e' gia' fermo coi 40 elementi non si sblocca con la 2.0.1.** Il server
+accetta 40 modifiche per invio e l'app ne mandava fino a 100: chi aveva piu' di
+40 elementi da spedire in una raccolta rimandava per sempre lo stesso invio
+rifiutato. La 2.0.1 manda a pezzi da 40, ma l'invio gia' preparato sta nel
+registro dell'engine e parte prima di tutto il resto: lo rompe solo la
+correzione dell'engine (R39.6, in scrittura il 25/12). Riguarda solo chi e'
+entrato con l'Account Pampa, che per il pubblico e' chiuso: va adottata prima di
+aprirlo. — 25/12/2026
+
+**Il 13 gennaio 2027 la Regione da' il servizio dell'Epifania.** Dal 24/12 il
+gate del bundle blocca il feed: mercoledi' 13/01 ha 9.516 corse, 8.623 delle
+quali sono quelle del 6 gennaio, contro le 24.000-28.000 dei feriali vicini.
+Sembra un errore della fonte, e il gate fa bene. Ma gli orari pubblicati
+arrivano al 12/01: se la Regione non corregge, dal 13 l'app resta senza. Si
+riguarda l'8 gennaio; pubblicare con `ignora_gate` lo decide Alessio. —
+25/12/2026
+
 **Passata l'ora di salita, la navigazione ti crede a bordo.** Adesso il bus
 gia' passato si dice mentre si cammina e mentre si aspetta ("La 20 e' gia'
 passata", la prossima uguale dalla stessa fermata, le linee che vanno bene lo

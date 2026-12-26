@@ -1,7 +1,7 @@
 package dev.antigravity.fluidtransit.data.places
 
 import android.content.Context
-import dev.antigravity.fluidtransit.data.store.Durable
+import dev.antigravity.fluidtransit.data.store.JsonArchive
 import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
@@ -15,7 +15,7 @@ import org.json.JSONObject
  * File JSON come le ricerche recenti: quando in Fase 6 arrivera' il
  * database dei preferiti, trasloca senza cambiare chi lo usa.
  */
-class SavedPlaces(private val file: File) {
+class SavedPlaces(file: File) {
 
     /** Quello di tutti i giorni; l'altro prende il file, e si puo' provare. */
     constructor(context: Context) : this(File(context.filesDir, "saved-places.json"))
@@ -39,42 +39,44 @@ class SavedPlaces(private val file: File) {
 
     val version = MutableStateFlow(0)
 
-
-    fun load(): List<Entry> = runCatching {
-        if (!file.isFile) return emptyList()
-        val array = JSONArray(file.readText())
-        (0 until array.length()).map { i ->
-            val o = array.getJSONObject(i)
+    private val archive = JsonArchive(file, emptyList<Entry>()) { json ->
+        rows(JSONArray(json)) { o ->
             Entry(
                 id = o.getLong("id"),
-                label = o.getString("label"),
+                label = o.requiredString("label"),
                 lat = o.getDouble("lat"),
                 lon = o.getDouble("lon"),
             )
         }
-    }.getOrElse { emptyList() }
+    }
+
+    val readable: Boolean get() = archive.readable
+
+    fun load(): List<Entry> = archive.read()?.value.orEmpty()
 
     /** Un'etichetta esiste una volta sola: salvare "Casa" altrove la sposta. */
     @Synchronized
     fun add(label: String, lat: Double, lon: Double) {
         val cleaned = label.trim().ifEmpty { "Posto salvato" }
-        val current = load()
+        val before = archive.read() ?: return
+        val current = before.value
         val replacedIds = current.filter { it.label.equals(cleaned, ignoreCase = true) }.map { it.id }
         val kept = current.filter { !it.label.equals(cleaned, ignoreCase = true) }
         var id = System.currentTimeMillis()
         while (current.any { it.id == id }) id++
         val entry = Entry(id, cleaned, lat, lon)
-        if (write(kept + entry)) {
+        if (write(before, kept + entry)) {
             onMutation?.invoke(Mutation.Added(entry, replacedIds))
         }
     }
 
     @Synchronized
     fun remove(id: Long) {
-        val current = load()
+        val before = archive.read() ?: return
+        val current = before.value
         val removed = current.firstOrNull { it.id == id } ?: return
         val next = current.filter { it.id != id }
-        if (write(next)) {
+        if (write(before, next)) {
             onMutation?.invoke(Mutation.Removed(removed))
         }
     }
@@ -86,28 +88,32 @@ class SavedPlaces(private val file: File) {
      */
     @Synchronized
     fun restore(entry: Entry) {
-        val current = load()
+        val before = archive.read() ?: return
+        val current = before.value
         if (current.any { it.id == entry.id || it.label.equals(entry.label, ignoreCase = true) }) return
-        if (write(current + entry)) {
+        if (write(before, current + entry)) {
             onMutation?.invoke(Mutation.Restored(entry))
         }
     }
 
     /** Sostituisce tutti i posti locali senza emettere mutazioni verso engine-sync. Falso se non si e' salvato. */
     @Synchronized
-    fun replaceAll(entries: List<Entry>): Boolean = write(entries)
+    fun replaceAll(entries: List<Entry>): Boolean {
+        val before = archive.read() ?: return false
+        return write(before, entries)
+    }
 
     @Synchronized
-    fun clear(): Boolean = write(emptyList())
+    fun clear(): Boolean = write(archive.nothing, emptyList()) && archive.removeCopies()
 
     /**
      * Come [clear], ma se il disco e' pieno e il file vuoto non si scrive toglie il file: cancellare
      * riesce anche li'. Per l'uscita da remoto, che non ha un secondo tentativo.
      */
     @Synchronized
-    fun wipe(): Boolean = clear() || (file.delete() || !file.exists()).also { version.value++ }
+    fun wipe(): Boolean = clear() || archive.wipe().also { version.value++ }
 
-    private fun write(entries: List<Entry>): Boolean {
+    private fun write(before: JsonArchive.Read<*>, entries: List<Entry>): Boolean {
         val scritto = runCatching {
             val array = JSONArray()
             for (e in entries) {
@@ -119,7 +125,7 @@ class SavedPlaces(private val file: File) {
                         .put("lon", e.lon),
                 )
             }
-            Durable.write(file, array.toString())
+            archive.write(before, array.toString())
         }.getOrDefault(false)
         version.value++
         return scritto

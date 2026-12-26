@@ -1,0 +1,103 @@
+package dev.antigravity.fluidtransit
+
+import android.app.Application
+import android.content.Context
+import androidx.datastore.preferences.core.edit
+import dev.antigravity.fluidengine.foundation.AccentMode
+import dev.antigravity.fluidengine.foundation.ThemeMode
+import dev.antigravity.fluidengine.storage.EngineConfigCache
+import dev.antigravity.fluidengine.storage.EngineSettingsStore
+import dev.antigravity.fluidtransit.data.favorites.Favorites
+import dev.antigravity.fluidtransit.data.nav.TravelModeStore
+import dev.antigravity.fluidtransit.data.places.SavedPlaces
+import dev.antigravity.fluidtransit.data.routines.Routines
+import dev.antigravity.fluidtransit.ui.map.MapPrefs
+import dev.antigravity.fluidtransit.ui.map.RecentSearches
+import dev.antigravity.fluidtransit.ui.widget.KEY_STOP_HASH
+import dev.antigravity.fluidtransit.ui.widget.KEY_STOP_NAME
+import dev.antigravity.fluidtransit.data.nav.TravelMode
+import dev.antigravity.fluidtransit.data.routines.RoutineScheduler
+import dev.antigravity.fluidtransit.data.routines.RoutineText
+import dev.antigravity.fluidtransit.ui.map.CategoryFilter
+import dev.antigravity.fluidtransit.ui.map.MapCatalog
+import java.io.File
+import kotlinx.coroutines.runBlocking
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+/**
+ * Gira sul codice della 2.0.0 (tag `stable-fluid-transit-v2.0.0`) e lascia quello che lei scrive sul
+ * telefono. `Istantanea142` sta nello stesso pacchetto, in `Aggiornamento142Test.kt`.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
+class Genera200Test {
+
+    @Test
+    fun genera() {
+        val context: Context = RuntimeEnvironment.getApplication()
+        val stelle = Favorites(context)
+        stelle.toggleStop("9f3c1a7be2d40561", "Stazione SMN \"Scalette\"")
+        stelle.toggleStop("00ab34cd56ef7890", "SAN MARCO - UNIVERSITÀ")
+        stelle.toggleStop("ffffffffffffffff", "Piazza dell'Unità")
+        stelle.toggleRoute("7c5e2b19a0d3f684", "23", 0x1565C0)
+        stelle.toggleRoute("0000000000000001", "LAM ROSSA", 0xE30069)
+        val posti = SavedPlaces(context)
+        posti.add("Casa", 43.7764, 11.2478)
+        Thread.sleep(5)
+        posti.add("Università", 43.8, 11.25)
+        val routine = Routines(context)
+        routine.add(
+            Routines.Routine(
+                1_730_000_000_001L, "Scuola", 43.7764, 11.2478, 43.782, 11.26, "SAN MARCO", setOf(1, 2, 3, 4, 5),
+                "arrive", 8 * 60 + 10, true, 1_730_700_300L,
+                RoutineText.advice("07:25", "23", "07:28", "SODERINI TORRINO SANTA ROSA"), 1_730_697_600L,
+            ),
+        )
+        routine.add(
+            Routines.Routine(
+                1_730_000_000_002L, "", 43.8, 11.25, 43.7764, 11.2478, "Casa, piano \"terra\"", setOf(6, 7),
+                "depart", 0, true,
+            ),
+        )
+        routine.add(
+            Routines.Routine(
+                1_730_000_000_003L, "In pausa", 43.8, 11.25, 43.7, 11.2, "Le Piagge", setOf(3), "depart", 1439, false,
+            ),
+        )
+        for (r in routine.list()) if (r.enabled) RoutineScheduler.scheduleNextCompute(context, r)
+        context.getSharedPreferences("routine_alarms", Context.MODE_PRIVATE)
+            .edit().putLong("notified:1730000000001", 20_030L).commit()
+        val ricerche = RecentSearches(context)
+        ricerche.add(RecentSearches.Entry("stop", "9f3c1a7be2d40561", "Stazione SMN", "Firenze", 0, 43.776, 11.248))
+        ricerche.add(RecentSearches.Entry("route", "7c5e2b19a0d3f684", "23", "Sorgane", 0x1565C0, 0.0, 0.0))
+        val mappa = MapPrefs(context)
+        mappa.mode = MapCatalog.MapMode.HYBRID
+        mappa.filter = CategoryFilter.URBAN
+        mappa.camera = doubleArrayOf(43.7714, 11.2542, 14.5, 30.0, 45.0)
+        TravelModeStore(context).mode = TravelMode.PRECISO
+        Istantanea142.aggiornamenti(context).beta = true
+        runBlocking {
+            EngineSettingsStore(context).update {
+                it.copy(
+                    themeMode = ThemeMode.DARK, accentMode = AccentMode.CUSTOM_PRESET, customAccentName = "jade",
+                    dynamicColorEnabled = false, amoledEnabled = true, hapticsEnabled = false,
+                )
+            }
+            EngineConfigCache(context).store(
+                "{\"engine\":{\"schema\":1,\"flags\":{\"rt.proxy.enabled\":false}}}", 1_730_697_600_000L,
+            )
+            Istantanea142.widgetStore(context).edit {
+                it[KEY_STOP_HASH] = "9f3c1a7be2d40561"
+                it[KEY_STOP_NAME] = "Stazione SMN"
+            }
+        }
+        val uscita = File(System.getenv("DATI_200") ?: error("manca DATI_200"))
+        uscita.mkdirs()
+        context.dataDir.copyRecursively(uscita, overwrite = true)
+        File(uscita, "attesi.txt").writeText(Istantanea142.leggi(context))
+    }
+}

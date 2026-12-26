@@ -245,6 +245,12 @@ interface TransitBridge {
     /** Riscarica l'orario offline; torna come e' andata, in parole. */
     suspend fun refreshData(): String = "non disponibile"
 
+    // Dopo la ricerca per nome o id un elenco parziale permette di trovare
+    // una voce, ma non di dire che una voce assente non esiste.
+    val savedPlacesReadable: Boolean get() = true
+    val routinesReadable: Boolean get() = true
+    val favoritesReadable: Boolean get() = true
+
     /** Le routine dell'utente, con l'id per cambiarle. */
     fun routines(): List<RoutineInfo> = emptyList()
 

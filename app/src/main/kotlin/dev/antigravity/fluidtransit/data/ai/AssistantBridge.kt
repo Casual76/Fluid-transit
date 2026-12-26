@@ -491,6 +491,10 @@ class AssistantBridge(private val app: FluidTransitApp) : TransitBridge {
         }
     }
 
+    override val savedPlacesReadable: Boolean get() = app.savedPlaces.readable
+    override val routinesReadable: Boolean get() = app.routines.readable
+    override val favoritesReadable: Boolean get() = app.favorites.readable
+
     override fun routines(): List<RoutineInfo> = app.routines.list().map { r ->
         RoutineInfo(
             id = r.id,

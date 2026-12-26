@@ -10,6 +10,7 @@ import dev.antigravity.fluidtransit.routing.DepartureBoard
 import dev.antigravity.fluidtransit.routing.NextDeparture
 import dev.antigravity.fluidtransit.routing.PlacesSearch
 import dev.antigravity.fluidtransit.routing.Raptor
+import dev.antigravity.fluidtransit.routing.SaveText
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
@@ -100,6 +101,9 @@ class Fase5BridgeAndCardTest {
         val starredStopsList: List<StarredStop> = listOf(StarredStop("ab12cd", "Soderini")),
         val starredRoutesList: List<StarredRoute> = listOf(StarredRoute("ff01", "12")),
         var refreshResponse: String = "aggiornati: versione 20260930",
+        override val savedPlacesReadable: Boolean = true,
+        override val routinesReadable: Boolean = true,
+        override val favoritesReadable: Boolean = true,
     ) : TransitBridge {
         override val reader: BundleReader? = null
         override val places: PlacesSearch? = null
@@ -378,6 +382,47 @@ class Fase5BridgeAndCardTest {
         assertTrue("Il testo timeout deve dire esito incerto", timeoutOut.text.contains("esito incerto"))
         assertFalse("Il testo timeout non deve negare l'esecuzione", timeoutOut.text.contains("non fatto"))
         assertFalse("Il testo timeout non deve mentire sulla conferma", timeoutOut.text.contains("nessuna conferma"))
+    }
+
+    @Test
+    fun `una lettura fallita non diventa un posto una routine o una stella inesistenti`() = runBlocking {
+        val sink = RecordingSink()
+        val bridge = FakeBridge(
+            saved = emptyList(), routinesList = emptyList(), starredStopsList = emptyList(), starredRoutesList = emptyList(),
+            savedPlacesReadable = false, routinesReadable = false, favoritesReadable = false,
+        )
+        val context = ctx(bridge, sink)
+        val casa = buildJsonObject { put("nome", "Casa") }
+        val routine = buildJsonObject { put("quale", "Lavoro"); put("attiva", false) }
+        val stella = buildJsonObject { put("cosa", "Soderini") }
+        assertEquals(SaveText.READ_FAILED, RemoveSavedPlaceTool().answer(casa, context))
+        assertEquals(SaveText.READ_FAILED, RoutineRemoveTool().answer(routine, context))
+        assertEquals(SaveText.READ_FAILED, RoutineUpdateTool().answer(routine, context))
+        assertEquals(SaveText.READ_FAILED, UnstarTool().answer(stella, context))
+        assertTrue(sink.actions.isEmpty())
+    }
+
+    @Test
+    fun `la ricerca in un archivio parziale ammette solo le voci che ha trovato`() = runBlocking {
+        val sink = RecordingSink()
+        val bridge = FakeBridge(savedPlacesReadable = false, routinesReadable = false, favoritesReadable = false)
+        val context = ctx(bridge, sink)
+        for ((tool, field, target) in listOf(
+            Triple(RemoveSavedPlaceTool(), "nome", "Casa"),
+            Triple(RoutineRemoveTool(), "quale", "#42"),
+            Triple(UnstarTool(), "cosa", "Soderini"),
+            Triple(UnstarTool(), "cosa", "12"),
+        )) {
+            val missing = buildJsonObject { put(field, "Assente") }
+            val found = buildJsonObject { put(field, target) }
+            val before = sink.actions.size
+            assertEquals(SaveText.READ_FAILED, tool.answer(missing, context))
+            assertEquals(before, sink.actions.size)
+            assertNotNull(TransitToolBridgeSupport.describe(tool, found, context))
+            val output = TransitToolBridgeSupport.execute(tool, found, context, execution = null)
+            assertEquals(ToolOutcome.COMPLETED, output.result?.outcome)
+            assertEquals(before + 1, sink.actions.size)
+        }
     }
 
     @Test

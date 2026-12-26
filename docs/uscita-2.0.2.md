@@ -15,6 +15,15 @@ scritto di Alessio.
 6. **Primo scaricamento.** Se si interrompe riparte quando torna la rete, e sui dati mobili chiede prima.
 7. **Widget.** Le fermate con lo stesso nome si distinguono dalle linee, e la linea toccata è quella giusta anche mentre gli orari cambiano.
 
+## Che cosa aggiunge (scelto da Alessio il 26/12/2026)
+
+8. **Il ritardo in cifre nel widget piccolo.** «+15» sotto la destinazione, con la stessa soglia che cambia il colore (cinque minuti). Prima lo diceva solo il colore.
+9. **Salva un punto sulla mappa.** Nella ricerca e in Preferiti («Aggiungi un posto»). Il segno sta fermo al centro e la mappa si muove sotto. Il tieni-premuto resta.
+10. **Luoghi dell'Account Pampa.** Nel modulo «Salva come» c'è «Anche nell'Account Pampa»: chiede il permesso a Pampa Store, sposta un nome già usato invece di farne un secondo e dice se è riuscito. I luoghi dell'account si vedono sulla mappa anche se qui ce n'è un altro con lo stesso nome da un'altra parte. Con l'account chiuso al pubblico tutto questo non si vede.
+11. **Testo grande nella scheda di un luogo.** Al 200% «Salva come» poteva chiudere l'app, e «Portami qui» e «Lavoro» si spezzavano a metà parola. Il modulo scorre e i tasti vanno in colonna. Il difetto di partenza è nel campo di testo dell'engine, segnalato il 26/12.
+
+Deciso di no: un avviso sulla mappa prima che finiscano gli orari. L'icona nuova aspetta la prima versione con novità visibili.
+
 ## Che cosa resta fuori
 
 La nuova sincronizzazione (`t3/fluid-transit-2.0.2-sincronizzazione`): riguarda
@@ -26,3 +35,13 @@ otto casi da chiudere. Si riprende col disegno del cambio di account.
 > Quando gli orari finiscono, l'app lo dice invece di rispondere che non ci
 > sono bus. Le routine e i viaggi sono più affidabili, e l'app conferma solo
 > quello che ha salvato davvero.
+> Puoi salvare un punto qualsiasi della mappa, anche senza indirizzo, e il
+> widget piccolo dice di quanti minuti è in ritardo il bus.
+
+L'account non si nomina nelle note finché è chiuso al pubblico.
+
+## Da guardare sull'emulatore
+
+- «Salva un punto sulla mappa» in verticale, in orizzontale e col testo al 200%: la punta del segno deve stare sul punto salvato, e il pannello non deve coprirla.
+- Il widget piccolo con un bus in ritardo.
+- Elenco delle partenze in finestra divisa col testo al 200%, e un viaggio in corso con l'app chiusa a forza.

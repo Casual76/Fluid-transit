@@ -199,6 +199,7 @@ class Fase6SyncAccountBackupTest {
         val scope: CoroutineScope,
         val store: SyncStore = InMemorySyncStore(),
         wipeTraces: suspend () -> Boolean = { true },
+        restartScreens: () -> Unit = {},
     ) {
         val favorites = Favorites(File(dir, "favorites.json"))
         val savedPlaces = SavedPlaces(File(dir, "saved-places.json"))
@@ -256,6 +257,7 @@ class Fase6SyncAccountBackupTest {
             },
             onWipedCleanup = { wipedCallbackCount++ },
             wipeTraces = wipeTraces,
+            restartScreens = restartScreens,
         )
 
         fun close(deleteDir: Boolean = true) {
@@ -1860,9 +1862,11 @@ class Fase6SyncAccountBackupTest {
         val store = ErasableStore()
         val marker = File(dir, TransitSyncCoordinator.SYNC_TRACES_FILE)
         val attempts = java.util.concurrent.atomic.AtomicInteger(0)
+        val restarts = java.util.concurrent.atomic.AtomicInteger(0)
         fun phone() = DeviceRig(
             dir, "tracce", gw, FakeSyncRelay(MemorySyncRelay()), CoroutineScope(SupervisorJob() + Dispatchers.IO), store,
             wipeTraces = { attempts.incrementAndGet() > 1 },
+            restartScreens = { restarts.incrementAndGet() },
         )
         val lost = phone()
         try {
@@ -1884,6 +1888,7 @@ class Fase6SyncAccountBackupTest {
             restarted.coordinator.start()
             withTimeout(5_000L) { while (marker.exists()) delay(10) }
             assertEquals(2, attempts.get())
+            assertEquals("Le schermate di chi lo usa adesso non ripartono", 1, restarts.get())
             assertEquals(listOf("Di chi lo usa adesso"), restarted.favorites.stops().map { it.name })
         } finally {
             restarted.close()

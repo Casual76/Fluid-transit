@@ -115,6 +115,8 @@ class TransitSyncCoordinator internal constructor(
     private val onWipedCleanup: () -> Unit = {},
     /** Solo per l'uscita da remoto: il resto che dice della persona. Falso se non se n'e' andato. */
     private val wipeTraces: suspend () -> Boolean = { true },
+    /** Solo per l'uscita da remoto, e per ultimo: le schermate aperte ripartono, e trovano gia' tutto vuoto. */
+    private val restartScreens: () -> Unit = {},
 ) {
     /** Pacchetto motore legato a una specifica sessione `(accountId, generation)`. */
     class ManagedEngine(
@@ -712,7 +714,11 @@ class TransitSyncCoordinator internal constructor(
             wiping = false
         }
         launchOpsWorker()
-        onWipedCleanup()
+        try {
+            onWipedCleanup()
+        } finally {
+            restartScreens()
+        }
         if (!emptied) {
             FluidLog.warn("sync", "uscita da remoto non finita: un archivio non si svuota")
             throw LocalStoreWriteException("uscita da remoto")
@@ -1471,6 +1477,7 @@ class TransitSyncCoordinator internal constructor(
                 onRemoteApplied = onRemoteApplied,
                 onWipedCleanup = onWipedCleanup,
                 wipeTraces = { PersonalTraces.clear(app) },
+                restartScreens = { PersonalTraces.restartScreens(app) },
             )
         }
     }

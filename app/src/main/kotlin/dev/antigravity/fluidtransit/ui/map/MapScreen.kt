@@ -2434,9 +2434,8 @@ fun MapScreen(
             cameraZoom = it[2]
             // Anche sul disco, per la prossima apertura: senza posizione la
             // mappa ripartiva dalla Toscana intera, che e' una vista da cui
-            // non si fa niente. Non dopo un'uscita da remoto: questa mappa si
-            // sta chiudendo, e riscriverebbe il posto appena dimenticato.
-            if (mapPrefs.wipes == usciteAllApertura) mapPrefs.camera = it
+            // non si fa niente.
+            mapPrefs.saveCamera(it, usciteAllApertura)
         }
         // Letta SENZA osservarla.
         //

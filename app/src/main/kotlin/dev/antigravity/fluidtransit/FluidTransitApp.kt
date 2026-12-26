@@ -190,6 +190,17 @@ class FluidTransitApp : Application(), dev.antigravity.fluidengine.sync.FluidSyn
         >(null)
 
     /**
+     * Cio' che di una persona vive con l'app e non con le schermate: un indirizzo toccato e non ancora
+     * aperto, il viaggio in corso con la sua notifica, l'ultima domanda ad Aria, le cartoline dei posti.
+     */
+    internal fun forgetPerson() {
+        pendingLink.value = null
+        runCatching { navigation.stop(this) }
+        runCatching { ariaController.forget() }
+        dev.antigravity.fluidengine.map.FluidMapSnapshots.clearMemory()
+    }
+
+    /**
      * L'unica fonte delle prossime partenze.
      *
      * Vive qui per la stessa ragione del modello dei ritardi: due schermate

@@ -22,6 +22,7 @@ import dev.antigravity.fluidtransit.FluidTransitApp
 import dev.antigravity.fluidtransit.data.favorites.Favorites
 import dev.antigravity.fluidtransit.routing.BundleReader
 import dev.antigravity.fluidtransit.routing.Words
+import dev.antigravity.fluidtransit.ui.FreshAfterWipe
 import dev.antigravity.fluidtransit.ui.theme.FluidTransitTheme
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.remember
@@ -83,7 +84,7 @@ class StopWidgetConfigActivity : ComponentActivity() {
             val settings by app.settingsStore.settings
                 .collectAsStateWithLifecycle(initialValue = null)
             val s = settings ?: return@setContent
-            FluidTransitTheme(settings = s) {
+            FluidTransitTheme(settings = s) { FreshAfterWipe {
                 val stops = app.favorites.stops()
                 // Il nome che vale e' quello degli orari, qui come nelle
                 // schede e nel widget: quello salvato accanto alla stella e'
@@ -130,7 +131,7 @@ class StopWidgetConfigActivity : ComponentActivity() {
                         }
                     }
                 }
-            }
+            } }
         }
     }
 

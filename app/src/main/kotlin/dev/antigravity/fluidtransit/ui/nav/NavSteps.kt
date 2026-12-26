@@ -23,6 +23,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -30,11 +32,22 @@ import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidtransit.data.nav.NavLeg
 import dev.antigravity.fluidtransit.data.nav.NavPlan
 import dev.antigravity.fluidtransit.data.nav.NavState
+import dev.antigravity.fluidtransit.routing.JourneyText
 import dev.antigravity.fluidtransit.routing.Times
 import dev.antigravity.fluidtransit.routing.Words
 import dev.antigravity.fluidtransit.ui.icons.DirectionsWalk
 import dev.antigravity.fluidtransit.ui.icons.Flag
 import dev.antigravity.fluidtransit.ui.map.RoutePill
+
+// In attesa "saltata" riguarda la salita. Solo a bordo il servizio
+// indica dove scendere al posto della fermata prevista dal piano.
+internal fun alightInstruction(leg: NavLeg.Ride, index: Int, state: NavState): String {
+    if (index == state.legIndex && state.phase == "ride" && state.skipped) {
+        return state.detail.replaceFirstChar { it.uppercase() }
+    }
+    val count = Words.count(leg.alightPosition - leg.boardPosition, "fermata", "fermate")
+    return "${JourneyText.alightAt(leg.alightName)} · $count"
+}
 
 /**
  * Il viaggio intero, passo per passo, con la tappa in corso in evidenza e
@@ -73,11 +86,14 @@ fun NavSteps(
             // una tappa, e senza questo l'elenco le riproponeva da fare.
             val passata = state.phase == "arrived" ||
                 (state.legIndex >= 0 && i < state.legIndex)
-            val corrente = i == state.legIndex
+            val corrente = !passata && i == state.legIndex
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(IntrinsicSize.Min),
+                    .height(IntrinsicSize.Min)
+                    .semantics(mergeDescendants = true) {
+                        JourneyText.stepState(passata, corrente)?.let { stateDescription = it }
+                    },
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Spina(tinta.copy(alpha = if (passata) 0.2f else 0.45f), prima = i == 0)
@@ -102,12 +118,7 @@ fun NavSteps(
 
                     is NavLeg.Ride -> Riga(
                         titolo = "Sali a ${leg.stopNames.firstOrNull() ?: ""}",
-                        sotto = "Scendi a ${leg.alightName} · " +
-                            Words.count(
-                                leg.alightPosition - leg.boardPosition,
-                                "fermata",
-                                "fermate",
-                            ),
+                        sotto = alightInstruction(leg, i, state),
                         passata = passata,
                         corrente = corrente,
                         icona = {

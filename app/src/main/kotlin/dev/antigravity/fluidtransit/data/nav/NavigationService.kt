@@ -17,6 +17,7 @@ import dev.antigravity.fluidengine.notify.FluidNotify
 import dev.antigravity.fluidtransit.FluidTransitApp
 import dev.antigravity.fluidtransit.data.notify.TransitNotify
 import dev.antigravity.fluidtransit.routing.Ftb
+import dev.antigravity.fluidtransit.routing.JourneyText
 import dev.antigravity.fluidtransit.routing.NavArrival
 import dev.antigravity.fluidtransit.routing.Times
 import java.time.Instant
@@ -1300,7 +1301,7 @@ class NavigationService : Service() {
                                 dev.antigravity.fluidtransit.routing.DepartureText
                                     .skippedLine(leg.lineName, leg.alightName)
                             } else {
-                                "Scendi a ${leg.alightName}"
+                                JourneyText.alightAt(leg.alightName)
                             },
                             detail = dettaglio(now),
                             detailAt = dettaglio,

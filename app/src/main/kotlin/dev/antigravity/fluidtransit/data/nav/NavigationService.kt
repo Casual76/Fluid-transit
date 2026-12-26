@@ -776,6 +776,7 @@ class NavigationService : Service() {
             .filter { it.tripIndex != leg.trip && it.patternIndex == leg.pattern }
             .filter { it.positionInPattern == leg.boardPosition }
             .filter { !it.canceled && !it.skipped && it.effectiveEpoch >= maxOf(now, earliest) }
+            .filter { it.canAlight(leg.alightPosition, live) }
             .minOfOrNull { it.effectiveEpoch }
     }
 

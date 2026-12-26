@@ -126,7 +126,13 @@ class NextDeparture(
     val destination: String,
     val colorRgb: Int,
     val stopName: String,
+    private val dayStartEpoch: Long? = null,
 ) {
+    /** Due passaggi sullo stesso percorso possono saltare fermate diverse. */
+    fun canAlight(position: Int, live: LiveTimes?): Boolean =
+        position > positionInPattern &&
+            (dayStartEpoch == null || live?.skipped(tripIndex, position, dayStartEpoch) != true)
+
     /** L'orario a cui il mezzo passa davvero, per quanto ne sappiamo. */
     val effectiveEpoch: Long get() = scheduledEpoch + (delaySeconds ?: 0)
 
@@ -257,6 +263,7 @@ object Departures {
                 destination = reader.patternDestination(d.patternIndex),
                 colorRgb = reader.routeDisplayColor(d.routeIndex),
                 stopName = name,
+                dayStartEpoch = dayStart,
             )
             rows.add(row)
         }

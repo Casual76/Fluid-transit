@@ -6,6 +6,7 @@ import dev.antigravity.fluidengine.ai.tools.Schema
 import dev.antigravity.fluidengine.ai.tools.ToolOutput
 import dev.antigravity.fluidtransit.routing.BundleReader
 import dev.antigravity.fluidtransit.routing.DelayModel
+import dev.antigravity.fluidtransit.routing.LiveTimes
 import dev.antigravity.fluidtransit.routing.PlacesSearch
 import dev.antigravity.fluidtransit.routing.Raptor
 import java.time.ZoneId
@@ -137,6 +138,9 @@ interface TransitBridge {
     val reader: BundleReader?
     val places: PlacesSearch?
     val delays: DelayModel?
+
+    /** Per sapere se la corsa del tabellone ferma anche dove si vuole scendere. */
+    fun live(reader: BundleReader): LiveTimes? = null
 
     /**
      * Le prossime partenze da una fermata.

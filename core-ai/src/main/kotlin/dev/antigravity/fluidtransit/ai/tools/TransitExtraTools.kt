@@ -273,13 +273,26 @@ class NextBusForTool : TransitTool {
     // SUA direzione, che e' quello trovato dalla ricerca solo una volta su due. Si cercano tutte
     // le banchine, o "non parte niente verso Piazza Dalmazia" era detto con il bus li'.
     val targetStops = target?.let { ctx.transit.siblings(it.stopIndex).toSet().ifEmpty { setOf(it.stopIndex) } }.orEmpty()
+    val live = ctx.transit.live(reader)
     val matching = board.rows.filter { d ->
-      d.destination.lowercase().contains(wanted) ||
-        targetStops.isNotEmpty() && passesThrough(reader, d.patternIndex, d.positionInPattern, targetStops)
+      val last = reader.patternStopCount(d.patternIndex) - 1
+      // Su un anello si puo' scendere al secondo passaggio. Se invece
+      // li salta tutti, la somiglianza col capolinea non basta.
+      var found = false
+      if (targetStops.isNotEmpty()) {
+        for (pos in (d.positionInPattern + 1)..last) {
+          if (reader.patternStop(d.patternIndex, pos) !in targetStops) continue
+          found = true
+          if (d.canAlight(pos, live)) return@filter true
+        }
+      }
+      !found && d.destination.lowercase().contains(wanted) && d.canAlight(last, live)
     }
     if (matching.isEmpty()) {
       DepartureText.warning(board)?.let { return it.message }
-      val destinations = board.rows.map { it.destination }.filter { it.isNotBlank() }.distinct()
+      val destinations = board.rows
+        .filter { it.canAlight(reader.patternStopCount(it.patternIndex) - 1, live) }
+        .map { it.destination }.filter { it.isNotBlank() }.distinct()
       return "da ${reader.stopName(stop)} non parte niente verso \"$wanted\" nelle prossime tre ore" +
         (if (destinations.isEmpty()) "" else "; da qui si va verso: ${destinations.joinToString(", ")}")
     }
@@ -296,10 +309,6 @@ class NextBusForTool : TransitTool {
       }
     }
   }
-
-  /** Vero se il percorso, dopo la fermata di salita, tocca una delle banchine della fermata cercata. */
-  private fun passesThrough(reader: BundleReader, pattern: Int, from: Int, stopIndexes: Set<Int>): Boolean =
-    ((from + 1) until reader.patternStopCount(pattern)).any { reader.patternStop(pattern, it) in stopIndexes }
 }
 
 /** Se i dati dal vivo stanno arrivando: la differenza fra "il bus è in ritardo" e "non lo so". */

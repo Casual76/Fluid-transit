@@ -162,6 +162,7 @@ class AssistantBridge(private val app: FluidTransitApp) : TransitBridge {
         get() = (app.placesManager.state.value as? PlacesManager.State.Ready)?.search
 
     override val delays: DelayModel get() = app.delayModel
+    override fun live(reader: BundleReader) = app.departureBoards.live(reader)
 
     /**
      * La stessa fonte delle quattro schermate e del widget, niente di meno.

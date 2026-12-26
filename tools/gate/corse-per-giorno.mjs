@@ -58,6 +58,25 @@ const MAX_RITORNO = 50;
 /** Oltre, lo stesso giorno della settimana e' di un'altra stagione: non dice piu' niente. */
 const MAX_DISTANZA = 60;
 
+/**
+ * Quando un giorno lontano e' rotto ma non c'e' ancora fretta.
+ *
+ * Il 24/12/2026 l'origine ha dato al 13 gennaio il servizio dell'Epifania: il
+ * gate ha fatto bene a tenersi gli orari del giorno prima, ma ogni notte
+ * finiva in rosso e GitHub mandava una mail, per un guasto della fonte a tre
+ * settimane di distanza e con tutti gli altri giorni identici. Una mail che
+ * arriva ogni giorno senza niente da fare e' una mail che non si apre piu'.
+ *
+ * Finche' gli orari pubblicati coprono ancora una settimana e i giorni vicini
+ * sono gli stessi, si aspetta senza fallire. Appena la scorta scende, o nei
+ * giorni vicini c'e' qualcosa di nuovo che resterebbe fermo, si torna rossi.
+ */
+const SCORTA_GIORNI = 7;
+const MAX_NOVITA_VICINA = 5;
+
+/** Codice d'uscita di «non si pubblica, ma non c'e' niente da fare stanotte». */
+export const ESCE_IN_ATTESA = 3;
+
 const GIORNO_MS = 86_400_000;
 const giornoDa = (iso) => Date.parse(`${iso}T00:00:00Z`) / GIORNO_MS;
 const isoDa = (giorno) => new Date(giorno * GIORNO_MS).toISOString().slice(0, 10);
@@ -108,15 +127,18 @@ function settimanaPrima(vecchioDa, vecchie, giorno) {
 }
 
 /**
- * Confronta due indici. Ritorna le righe da scrivere nel log e se il gate e'
- * passato. Senza [vecchio], al primo build, restano i controlli assoluti.
+ * Confronta due indici. Ritorna le righe da scrivere nel log, se il gate e'
+ * passato, e se il rosso puo' aspettare ([SCORTA_GIORNI]). Senza [vecchio], al
+ * primo build, restano i controlli assoluti.
  */
 export function confronta(vecchio, nuovo) {
   const righe = [];
   let passato = true;
-  const errore = (testo) => {
+  let urgente = false;
+  const errore = (testo, giorno = 0) => {
     righe.push(`::error::${testo}`);
     passato = false;
+    if (giorno < GIORNI_VICINI) urgente = true;
   };
 
   const vecchioDa = vecchio ? giornoDa(vecchio.validFrom) : 0;
@@ -130,7 +152,7 @@ export function confronta(vecchio, nuovo) {
   // niente, e "niente da dire" non deve passare per "va tutto bene".
   if (!Number.isInteger(vecchioDa) || !Number.isInteger(nuovoDa) || nuove.length === 0) {
     errore('indice senza date o senza corse per giorno: confronto impossibile');
-    return { righe, passato };
+    return { righe, passato, attesa: false };
   }
 
   if (vecchio && vecchie.length === 0) {
@@ -139,10 +161,11 @@ export function confronta(vecchio, nuovo) {
 
   const minimo = Math.max(...nuove) * MIN_QUOTA;
   const comuni = { giorni: 0, prima: 0, dopo: 0 };
+  let novitaVicina = false;
   nuove.forEach((corse, d) => {
     const data = isoDa(nuovoDa + d);
     if (!(corse > 0) || corse < minimo) {
-      errore(`${data}: ${corse} corse, meno del ${MIN_QUOTA * 100}% del giorno piu' pieno`);
+      errore(`${data}: ${corse} corse, meno del ${MIN_QUOTA * 100}% del giorno piu' pieno`, d);
       return;
     }
     const festa = festivo(data);
@@ -158,12 +181,13 @@ export function confronta(vecchio, nuovo) {
       const delta = calo(corse, settimana.corse);
       righe.push(`${data}: ${settimana.corse} -> ${corse} (${delta}%) (contro ${settimana.data})`);
       if (delta < MAX_CALO_LONTANO) {
-        errore(`corse del ${data} calate del ${-delta}% rispetto al ${settimana.data}`);
+        errore(`corse del ${data} calate del ${-delta}% rispetto al ${settimana.data}`, d);
       }
       return;
     }
 
     const delta = calo(corse, stessa);
+    if (d < GIORNI_VICINI && Math.abs(delta) > MAX_NOVITA_VICINA) novitaVicina = true;
     const maxCalo = d < GIORNI_VICINI ? MAX_CALO : MAX_CALO_LONTANO;
     righe.push(`${data}: ${stessa} -> ${corse} (${delta}%)`);
     if (festa) {
@@ -178,7 +202,7 @@ export function confronta(vecchio, nuovo) {
       if (settimana !== null && calo(corse, settimana.corse) <= MAX_RITORNO) {
         righe.push(`::notice::corse del ${data} tornate come il ${settimana.data}`);
       } else {
-        errore(`corse del ${data} cresciute del ${delta}%: oltre l'${MAX_CRESCITA}% in piu'`);
+        errore(`corse del ${data} cresciute del ${delta}%: oltre l'${MAX_CRESCITA}% in piu'`, d);
       }
       return;
     }
@@ -186,7 +210,7 @@ export function confronta(vecchio, nuovo) {
     comuni.prima += stessa;
     comuni.dopo += corse;
     if (delta < maxCalo) {
-      errore(`corse del ${data} calate del ${-delta}%: oltre il ${-maxCalo}% in meno`);
+      errore(`corse del ${data} calate del ${-delta}%: oltre il ${-maxCalo}% in meno`, d);
     } else if (delta < MAX_CALO) {
       righe.push(`::notice::corse del ${data} calate del ${-delta}%: e' lontano, ma vale un'occhiata`);
     }
@@ -199,7 +223,14 @@ export function confronta(vecchio, nuovo) {
       errore(`corse calate del ${-delta}% su ${comuni.giorni} giorni: oltre il ${-MAX_CALO_TOTALE}% in meno`);
     }
   }
-  return { righe, passato };
+
+  const scorta = vecchioDa + vecchie.length - 1 - nuovoDa;
+  const attesa = !passato && !urgente && !novitaVicina && scorta >= SCORTA_GIORNI;
+  if (attesa) {
+    righe.push(`::warning::giorni lontani sospetti: restano gli orari pubblicati, validi fino al ${isoDa(nuovoDa + scorta)}`);
+  }
+  // In attesa l'errore non e' un errore: nel log resta scritto, ma il job non cade.
+  return { righe: attesa ? righe.map((r) => r.replace(/^::error::/, '::warning::')) : righe, passato, attesa };
 }
 
 // `realpath`, perche' Node risolve i collegamenti simbolici nell'URL del modulo
@@ -210,7 +241,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
   const indici = process.argv.slice(2).map((f) => JSON.parse(readFileSync(f, 'utf8')));
   const nuovo = indici.pop();
   const [vecchio = null] = indici;
-  const { righe, passato } = confronta(vecchio, nuovo);
+  const { righe, passato, attesa } = confronta(vecchio, nuovo);
   console.log(righe.join('\n'));
-  process.exitCode = passato ? 0 : 1;
+  process.exitCode = passato ? 0 : attesa ? ESCE_IN_ATTESA : 1;
 }

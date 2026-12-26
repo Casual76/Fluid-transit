@@ -181,7 +181,11 @@ perche' a Natale le corse sono 3.094 e il venerdi' prima 28.319. E l'origine
 mette in calendario le feste anche il giorno prima (l'8 dicembre e' passato da
 27.865 a 9.121 fra il feed del 6 e quello del 7). La regola sta in
 `tools/gate/corse-per-giorno.mjs`, coi suoi test: stessa data, feste libere di
-muoversi, mai un giorno quasi vuoto.
+muoversi, mai un giorno quasi vuoto. Se di rotto
+c'e' solo un giorno lontano (dal 24/12 il 13 gennaio ha il servizio
+dell'Epifania) non si pubblica ma il job resta verde, con un avviso: diventava
+rosso ogni notte e mandava una mail senza niente da fare. Torna rosso quando gli
+orari pubblicati coprono meno di una settimana.
 
 **La Cache API toglie `content-encoding` a una risposta `encodeBody:
 'manual'`.** Il Worker comprime da se' e dichiara `content-encoding: gzip`;

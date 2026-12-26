@@ -1394,6 +1394,8 @@ fun MapScreen(
                 // alla fermata che lo ha aperto.
                 whyRow = null
                 showTimeDialog = false
+                showWhatAriaSees = false
+                ariaState.onPageInteraction()
                 searchOpen = false
                 query = ""
                 resetPlanner()
@@ -1630,6 +1632,11 @@ fun MapScreen(
     var journeysSig by remember { mutableStateOf<List<Any?>?>(null) }
     val rtPredictions by rt.predictions.collectAsStateWithLifecycle()
     var journeysLiveSig by remember { mutableStateOf<Pair<Any?, Any?>?>(null) }
+    // Allo scambio degli orari la risoluzione dei mezzi resta quella di prima finche' la nuova non e'
+    // pronta. I suoi indici, letti nel bundle nuovo, darebbero il ritardo di un'altra corsa: il calcolo
+    // la salta, e questa firma lo fa rifare quando arriva quella giusta.
+    fun liveSig(build: Long?): Pair<Any?, Any?> =
+        (rtDelays?.generatedAt to resolved?.buildId?.takeIf { it != build }) to rtPredictions
     val journeys by produceState<List<UiJourney>?>(
         initialValue = null,
         // La PARTENZA fra le chiavi, che e' dove mancava.
@@ -1679,10 +1686,10 @@ fun MapScreen(
             ),
         )
         journeysHadLive = rtDelays != null || rtPredictions != null
-        journeysLiveSig = rtDelays?.generatedAt to rtPredictions
+        journeysLiveSig = liveSig(reader.buildId)
         if (!stessaDomanda) value = null
         // Il realtime entra nel calcolo: ritardi e cancellazioni di ADESSO.
-        val rtNow = resolved
+        val rtNow = resolved?.takeIf { it.buildId == reader.buildId }
         val fresco = app.realtime.delaysFresh()
         // Il tempo reale si costruisce SEMPRE, non solo quando lo snapshot dei
         // mezzi e' gia' risolto. Toccando la notifica "Esci tra 12 min" con
@@ -1818,8 +1825,8 @@ fun MapScreen(
     // "arriva entro", cioe' quelli di una routine, che il giro di "Parti ora"
     // qui sotto non ricalcola mai: restavano con i ritardi di quando si erano
     // aperti.
-    LaunchedEffect(rtDelays?.generatedAt, rtPredictions, panel is Panel.Journeys) {
-        val sig = rtDelays?.generatedAt to rtPredictions
+    LaunchedEffect(rtDelays?.generatedAt, rtPredictions, resolved?.buildId, panel is Panel.Journeys) {
+        val sig = liveSig(ready?.buildId)
         if (sig == journeysLiveSig) return@LaunchedEffect
         val attesa = JourneyLiveRefresh.waitMs(
             listOpen = panel is Panel.Journeys,

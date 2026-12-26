@@ -43,10 +43,16 @@ class FavouritesTool : TransitTool {
 
   override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
     val stops = ctx.transit.starredStops()
+    val stopsRead = ctx.transit.favoritesReadable
     val routes = ctx.transit.starredRoutes()
+    val starsRead = stopsRead && ctx.transit.favoritesReadable
     val places = ctx.transit.savedPlacesWithId()
-    if (stops.isEmpty() && routes.isEmpty() && places.isEmpty()) return "non ci sono preferiti: niente stelle e nessun posto salvato"
+    val complete = starsRead && ctx.transit.savedPlacesReadable
+    if (stops.isEmpty() && routes.isEmpty() && places.isEmpty()) {
+      return if (complete) "non ci sono preferiti: niente stelle e nessun posto salvato" else SaveText.READ_FAILED
+    }
     return ToolText.build {
+      if (!complete) line(SaveText.READ_PARTIAL)
       if (stops.isNotEmpty()) line("fermate con la stella", stops.joinToString(", ") { it.name })
       if (routes.isNotEmpty()) line("linee con la stella", routes.joinToString(", ") { it.shortName })
       if (places.isNotEmpty()) line("posti salvati", places.joinToString(", ") { it.label })
@@ -148,8 +154,10 @@ class RoutineListTool : TransitTool {
 
   override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
     val routines = ctx.transit.routines()
-    if (routines.isEmpty()) return "non ci sono routine: si creano con crea_routine"
+    val complete = ctx.transit.routinesReadable
+    if (routines.isEmpty()) return if (complete) "non ci sono routine: si creano con crea_routine" else SaveText.READ_FAILED
     return ToolText.build {
+      if (!complete) line(SaveText.READ_PARTIAL)
       line("routine", routines.size)
       routines.forEach { r ->
         line(

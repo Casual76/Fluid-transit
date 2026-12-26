@@ -902,11 +902,13 @@ internal fun RoutineForm(
         // Oggi puo' eliminare la routine mentre la scheda Mappa e' ferma.
         // Come il widget, rileggo anche dopo un cambio fatto da un'altra istanza.
         val lifecycle = LocalLifecycleOwner.current.lifecycle
+        var enabled by remember(createdId) { mutableStateOf(true) }
         LaunchedEffect(lifecycle, draft, createdId) {
             val store = Routines(context)
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 Routines.changes.collect {
-                    if (store.list().none { it.id == createdId } && store.readable) draft.createdId = null
+                    val created = store.list().firstOrNull { it.id == createdId }
+                    if (created != null) enabled = created.enabled else if (store.readable) draft.createdId = null
                 }
             }
         }
@@ -919,7 +921,7 @@ internal fun RoutineForm(
             alertsOn = NotifMotivo.ROUTINE.canPost(context)
         }
         Text(
-            text = dev.antigravity.fluidtransit.data.routines.RoutineText.created(alertsOn),
+            text = dev.antigravity.fluidtransit.data.routines.RoutineText.created(alertsOn, enabled),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = inset, vertical = 10.dp),

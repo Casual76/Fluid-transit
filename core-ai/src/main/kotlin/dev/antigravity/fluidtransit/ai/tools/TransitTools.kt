@@ -10,6 +10,7 @@ import dev.antigravity.fluidengine.ai.tools.ToolText
 import dev.antigravity.fluidtransit.routing.BundleReader
 import dev.antigravity.fluidtransit.routing.DepartureText
 import dev.antigravity.fluidtransit.routing.Raptor
+import dev.antigravity.fluidtransit.routing.SaveText
 import dev.antigravity.fluidtransit.routing.ServiceDays
 import dev.antigravity.fluidtransit.routing.Times
 import dev.antigravity.fluidtransit.routing.WhenText
@@ -280,8 +281,12 @@ class SavedPlacesTool : TransitTool {
 
     override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
         val places = ctx.transit.savedPlaces()
-        if (places.isEmpty()) return "l'utente non ha salvato nessun posto"
-        return ToolText.build { for (p in places) line(p.name, Resolve.distanceLabel(ctx, p.lat, p.lon)) }
+        val complete = ctx.transit.savedPlacesReadable
+        if (places.isEmpty()) return if (complete) "l'utente non ha salvato nessun posto" else SaveText.READ_FAILED
+        return ToolText.build {
+            if (!complete) line(SaveText.READ_PARTIAL)
+            for (p in places) line(p.name, Resolve.distanceLabel(ctx, p.lat, p.lon))
+        }
     }
 }
 

@@ -246,10 +246,12 @@ object RoutineText {
     /**
      * La frase sotto il tasto, a routine creata. [alertsOn] vuol dire che
      * Android lascia arrivare le notifiche dell'app adesso, non che una volta
-     * lo facesse.
+     * lo facesse. [enabled] e' falso se nel frattempo e' stata messa in pausa da Oggi.
      */
-    fun created(alertsOn: Boolean): String =
-        if (alertsOn) {
+    fun created(alertsOn: Boolean, enabled: Boolean = true): String =
+        if (!enabled) {
+            "Routine creata, ma è in pausa: la riattivi dalla scheda Oggi."
+        } else if (alertsOn) {
             "Routine creata: la trovi nella scheda Oggi. Nei giorni scelti " +
                 "ti dirò io quando uscire."
         } else {

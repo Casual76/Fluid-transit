@@ -763,12 +763,14 @@ internal class FirstDownloadRetry(private val mutex: Mutex) {
             // Un secondo tocco sullo stesso errore puo' aver aspettato il
             // primo dietro il mutex. Non vale come tocco sull'errore nuovo.
             if (!automatic && current !== observed) return
+            // Il Wi-Fi puo' restare agganciato mentre manca Internet: quando torna la
+            // rete e' la stessa di prima, ma il fallimento di prima non conta piu'.
+            // Si dimentica subito: se adesso Metered tace, riprova il prossimo rientro.
+            if (networkReturned) lastAttempt = null
             // Nessuna risposta non consuma il tentativo. Al rientro la rete
             // puo' essersi aperta anche senza un passaggio da offline a online.
             val network = awaitNetwork() ?: return
-            // Il Wi-Fi puo' restare agganciato mentre manca Internet: quando torna
-            // la rete e' la stessa di prima, ma il tentativo e' un altro.
-            if (automatic && !networkReturned && network == lastAttempt) return
+            if (automatic && network == lastAttempt) return
             lastAttempt = network
             request(network.metered)
         }

@@ -55,7 +55,21 @@ class FirstDownloadRetryTest {
     }
 
     @Test
-    fun `rete e primo piano insieme fanno un solo scarico anche se fallisce di nuovo`() = runTest {
+    fun `Internet tornato con Metered muto lascia riprovare il rientro sullo stesso Wi-Fi`() = runTest {
+        val state = MutableStateFlow<BundleState>(BundleState.Failed("timeout"))
+        val retry = FirstDownloadRetry(Mutex())
+        var attempts = 0
+        suspend fun trigger(network: Metered.Connection?, returned: Boolean) =
+            retry.run(state, automatic = true, networkReturned = returned, awaitNetwork = { network }) { attempts++ }
+        trigger(Metered.Connection(7L, false), returned = false)
+        trigger(null, returned = true)
+        assertEquals(1, attempts)
+        trigger(Metered.Connection(7L, false), returned = false)
+        assertEquals(2, attempts)
+    }
+
+    @Test
+    fun `due rientri insieme fanno un solo scarico anche se fallisce di nuovo`() = runTest {
         val state = MutableStateFlow<BundleState>(BundleState.Failed("timeout"))
         val retry = FirstDownloadRetry(Mutex())
         val finish = CompletableDeferred<Unit>()
@@ -69,11 +83,11 @@ class FirstDownloadRetryTest {
             }
         }
         val foreground = trigger()
-        val network = trigger()
+        val again = trigger()
         assertEquals(1, attempts)
         finish.complete(Unit)
         foreground.join()
-        network.join()
+        again.join()
         assertEquals(1, attempts)
 
         // La rete cambia davvero, anche se il secondo Wi-Fi ha lo stesso costo.

@@ -402,6 +402,11 @@ class Fase5BridgeAndCardTest {
         assertEquals(SaveText.READ_FAILED, RoutineUpdateTool().answer(routine, context))
         assertEquals(SaveText.READ_FAILED, UnstarTool().answer(stella, context))
         assertTrue(sink.actions.isEmpty())
+        // Anche gli elenchi: «non ci sono routine» era una risposta falsa.
+        val vuoto = buildJsonObject {}
+        for (tool in listOf(FavouritesTool(), RoutineListTool(), SavedPlacesTool())) {
+            assertEquals(tool.name, SaveText.READ_FAILED, tool.answer(vuoto, context))
+        }
     }
 
     @Test

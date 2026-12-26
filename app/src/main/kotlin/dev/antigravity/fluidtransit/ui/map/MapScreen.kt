@@ -1313,6 +1313,28 @@ fun MapScreen(
     val partenzaDalCentro = originRef == null &&
         journeyFrom != dev.antigravity.fluidtransit.routing.OriginText.HERE
 
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            // MapLibre puo' ripartire con l'ultimo rilevamento di prima della
+            // pausa. Aspettiamo quello nuovo come al primo avvio, una volta
+            // per rientro e solo sull'elenco che era gia' aperto.
+            val aperto = panel as? Panel.Journeys ?: return@repeatOnLifecycle
+            if (originRef != null || journeyFrom != dev.antigravity.fluidtransit.routing.OriginText.HERE) {
+                return@repeatOnLifecycle
+            }
+            repeat(30) {
+                if (panel !== aperto || !locationGranted || !serviceOn) return@repeatOnLifecycle
+                val loc = controller.lastLocation()
+                if (movedSincePlanning(panel, originRef, journeyFrom, journeyOrigin, loc)) {
+                    journeyOrigin = loc
+                    return@repeatOnLifecycle
+                }
+                kotlinx.coroutines.delay(1_000)
+            }
+        }
+    }
+
     // Il primo viaggio di chi non ha ancora dato la posizione parte dal
     // centro della mappa, e quando la posizione arriva — il permesso dato dal
     // tasto "Usa la mia posizione", o la Posizione di Android accesa — il
@@ -1966,7 +1988,6 @@ fun MapScreen(
                     )
         }
     }
-    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     LaunchedEffect(vehiclesActive) {
         if (!vehiclesActive) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
@@ -2439,12 +2460,12 @@ fun MapScreen(
                 query = ""
                 searchOpen = true
             },
-            onSwap = {
-                // Scambiare con "la tua posizione" ha senso solo se quella
-                // posizione diventa un punto vero.
-                val here = originRef ?: controller.lastLocation()?.let {
-                    PlaceRef("La tua posizione", "", it.first, it.second)
-                }
+            onSwap = swap@{
+                val here = swappedDestination(
+                    originRef, partenzaDalCentro && destRef != null,
+                    journeyOrigin.takeIf { destRef != null },
+                    controller.lastLocation(), controller.cameraCenter(),
+                ) ?: return@swap
                 originRef = destRef
                 destRef = here
                 runPlanner()

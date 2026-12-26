@@ -9,6 +9,7 @@ import dev.antigravity.fluidengine.storage.EngineConfigCache
 import dev.antigravity.fluidengine.storage.EngineSettingsStore
 import dev.antigravity.fluidtransit.data.bundle.BundleManager
 import dev.antigravity.fluidtransit.routing.CanceledTrips
+import dev.antigravity.fluidtransit.ui.widget.WidgetRefresher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -590,6 +591,7 @@ class FluidTransitApp : Application(), dev.antigravity.fluidengine.sync.FluidSyn
                         runCatching { resolvePredictions(realtime.predictions.value) }
                     }
                     liveVersion.value += 1
+                    WidgetRefresher.timetableChanged(this@FluidTransitApp)
                     runCatching {
                         dev.antigravity.fluidtransit.data.routines.RoutineScheduler.onNewTimetable(
                             this@FluidTransitApp, java.time.Instant.now().epochSecond,
@@ -627,6 +629,9 @@ class FluidTransitApp : Application(), dev.antigravity.fluidengine.sync.FluidSyn
                         // preparando la ricerca" per tutta la sessione.
                         if (gruppi == null) searchIndexFailed.value = true
                     }
+                }
+                if (reader != null && stopGroups.value != null && ancoraCorrente(reader)) {
+                    WidgetRefresher.groupsReady(this@FluidTransitApp, reader.buildId)
                 }
             }
         }

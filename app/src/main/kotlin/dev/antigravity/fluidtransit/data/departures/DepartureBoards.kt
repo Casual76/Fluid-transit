@@ -8,6 +8,7 @@ import dev.antigravity.fluidtransit.routing.BundleReader
 import dev.antigravity.fluidtransit.routing.DepartureBoard
 import dev.antigravity.fluidtransit.routing.Departures
 import dev.antigravity.fluidtransit.routing.LiveTimes
+import dev.antigravity.fluidtransit.routing.StopGroups
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -102,8 +103,9 @@ class DepartureBoards(private val app: FluidTransitApp) {
         limit: Int = 10,
         horizonSeconds: Int = DEFAULT_HORIZON,
         reader: BundleReader? = readerOrNull(),
+        groups: StopGroups? = app.stopGroups.value,
     ): DepartureBoard = withContext(Dispatchers.Default) {
-        compute(Key(stops, limit, horizonSeconds), Instant.now(), reader)
+        compute(Key(stops, limit, horizonSeconds), Instant.now(), reader, groups)
     }
 
     // --------------------------------------------------------------- interni
@@ -163,7 +165,12 @@ class DepartureBoards(private val app: FluidTransitApp) {
             )
     }
 
-    private fun compute(key: Key, now: Instant, reader: BundleReader? = readerOrNull()): DepartureBoard {
+    private fun compute(
+        key: Key,
+        now: Instant,
+        reader: BundleReader? = readerOrNull(),
+        groups: StopGroups? = app.stopGroups.value,
+    ): DepartureBoard {
         // Senza orari aperti il tabellone non e' vuoto: non e' ancora stato
         // calcolato. Resta a zero, e le schede dicono "Leggo gli orari";
         // appena il bundle arriva, `bundleManager.state` lo ricalcola.
@@ -181,7 +188,7 @@ class DepartureBoards(private val app: FluidTransitApp) {
         // in ogni riga dice gia' quale sia quale. Prima bisognava aprirle tutte
         // e due per sapere quando passa il bus.
         val stop = key.stops[0]
-        val siblings = app.stopGroups.value?.takeIf { it.buildId == reader.buildId }?.siblings(stop)
+        val siblings = groups?.takeIf { it.buildId == reader.buildId }?.siblings(stop)
         if (siblings == null || siblings.size <= 1) {
             return Departures.build(reader, stop, now, key.limit, key.horizon, live)
         }

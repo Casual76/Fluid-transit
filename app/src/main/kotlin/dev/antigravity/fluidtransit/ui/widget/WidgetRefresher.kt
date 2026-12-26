@@ -84,6 +84,30 @@ object WidgetRefresher {
         runCatching { RoutineWidget().updateAll(context) }
     }
 
+    private var pendingGroups: Long? = null
+
+    // Un widget ancora in attesa sul vecchio file non deve coprire
+    // la richiesta di ridisegno di chi ha gia' letto il nuovo.
+    @Synchronized
+    internal fun waitingForGroups(app: FluidTransitApp, buildId: Long) {
+        val ready = app.bundleManager.state.value as? BundleManager.BundleState.Ready
+        if (ready?.buildId == buildId) pendingGroups = buildId
+    }
+
+    @Synchronized
+    internal fun groupsReady(app: FluidTransitApp, buildId: Long) {
+        if (pendingGroups != buildId) return
+        pendingGroups = null
+        timetableChanged(app)
+    }
+
+    internal fun timetableChanged(app: FluidTransitApp) {
+        app.applicationScope.launch {
+            updateAllWidgets(app)
+            runCatching { scheduleNext(app) }
+        }
+    }
+
     suspend fun scheduleNext(context: Context) {
         val app = context.applicationContext as? FluidTransitApp ?: return
         val minutes = runCatching { nextWakeMinutes(app) }.getOrDefault(COLD_MINUTES)
@@ -153,11 +177,8 @@ object WidgetRefresher {
             // il disegno usera', la sveglia e le righe non possono litigare,
             // e i minuti contano col ritardo dal vivo gia' applicato.
             val prossima = runCatching {
-                val result = widgetBoard(hash, current = {
-                    (app.bundleManager.state.value as? BundleManager.BundleState.Ready)?.reader
-                }) { reader, stop ->
-                    app.departureBoards.snapshot(listOf(stop), limit = 3, horizonSeconds = 3 * 3600, reader = reader)
-                }
+                val result = widgetBoard(app, hash, limit = 3, horizonSeconds = 3 * 3600)
+                if (result is StopBoard.Ready && result.partial) return HOT_MINUTES
                 (result as? StopBoard.Ready)?.board?.rows?.firstOrNull { !it.canceled && !it.skipped }
             }.getOrNull() ?: continue
             val fra = prossima.effectiveEpoch - now.epochSecond

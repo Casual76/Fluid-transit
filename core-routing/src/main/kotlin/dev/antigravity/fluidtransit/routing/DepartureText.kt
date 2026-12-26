@@ -722,6 +722,12 @@ object DepartureText {
 
     const val INCOMPLETE_TIMETABLE = "Orari incompleti"
 
+    val ONE_PLATFORM = Empty(
+        "Fermata incompleta",
+        "Per ora sono disponibili solo i passaggi della banchina scelta.",
+        "solo una banchina",
+    )
+
     /** La stessa avvertenza vale anche quando abbiamo trovato qualche corsa. */
     fun warning(coverage: ServiceDays.Coverage): Empty? {
         if (coverage.extent == ServiceDays.Extent.FULL) return null

@@ -60,6 +60,7 @@ import dev.antigravity.fluidtransit.FluidTransitApp
 import dev.antigravity.fluidtransit.MainActivity
 import dev.antigravity.fluidtransit.widgetAppearanceKey
 import dev.antigravity.fluidtransit.data.bundle.BundleManager
+import dev.antigravity.fluidtransit.data.departures.DepartureBoards
 import dev.antigravity.fluidtransit.routing.BundleReader
 import dev.antigravity.fluidtransit.routing.Certainty
 import dev.antigravity.fluidtransit.routing.DelayModel
@@ -67,12 +68,14 @@ import dev.antigravity.fluidtransit.routing.DepartureBoard
 import dev.antigravity.fluidtransit.routing.DepartureText
 import dev.antigravity.fluidtransit.routing.Ftb
 import dev.antigravity.fluidtransit.routing.NextDeparture
+import dev.antigravity.fluidtransit.routing.StopGroups
 import dev.antigravity.fluidtransit.routing.Times
 import dev.antigravity.fluidtransit.ui.nav.Deeplink
 import dev.antigravity.fluidtransit.ui.theme.TransitBrand
 import java.time.Instant
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
@@ -446,7 +449,17 @@ internal sealed interface StopBoard {
      *   ordine: si calcola qui perche' serve il lettore del bundle, che fuori
      *   di qui puo' gia' essere chiuso dallo scambio notturno.
      */
-    class Ready(val board: DepartureBoard, val lineLinks: List<String>) : StopBoard
+    class Ready(
+        val board: DepartureBoard,
+        val lineLinks: List<String>,
+        val partial: Boolean = false,
+    ) : StopBoard {
+        val warning = DepartureText.warning(board) ?: DepartureText.ONE_PLATFORM.takeIf { partial }
+        val subtitle: String get() {
+            val time = Times.hhmm(board.computedAtEpoch)
+            return warning?.let { "${it.short} · $time" } ?: "Aggiornato alle $time"
+        }
+    }
 }
 
 /**
@@ -501,23 +514,55 @@ private fun EtichettaOraDisegno(testo: String, palette: EngineWidgetPalette) {
  */
 private class Caricato(val hash: String?, val esito: StopBoard)
 
+private const val COLLECTORS_WAIT_MS = 1_000L
+
+/** Anche la sveglia deve conoscere le banchine che ha usato il disegno. */
+internal suspend fun widgetBoard(
+    app: FluidTransitApp,
+    hash: Long,
+    limit: Int,
+    horizonSeconds: Int = DepartureBoards.DEFAULT_HORIZON,
+): StopBoard = widgetBoard(
+    hash,
+    current = { (app.bundleManager.state.value as? BundleManager.BundleState.Ready)?.reader },
+    groups = app.stopGroups,
+    onPartial = { WidgetRefresher.waitingForGroups(app, it) },
+) { reader, stop, groups ->
+    app.departureBoards.snapshot(listOf(stop), limit, horizonSeconds, reader, groups)
+}
+
 // Il giro di rete puo' durare piu' dello scambio. Si risolve l'hash
 // dopo averlo finito e si ripete solo la lettura locale, una volta.
 internal suspend fun widgetBoard(
     hash: Long,
     current: () -> BundleReader?,
-    snapshot: suspend (BundleReader, Int) -> DepartureBoard,
+    groups: StateFlow<StopGroups?>,
+    onPartial: (Long) -> Unit,
+    snapshot: suspend (BundleReader, Int, StopGroups?) -> DepartureBoard,
 ): StopBoard {
     var reader = current() ?: return StopBoard.NoTimetable
+    var waited = false
     repeat(2) {
         val stop = reader.findStopByIdHash(hash)
         val result = if (stop < 0) {
             StopBoard.UnknownStop
         } else {
-            val board = snapshot(reader, stop)
+            val id = reader.buildId
+            var matching = groups.value?.takeIf { it.buildId == id }
+            if (matching == null && !waited) {
+                waited = true
+                matching = withTimeoutOrNull(COLLECTORS_WAIT_MS) { groups.first { it?.buildId == id } }
+            }
+            if (matching == null) {
+                onPartial(id)
+                // Se sono arrivate fra la scadenza e la richiesta di ridisegno
+                // il collettore e' gia' passato: si usano subito.
+                matching = groups.value?.takeIf { it.buildId == id }
+            }
+            val board = snapshot(reader, stop, matching)
             StopBoard.Ready(board, board.rows.map {
                 Deeplink.route(java.lang.Long.toHexString(reader.routeIdHash(it.routeIndex)))
-            })
+            }, partial = matching == null)
         }
         val latest = current() ?: return StopBoard.NoTimetable
         if (reader.buildId == latest.buildId) return result
@@ -707,12 +752,7 @@ class StopWidget : GlanceAppWidget() {
                 app.liveVersion.first { it >= versione0 + cambiate }
             }
         }
-        withTimeoutOrNull(COLLECTORS_WAIT_MS) { app.stopGroups.first { it != null } }
-        return widgetBoard(hash, current = {
-            (app.bundleManager.state.value as? BundleManager.BundleState.Ready)?.reader
-        }) { reader, stop ->
-            app.departureBoards.snapshot(listOf(stop), limit = 5, reader = reader)
-        }
+        return widgetBoard(app, hash, limit = 5)
     }
 
     private companion object {
@@ -728,9 +768,6 @@ class StopWidget : GlanceAppWidget() {
          * ritardi e uno di previsioni su una rete normale.
          */
         const val REALTIME_WAIT_MS = 5_000L
-
-        /** Quanto si aspetta che i collettori dell'app finiscano di digerire. */
-        const val COLLECTORS_WAIT_MS = 1_000L
     }
 }
 
@@ -848,9 +885,10 @@ internal fun StopWidgetBody(
     onSurfaceClick: Action?,
     onLineClickFor: (Int) -> Action?,
 ) {
-    val board = (esito as? StopBoard.Ready)?.board
+    val ready = esito as? StopBoard.Ready
+    val board = ready?.board
     val rows = board?.rows
-    val warning = board?.let { DepartureText.warning(it) }
+    val warning = ready?.warning
     val misura = LocalSize.current
     val fontScale = context.resources.configuration.fontScale
     val layout = resolveEngineWidgetLayout(misura, hasFooter = false, fontScale = fontScale)
@@ -876,7 +914,7 @@ internal fun StopWidgetBody(
                 // e scritta due volte a meta' schermo non dice di piu'.
                 esito is StopBoard.UnknownStop ->
                     DepartureText.empty(DepartureText.Trouble.FERMATA_SCONOSCIUTA).short
-                board == null -> "Orari in arrivo…"
+                ready == null -> "Orari in arrivo…"
                 // Di quando sono questi numeri.
                 //
                 // Qui c'era la provenienza del tabellone — "Prossimi
@@ -888,7 +926,7 @@ internal fun StopWidgetBody(
                 // piu': un widget disegnato alle sette resta li' a
                 // mostrare le sette fino a quando il sistema decide
                 // di ridisegnarlo, e niente lo dice.
-                else -> warning?.title ?: ("Aggiornato alle " + Times.hhmm(board.computedAtEpoch))
+                else -> ready.subtitle
             },
             // Sul widget piccolo il kit nasconde il sottotitolo, e con
             // lui l'unica cosa che diceva di quando sono i numeri:

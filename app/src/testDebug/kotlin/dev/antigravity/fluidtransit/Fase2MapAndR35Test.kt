@@ -1,6 +1,8 @@
 package dev.antigravity.fluidtransit
 
 import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,6 +58,8 @@ import dev.antigravity.fluidengine.ui.fluid.rememberGlassBackdrop
 import dev.antigravity.fluidtransit.data.nav.NavPlan
 import dev.antigravity.fluidtransit.data.nav.NavigationHolder
 import dev.antigravity.fluidtransit.data.nav.TravelMode
+import dev.antigravity.fluidtransit.data.notify.TransitNotify
+import dev.antigravity.fluidtransit.data.routines.RoutineText
 import dev.antigravity.fluidtransit.data.routines.Routines
 import dev.antigravity.fluidtransit.data.routines.saveAndSchedule
 import dev.antigravity.fluidtransit.routing.Raptor
@@ -336,6 +340,27 @@ class Fase2MapAndR35Test {
         assertEquals(List(2) { Triple(setOf(2, 3, 4, 5), "depart", 465) }, attempts)
         assertTrue(confirmed)
         assertTrue(prefs.contains(id.toString()))
+    }
+
+    @Test
+    fun `la routine non promette l'avviso se e' spento solo il suo canale`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val nm = context.getSystemService(NotificationManager::class.java)
+        val channel = TransitNotify.ChannelRoutine
+        nm.deleteNotificationChannel(channel.id)
+        nm.createNotificationChannel(NotificationChannel(channel.id, channel.name, NotificationManager.IMPORTANCE_NONE))
+        assertTrue(nm.areNotificationsEnabled())
+        compose.setContent {
+            FluidTransitTheme(settings = EngineSettings(themeMode = ThemeMode.LIGHT), systemBars = false) {
+                Column(Modifier.fillMaxWidth()) {
+                    RoutineForm(viaggio(), rememberGlassBackdrop(), onCreateRoutine = { _, _, _ -> true })
+                }
+            }
+        }
+        compose.onNodeWithText("Fanne una routine").performClick()
+        compose.onNodeWithContentDescription("Crea la routine").performClick()
+        compose.onNodeWithText(RoutineText.created(false)).assertIsDisplayed()
+        compose.onNodeWithText(RoutineText.created(true)).assertDoesNotExist()
     }
 
     @Test

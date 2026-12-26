@@ -10,8 +10,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.provider.Settings
 import android.speech.RecognizerIntent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -69,6 +71,7 @@ import dev.antigravity.fluidengine.aiui.chat.FluidComposerPagePill
 import dev.antigravity.fluidengine.aiui.chat.FluidPageContextStrings
 import dev.antigravity.fluidengine.aiui.chat.fluidCopyToClipboard
 import dev.antigravity.fluidengine.foundation.FluidLanguage
+import dev.antigravity.fluidengine.notify.FluidNotify
 import dev.antigravity.fluidengine.ui.fluid.FluidConfirmationPreset
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingTabBarDefaults
 import dev.antigravity.fluidengine.ui.fluid.FluidFullScreenConfirmation
@@ -80,6 +83,7 @@ import dev.antigravity.fluidengine.ui.fluid.glassBackdropSource
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidSweepController
 import dev.antigravity.fluidtransit.FluidTransitApp
 import dev.antigravity.fluidtransit.data.account.mergePlacesWithShared
+import dev.antigravity.fluidtransit.data.notify.TransitNotify
 import dev.antigravity.fluidtransit.data.routines.saveAndSchedule
 import dev.antigravity.fluidtransit.ui.common.savedOrWarn
 import dev.antigravity.fluidtransit.ui.assistant.WhatAriaSeesDialog
@@ -552,20 +556,11 @@ fun MapScreen(
     // Il perche' si e' chiesto decide cosa si perde se la risposta e' no: la
     // routine vive di quell'avviso ("Esci alle 8:12"), il viaggio ha la sua
     // scheda dentro l'app e perde solo l'avviso a schermo spento.
-    var notifMotivo by remember { mutableStateOf(NotifMotivo.ROUTINE) }
+    var notifMotivo by rememberSaveable { mutableStateOf(NotifMotivo.ROUTINE) }
 
-    // Il rifiuto delle notifiche va detto. Il risultato della richiesta
-    // finiva in una lambda vuota: si creava la routine, il pannello diceva
-    // "ti diro' io quando uscire", Oggi la elencava come attiva, e ogni
-    // notifica "Esci alle..." cadeva in silenzio — chi lo scopriva lo
-    // scopriva perdendo l'autobus. `perSempre` vuol dire che Android non
-    // mostra piu' la finestra: e' l'unico caso in cui si porta alle
-    // impostazioni, come per la posizione — e solo per la routine, che senza
-    // l'avviso perde il suo scopo. Per un viaggio si dice e basta: portare
-    // via dall'app chi ha appena premuto "Avvia", con l'autobus in arrivo,
-    // sarebbe peggio del silenzio.
+    // L'interruttore dell'app puo' essere acceso e il solo avviso di
+    // discesa spento. Anche al ritorno conta il canale di quel viaggio.
     fun notificheSpente(motivo: NotifMotivo, perSempre: Boolean) {
-        val apri = perSempre && motivo == NotifMotivo.ROUTINE
         avvisa(
             id = "notifiche-spente",
             titolo = "Le notifiche sono spente",
@@ -580,40 +575,27 @@ fun MapScreen(
                     "Il viaggio lo segui restando nell'app: fuori dall'app non ti " +
                         "avviso quando scendere."
             },
-            impostazioni = if (apri) {
-                Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
-            } else {
-                null
-            },
-            ancoraVero = {
-                !androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
-            },
+            impostazioni = motivo.impostazioni(context, perSempre),
+            ancoraVero = { !motivo.canPost(context) },
         )
     }
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        if (!granted) {
+        if (!notifMotivo.canPost(context)) {
             notificheSpente(
                 notifMotivo,
-                perSempre = negatoPerSempre(Manifest.permission.POST_NOTIFICATIONS),
+                perSempre = !granted && negatoPerSempre(Manifest.permission.POST_NOTIFICATIONS),
             )
         }
     }
 
-    // Da chiamare quando nasce qualcosa che vive di notifiche. Le cose che
-    // dipendono dall'avviso si promettono solo se l'avviso puo' arrivare:
-    // `areNotificationsEnabled` dice tutt'e due i casi — il permesso di
-    // Android 13 negato e l'interruttore dell'app spento nelle impostazioni,
-    // che sotto Android 13 e' l'unico modo di non riceverle.
     fun chiediNotifiche(motivo: NotifMotivo) {
-        if (androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()) {
-            return
-        }
+        if (motivo.canPost(context)) return
         notifMotivo = motivo
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            !FluidNotify.get(context).notificationsAllowed() &&
             ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.POST_NOTIFICATIONS,
@@ -2876,7 +2858,27 @@ private fun hhmm(epochSecond: Long): String {
 /**
  * Perche' si chiedono le notifiche: cambia cosa si dice se la risposta e' no.
  */
-private enum class NotifMotivo { ROUTINE, VIAGGIO }
+internal enum class NotifMotivo(private val channelId: String) {
+    ROUTINE(TransitNotify.ChannelRoutine.id),
+    VIAGGIO(TransitNotify.ChannelNavAlert.id);
+
+    fun canPost(context: Context): Boolean = FluidNotify.get(context).canPost(channelId)
+
+    fun impostazioni(context: Context, perSempre: Boolean): Intent? {
+        val notify = FluidNotify.get(context)
+        if (notify.notificationsAllowed()) {
+            if (notify.canPost(channelId)) return null
+            return Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                .putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
+        }
+        // Per un rifiuto generale non si porta via dall'app chi ha appena
+        // avviato il viaggio. La routine, invece, vive del suo avviso.
+        if (!perSempre || this != ROUTINE) return null
+        return Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+    }
+}
 
 /**
  * La Posizione di Android e' accesa?

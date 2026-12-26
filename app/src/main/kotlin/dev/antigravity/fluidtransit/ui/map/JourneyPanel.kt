@@ -878,16 +878,12 @@ internal fun RoutineForm(
         // e trova la frase giusta invece di quella del rifiuto.
         val context = androidx.compose.ui.platform.LocalContext.current
         var alertsOn by remember {
-            androidx.compose.runtime.mutableStateOf(
-                androidx.core.app.NotificationManagerCompat.from(context)
-                    .areNotificationsEnabled(),
-            )
+            mutableStateOf(NotifMotivo.ROUTINE.canPost(context))
         }
         androidx.lifecycle.compose.LifecycleEventEffect(
             androidx.lifecycle.Lifecycle.Event.ON_RESUME,
         ) {
-            alertsOn = androidx.core.app.NotificationManagerCompat.from(context)
-                .areNotificationsEnabled()
+            alertsOn = NotifMotivo.ROUTINE.canPost(context)
         }
         Text(
             text = dev.antigravity.fluidtransit.data.routines.RoutineText.created(alertsOn),

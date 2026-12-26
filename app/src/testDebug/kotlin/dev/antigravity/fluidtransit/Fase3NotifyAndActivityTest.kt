@@ -2,9 +2,11 @@ package dev.antigravity.fluidtransit
 
 import android.app.Application
 import android.app.Notification
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.os.Looper
+import android.provider.Settings
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
@@ -61,12 +63,14 @@ import dev.antigravity.fluidtransit.data.routines.RoutineScheduler
 import dev.antigravity.fluidtransit.data.routines.Routines
 import dev.antigravity.fluidtransit.ui.RouteNotificationHealth
 import dev.antigravity.fluidtransit.ui.RouteNotifications
+import dev.antigravity.fluidtransit.ui.map.NotifMotivo
 import dev.antigravity.fluidtransit.ui.pageHostStack
 import dev.antigravity.fluidtransit.ui.theme.FluidTransitTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -131,6 +135,40 @@ class Fase3NotifyAndActivityTest {
             "Su installazione pulita nav-alert deve avere la vibrazione abilitata",
             nm.getNotificationChannel(TransitNotify.ChannelNavAlert.id)?.shouldVibrate() == true,
         )
+    }
+
+    @Test
+    fun `un canale spento apre le sue impostazioni e non spegne gli altri avvisi`() {
+        val nm = context.getSystemService(NotificationManager::class.java)
+        Shadows.shadowOf(nm).setNotificationsEnabled(true)
+        for ((motivo, channel) in listOf(
+            NotifMotivo.ROUTINE to TransitNotify.ChannelRoutine,
+            NotifMotivo.VIAGGIO to TransitNotify.ChannelNavAlert,
+        )) {
+            nm.deleteNotificationChannel(channel.id)
+            nm.createNotificationChannel(NotificationChannel(channel.id, channel.name, NotificationManager.IMPORTANCE_NONE))
+            assertTrue(nm.areNotificationsEnabled())
+            assertFalse(motivo.canPost(context))
+            assertTrue(NotifMotivo.entries.single { it != motivo }.canPost(context))
+            val intent = requireNotNull(motivo.impostazioni(context, perSempre = false))
+            assertEquals(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS, intent.action)
+            assertEquals(context.packageName, intent.getStringExtra(Settings.EXTRA_APP_PACKAGE))
+            assertEquals(channel.id, intent.getStringExtra(Settings.EXTRA_CHANNEL_ID))
+
+            nm.deleteNotificationChannel(channel.id)
+            nm.createNotificationChannel(NotificationChannel(channel.id, channel.name, NotificationManager.IMPORTANCE_HIGH))
+            assertTrue(motivo.canPost(context))
+            assertNull(motivo.impostazioni(context, perSempre = true))
+        }
+
+        Shadows.shadowOf(nm).setNotificationsEnabled(false)
+        assertFalse(NotifMotivo.ROUTINE.canPost(context))
+        assertEquals(
+            Settings.ACTION_APP_NOTIFICATION_SETTINGS,
+            NotifMotivo.ROUTINE.impostazioni(context, perSempre = true)?.action,
+        )
+        assertNull(NotifMotivo.ROUTINE.impostazioni(context, perSempre = false))
+        assertNull(NotifMotivo.VIAGGIO.impostazioni(context, perSempre = true))
     }
 
     @Test

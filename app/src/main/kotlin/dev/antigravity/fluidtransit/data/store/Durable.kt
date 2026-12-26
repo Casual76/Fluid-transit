@@ -2,7 +2,6 @@ package dev.antigravity.fluidtransit.data.store
 
 import java.io.File
 import java.io.FileOutputStream
-import java.nio.charset.CharacterCodingException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
@@ -125,15 +124,16 @@ internal class JsonArchive<T : Any>(
             } catch (_: NoSuchFileException) {
                 return@runCatching Read(empty, null)
             }
+            val text = bytes.decodeToString()
             val rows = Rows()
             try {
-                val json = JSONTokener(bytes.decodeToString(throwOnInvalidSequence = true))
+                val json = JSONTokener(text)
                 val value = rows.decode(json)
                 if (json.nextClean() != '\u0000') throw JSONException("Testo dopo il JSON")
-                Read(value, bytes.takeIf { rows.damaged })
+                // Un byte rovinato dentro un nome costa un carattere, non l'elenco: si legge lo stesso,
+                // e lo si riconosce perche' riscritto il testo non torna uguale.
+                Read(value, bytes.takeIf { rows.damaged || !text.toByteArray().contentEquals(it) })
             } catch (_: JSONException) {
-                Read(empty, bytes)
-            } catch (_: CharacterCodingException) {
                 Read(empty, bytes)
             }
         }.getOrNull()

@@ -78,6 +78,22 @@ class ArchiveRecoveryTest {
     }
 
     @Test
+    fun `un carattere rovinato in un nome non porta via l'elenco`() {
+        val bytes = stelle.toByteArray().also { it[stelle.indexOf('C')] = 0xff.toByte() }
+        val f = tmp.newFile().apply { writeBytes(bytes) }
+        val s = Favorites(f)
+        assertEquals("a", s.stops().single().idHashHex)
+        assertEquals("7", s.routes().single().shortName)
+        assertFalse(s.readable)
+
+        s.toggleStop("c", "Duomo")
+        val dopo = Favorites(f)
+        assertEquals(listOf("a", "c"), dopo.stops().map { it.idHashHex })
+        assertTrue(dopo.readable)
+        assertArrayEquals(bytes, f.rotto.readBytes())
+    }
+
+    @Test
     fun `senza copia integra non si ricomincia nemmeno con un file che non e' JSON`() {
         val bytes = "non JSON".toByteArray() + 0xff.toByte()
         val f = tmp.newFile().apply { writeBytes(bytes) }

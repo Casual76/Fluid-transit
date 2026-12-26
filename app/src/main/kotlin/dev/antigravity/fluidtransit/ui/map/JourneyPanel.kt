@@ -29,6 +29,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -94,6 +98,7 @@ class UiJourney(
     val pills: List<Pair<String, Int>>, // (nome linea, colore)
     val legs: List<UiLeg>,
     val raw: Raptor.Journey,
+    internal val routineKey: String = "$depTime/$arrTime/$pills",
 ) {
     /**
      * Il viaggio a voce, per un lettore di schermo: vedi [JourneyText].
@@ -173,6 +178,15 @@ class UiJourney(
                 },
                 legs = legs,
                 raw = j,
+                // Al ritorno dalla rotazione il viaggio e' ricalcolato. La stessa
+                // corsa puo' avere un ritardo nuovo o un altro indice nel bundle.
+                routineKey = j.legs.joinToString("/") { leg ->
+                    when (leg) {
+                        is Raptor.Leg.Walk -> "${leg.fromLat},${leg.fromLon},${leg.toLat},${leg.toLon}"
+                        is Raptor.Leg.Ride -> "${reader.tripIdHash(leg.trip)}:${leg.boardPosition}:" +
+                            "${leg.alightPosition}:${leg.departure.epochSecond - leg.delaySeconds}"
+                    }
+                },
             )
         }
 
@@ -592,6 +606,9 @@ fun JourneyDetailContent(
         alerts.isEmpty() -> 0
         else -> minOf(alerts.size, 3)
     }
+    // Quando la riga scorre fuori schermo la lista puo' dimenticarla,
+    // anche al momento di salvare lo stato per la rotazione.
+    val draft = rememberRoutineDraft(j, toName)
     LazyColumn(
         modifier = Modifier
             .fillMaxWidth()
@@ -793,7 +810,7 @@ fun JourneyDetailContent(
         // raggiungevano, perche' il pannello non scorre.
         if (backdrop != null && onCreateRoutine != null && !j.walkOnly) {
             item(key = "routine") {
-                RoutineForm(j = j, backdrop = backdrop, onCreateRoutine = onCreateRoutine, inset = 0.dp)
+                RoutineForm(j, backdrop, onCreateRoutine, inset = 0.dp, draft = draft)
             }
         }
     }
@@ -818,6 +835,32 @@ fun JourneyDetailContent(
     Spacer(Modifier.height(10.dp))
 }
 
+internal class RoutineDraft {
+    var open by mutableStateOf(false)
+    var created by mutableStateOf(false)
+    var days by mutableStateOf(setOf(1, 2, 3, 4, 5))
+    var anchor by mutableStateOf("arrive")
+
+    companion object {
+        val Saver = listSaver<RoutineDraft, Any>(
+            save = { listOf(it.open, it.created, it.days.toIntArray(), it.anchor) },
+            restore = { values ->
+                RoutineDraft().apply {
+                    open = values[0] as Boolean
+                    created = values[1] as Boolean
+                    days = (values[2] as IntArray).toSet()
+                    anchor = values[3] as String
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun rememberRoutineDraft(j: UiJourney, toName: String = "") = key(toName, j.routineKey) {
+    rememberSaveable(saver = RoutineDraft.Saver) { RoutineDraft() }
+}
+
 @Composable
 internal fun RoutineForm(
     j: UiJourney,
@@ -825,15 +868,9 @@ internal fun RoutineForm(
     onCreateRoutine: (Set<Int>, String, Int) -> Boolean,
     /** Il margine ai lati: zero dentro la lista, che ha gia' il suo. */
     inset: androidx.compose.ui.unit.Dp = 20.dp,
+    draft: RoutineDraft = rememberRoutineDraft(j),
 ) {
-    var open by remember { androidx.compose.runtime.mutableStateOf(false) }
-    var created by remember { androidx.compose.runtime.mutableStateOf(false) }
-    var days by remember {
-        androidx.compose.runtime.mutableStateOf(setOf(1, 2, 3, 4, 5))
-    }
-    var anchor by remember { androidx.compose.runtime.mutableStateOf("arrive") }
-
-    if (created) {
+    if (draft.created) {
         // La promessa dipende da Android, non da noi: si fa solo se l'avviso
         // puo' arrivare. Si rilegge a ogni ritorno nell'app, perche' la
         // risposta alla richiesta delle notifiche arriva dopo che questa
@@ -861,13 +898,13 @@ internal fun RoutineForm(
         return
     }
 
-    if (!open) {
+    if (!draft.open) {
         Row(modifier = Modifier.padding(horizontal = inset, vertical = 10.dp)) {
             FluidButton(
                 text = "Fanne una routine",
                 style = FluidButtonStyle.Tinted,
                 leading = { Icon(FluidIcons.Schedule, contentDescription = null) },
-                onClick = { open = true },
+                onClick = { draft.open = true },
                 fillWidth = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -892,11 +929,11 @@ internal fun RoutineForm(
             "lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica",
         )
         for (d in 1..7) {
-            val on = d in days
+            val on = d in draft.days
             FluidCheckbox(
                 checked = on,
                 onCheckedChange = { checked ->
-                    days = if (checked) days + d else days - d
+                    draft.days = if (checked) draft.days + d else draft.days - d
                 },
                 label = shortLabels[d - 1],
                 contentDescription = nomi[d - 1],
@@ -906,15 +943,15 @@ internal fun RoutineForm(
 
     FluidGlassTabs(
         options = listOf("arrive", "depart"),
-        selected = anchor,
-        onSelect = { anchor = it },
+        selected = draft.anchor,
+        onSelect = { draft.anchor = it },
         size = FluidGlassTabsSize.Compact,
         label = { if (it == "arrive") "Arriva entro ${j.arrTime}" else "Parti alle ${j.depTime}" },
         modifier = Modifier
             .padding(horizontal = inset, vertical = 4.dp),
     )
 
-    if (days.isEmpty()) {
+    if (draft.days.isEmpty()) {
         // Messaggio tonale opaco (`glass = false`) dentro `BottomGlassPanel`:
         // evita di sovrapporre una seconda superficie AGSL rifrattiva al vetro
         // del pannello.
@@ -935,15 +972,16 @@ internal fun RoutineForm(
             style = FluidGlassButtonStyle.Filled(fill = MaterialTheme.colorScheme.primary),
             backdrop = backdrop,
             onClick = {
-                if (days.isEmpty()) {
+                if (draft.days.isEmpty()) {
                     return@FluidDropletActionButton
                 }
+                val anchor = draft.anchor
                 val time = if (anchor == "arrive") j.arrTime else j.depTime
                 val minutes = time.split(':').let { it[0].toInt() * 60 + it[1].toInt() }
                 // "Arriva entro" si arrotonda in su ai 5 minuti: un margine
                 // onesto, non una promessa al secondo.
                 val anchorMinutes = if (anchor == "arrive") ((minutes + 4) / 5) * 5 else minutes
-                created = onCreateRoutine(days, anchor, anchorMinutes)
+                draft.created = onCreateRoutine(draft.days, anchor, anchorMinutes)
             },
             modifier = Modifier
                 .fillMaxWidth()

@@ -18,12 +18,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -61,6 +64,7 @@ import dev.antigravity.fluidtransit.ui.map.BottomGlassPanel
 import dev.antigravity.fluidtransit.ui.map.CategoryChipsRow
 import dev.antigravity.fluidtransit.ui.map.CategoryFilter
 import dev.antigravity.fluidtransit.ui.map.FollowMode
+import dev.antigravity.fluidtransit.ui.map.JourneyDetailContent
 import dev.antigravity.fluidtransit.ui.map.MapCatalog
 import dev.antigravity.fluidtransit.ui.map.MapControlsGroup
 import dev.antigravity.fluidtransit.ui.map.MapTimeDialog
@@ -70,6 +74,7 @@ import dev.antigravity.fluidtransit.ui.map.RoutineForm
 import dev.antigravity.fluidtransit.ui.map.SearchGlass
 import dev.antigravity.fluidtransit.ui.map.Suggestion
 import dev.antigravity.fluidtransit.ui.map.UiJourney
+import dev.antigravity.fluidtransit.ui.map.UiLeg
 import dev.antigravity.fluidtransit.ui.map.UpdateCapsule
 import dev.antigravity.fluidtransit.ui.settings.TransitLicenses
 import dev.antigravity.fluidtransit.ui.theme.FluidTransitTheme
@@ -238,7 +243,7 @@ class Fase2MapAndR35Test {
         assertEquals("Palestra", savedLabel)
     }
 
-    private fun viaggio() = UiJourney(
+    private fun viaggio(legs: List<UiLeg> = emptyList(), corsa: String = "17") = UiJourney(
         depTime = "07:45",
         arrTime = "08:13",
         durationLabel = "28 min",
@@ -247,9 +252,52 @@ class Fase2MapAndR35Test {
         walkOnly = false,
         hasLive = true,
         pills = listOf("17" to 0xE5484D),
-        legs = emptyList(),
+        legs = legs,
         raw = Raptor.Journey(legs = emptyList(), transfers = 0, walkSeconds = 240),
+        routineKey = corsa,
     )
+
+    @Test
+    fun `la bozza fuori schermo torna dopo la rotazione solo per lo stesso viaggio`() {
+        val restore = StateRestorationTester(compose)
+        val legs = List(30) { UiLeg.Walk(1, "Tappa $it", "07:45") }
+        var corsa by mutableStateOf("prima")
+        var saved: Triple<Set<Int>, String, Int>? = null
+        restore.setContent {
+            FluidTransitTheme(settings = EngineSettings(themeMode = ThemeMode.LIGHT), systemBars = false) {
+                Column(Modifier.fillMaxSize()) {
+                    JourneyDetailContent(
+                        j = viaggio(legs, corsa),
+                        toName = "Scuola",
+                        onDismiss = {},
+                        backdrop = rememberGlassBackdrop(),
+                        onCreateRoutine = { days, anchor, minutes ->
+                            saved = Triple(days, anchor, minutes)
+                            false
+                        },
+                    )
+                }
+            }
+        }
+        fun scorri(index: Int) = compose.onNode(hasScrollToIndexAction()).performScrollToIndex(index)
+        scorri(legs.size)
+        compose.onNodeWithText("Fanne una routine").performClick()
+        scorri(legs.size)
+        compose.onNodeWithContentDescription("venerdì").performClick()
+        compose.onNodeWithText("Parti alle 07:45").performClick()
+        scorri(0)
+        compose.onNodeWithContentDescription("Crea la routine").assertDoesNotExist()
+        restore.emulateSavedInstanceStateRestore()
+        scorri(legs.size)
+        compose.onNodeWithContentDescription("Crea la routine").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(Triple(setOf(1, 2, 3, 4), "depart", 465), saved)
+
+        // Stessi orari e stessa destinazione, ma un'altra corsa.
+        compose.runOnIdle { corsa = "seconda" }
+        scorri(legs.size)
+        compose.onNodeWithText("Fanne una routine").assertIsDisplayed()
+    }
 
     @Test
     fun `una scrittura fallita non conferma non arma la sveglia e lascia il modulo compilato`() {

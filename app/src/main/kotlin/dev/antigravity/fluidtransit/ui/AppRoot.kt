@@ -76,6 +76,7 @@ import dev.antigravity.fluidtransit.ui.map.MapIntent
 import dev.antigravity.fluidtransit.ui.map.MapScreen
 import dev.antigravity.fluidtransit.ui.map.directMapIntent
 import dev.antigravity.fluidtransit.ui.nav.Deeplink
+import dev.antigravity.fluidtransit.ui.nav.NavCardAnnouncements
 import dev.antigravity.fluidtransit.ui.settings.DataStatusScreen
 import dev.antigravity.fluidtransit.ui.settings.SettingsTab
 import dev.antigravity.fluidtransit.ui.today.TodayTab
@@ -618,6 +619,10 @@ private fun AppShell(app: FluidTransitApp) {
                         // menu morph e notifiche (con Undo in basso F8.106).
                         FluidGlassModalHost(state = modalHost, backdrop = backdrop)
                         FluidMorphMenuHost(state = morphMenu, backdrop = backdrop)
+                        NavCardAnnouncements(
+                            app.navigation, navState,
+                            Modifier.align(Alignment.BottomCenter).navigationBarsPadding(),
+                        )
                         FluidNotificationHost(
                             state = notificationHost,
                             backdrop = backdrop,

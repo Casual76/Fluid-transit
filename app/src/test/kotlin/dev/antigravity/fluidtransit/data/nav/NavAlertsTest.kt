@@ -1,5 +1,10 @@
 package dev.antigravity.fluidtransit.data.nav
 
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -66,6 +71,31 @@ class NavAlertsTest {
         lineName = "23",
         alightName = "TORRE GALLI",
     )
+
+    @Test
+    fun `la carta annuncia una volta sola la discesa bloccata e non la recupera al rientro`() = runTest {
+        val holder = NavigationHolder()
+        val alerts = NavAlerts()
+        val state = bordo(remaining = 1)
+        val alert = atteso(alerts.next(state, t0))
+        val heard = mutableListOf<String>()
+        fun listen() = launch(start = CoroutineStart.UNDISPATCHED) {
+            holder.announcements.collect { heard.add(it.text) }
+        }
+        holder.announceIfBlocked(state, alert, canPost = false) // app in secondo piano
+        val first = listen()
+        holder.announceIfBlocked(state, alert, canPost = true)
+        yield()
+        assertEquals(emptyList<String>(), heard)
+        holder.announceIfBlocked(state, alert, canPost = false)
+        yield()
+        assertNull(alerts.next(state, t0 + 60))
+        first.cancelAndJoin()
+        val again = listen()
+        yield()
+        again.cancelAndJoin()
+        assertEquals(listOf("Scendi alla prossima. Scendi a TORRE GALLI"), heard)
+    }
 
     @Test
     fun `l'avviso del bus in arrivo non si ripete a ogni giro`() {

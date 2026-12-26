@@ -1353,8 +1353,8 @@ class NavigationService : Service() {
     }
 
     /**
-     * Il guscio degli avvisi: la regola sta in [NavAlerts], qui c'e' solo il
-     * cassetto delle notifiche.
+     * La regola sta in [NavAlerts]: la carta e il cassetto ricevono lo stesso
+     * avviso, senza un secondo conteggio delle fermate.
      *
      * `<= 1` e non `== 1` per la discesa: col poll a sessanta secondi del
      * modo Risparmio, e un bus che fa due fermate in quel minuto, il momento
@@ -1367,7 +1367,13 @@ class NavigationService : Service() {
         val message = TransitNotify.navAlertMessage(avviso)
         mainHandler.post {
             if (activeSessionId != sessionId) return@post
-            runCatching { FluidNotify.get(this).post(message) }
+            val app = application as FluidTransitApp
+            val notify = runCatching { FluidNotify.get(this) }.getOrNull()
+            // Il canale urgente nav-alert per le discese, quello silenzioso
+            // per il preavviso: Android puo' averne spento solo uno.
+            val canPost = runCatching { notify?.canPost(message.channel) == true }.getOrDefault(false)
+            app.navigation.announceIfBlocked(s, avviso, canPost)
+            runCatching { notify?.post(message) }
         }
     }
 

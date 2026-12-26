@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
@@ -21,21 +22,54 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import dev.antigravity.fluidengine.ui.fluid.FluidLiveDot
 import dev.antigravity.fluidengine.ui.fluid.FluidProgressBar
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingTabBarDefaults
 import dev.antigravity.fluidtransit.data.nav.NavFocus
 import dev.antigravity.fluidtransit.data.nav.NavPlan
 import dev.antigravity.fluidtransit.data.nav.NavState
+import dev.antigravity.fluidtransit.data.nav.NavigationHolder
 import dev.antigravity.fluidtransit.routing.DepartureText
 import dev.antigravity.fluidtransit.ui.map.RoutePill
 import dev.antigravity.fluidtransit.ui.map.liveGreen
 import dev.antigravity.fluidtransit.ui.map.panelListMax
 import kotlinx.coroutines.delay
+
+// La regione della carta resta alla radice: continua a parlare anche se
+// davanti c'e' una fermata o un'altra scheda. Solo l'avviso cambia la
+// descrizione, mai il conto alla rovescia della testata.
+@Composable
+internal fun NavCardAnnouncements(holder: NavigationHolder, state: NavState?, modifier: Modifier = Modifier) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var alert by remember { mutableStateOf<NavigationHolder.Announcement?>(null) }
+    LaunchedEffect(holder, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            try {
+                holder.announcements.collect { alert = it }
+            } finally {
+                alert = null
+            }
+        }
+    }
+    val spoken = alert?.takeIf { it.state === state }?.text
+    Spacer(
+        modifier.size(1.dp).semantics {
+            liveRegion = LiveRegionMode.Assertive
+            if (spoken != null) contentDescription = spoken
+        },
+    )
+}
 
 /**
  * La card del viaggio in corso: una riga quando si vuole guardare la mappa,

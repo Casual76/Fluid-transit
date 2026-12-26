@@ -1,5 +1,9 @@
 name: Build app
 
+# RAMO DI SERVIZIO, NON SI UNISCE. Costruisce il rilascio della 2.0.1 senza firma, da firmare sul PC.
+# Il codice non e' quello di questo ramo: il checkout prende COMMIT, la punta controllata della 2.0.1.
+# Qui cambia solo questo file. Le prove e il lint su quel commit li ha gia' fatti la PR #3.
+
 # Fino a qui l'unico posto in cui girava Gradle era il job notturno del bundle,
 # che compila :bundler e :core-routing e basta: una rottura di compilazione
 # dell'app, o dell'engine dopo un aggiornamento del submodule, si scopriva solo
@@ -26,20 +30,25 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  COMMIT: f70e9a7bbe35086bc3716722750c932391ea5378
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ env.COMMIT }}
           submodules: recursive
+          persist-credentials: false
 
-      - name: Controlla che l'engine ci sia davvero
+      - name: Codice giusto, e niente che firmi o che riporti Crashlytics
         run: |
-          test -f engine/engine-ui/build.gradle || {
-            echo "::error::il submodule engine/ non e' stato scaricato: :app non verrebbe nemmeno configurato"
-            exit 1
-          }
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+          test -z "$(git status --porcelain --ignored)"
+          test ! -e keystore.properties
+          test ! -e app/google-services.json
 
       - uses: actions/setup-java@v4
         with:
@@ -47,48 +56,34 @@ jobs:
           java-version: '17'
 
       - uses: gradle/actions/setup-gradle@v4
-
-      # :core-ai ha i suoi test (i tetti di tempo degli strumenti, i valori di partenza delle
-      # preferenze, la tabella dei guasti della voce) e qui non girava: `:app:testDebugUnitTest`
-      # non li comprende, e una modifica all'assistente poteva rompere un tetto senza che nessuno
-      # lo vedesse prima di un telefono.
-      - name: Test JVM e compilazione debug
-        run: >-
-          ./gradlew --no-daemon
-          :core-routing:test :bundler:test :core-ai:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug
-
-      # Il gate notturno degli orari gira su `main` alle quattro di notte: una
-      # regola sbagliata li' si scopre dalla notifica, il mattino dopo.
-      - name: Test del gate degli orari
-        run: node --test tools/gate/*.test.mjs
-
-      # Lint di Android: gli errori fermano la build, gli avvisi no. Il primo
-      # che ha trovato era una chiamata alla posizione senza controllo del
-      # permesso, dentro il provider che espone gli strumenti ad altre app:
-      # una SecurityException in attesa di succedere, su un percorso che sul
-      # telefono di sviluppo non passa mai.
-      #
-      # Sei giga invece dei quattro di gradle.properties: il lint gira dentro il processo di Gradle e
-      # analizza piu' moduli insieme, e coi diciannove dell'engine 4.0 quattro bastavano per un pelo.
-      # Il 20/12/2026 e' morto di "Java heap space" su engine-map, con un codice sano. La macchina di
-      # GitHub ne ha sedici.
-      - name: Lint
-        run: ./gradlew --no-daemon -Dorg.gradle.jvmargs="-Xmx6g -Dfile.encoding=UTF-8" :app:lintDebug
-
-      # R8 e' attivo in release su codice che usa mmap e JSON navigato a mano,
-      # con un proguard-rules.pro quasi vuoto: se un giorno toglie qualcosa che
-      # serve, vogliamo saperlo qui e non da un crash sul telefono di qualcuno.
-      # La firma non c'e' (keystore.properties non e' nel repo): assembleRelease
-      # produce comunque un APK non firmato, che e' quanto basta a far girare R8.
-      - name: Compilazione release (R8)
-        run: ./gradlew --no-daemon :app:assembleRelease
-
-      - name: Rapporti dei test se qualcosa e' fallito
-        if: failure()
-        uses: actions/upload-artifact@v4
         with:
-          name: rapporti-test
-          path: |
-            **/build/reports/tests/
-            **/build/reports/lint-results-*.html
-          retention-days: 7
+          cache-read-only: true
+
+      - name: Compilazione release (R8), da zero
+        run: ./gradlew --no-daemon --no-build-cache clean :app:assembleRelease :app:lintVitalRelease
+
+      - name: Prepara la consegna
+        run: |
+          set -euo pipefail
+          B=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          mkdir consegna
+          cp app/build/outputs/apk/release/app-release-unsigned.apk consegna/fluid-transit-2.0.1-senza-firma.apk
+          cp app/build/outputs/mapping/release/mapping.txt consegna/
+          if "$B/apksigner" verify consegna/fluid-transit-2.0.1-senza-firma.apk; then
+            echo "::error::l'APK risulta firmato"; exit 1
+          fi
+          {
+            echo "commit $COMMIT"
+            echo "engine $(git -C engine rev-parse HEAD)"
+            "$B/aapt2" dump badging consegna/fluid-transit-2.0.1-senza-firma.apk | grep '^package'
+            (cd consegna && sha256sum fluid-transit-2.0.1-senza-firma.apk mapping.txt)
+            (cd consegna && stat -c '%s byte %n' fluid-transit-2.0.1-senza-firma.apk mapping.txt)
+          } | tee INFO.txt
+          mv INFO.txt consegna/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fluid-transit-2.0.1-senza-firma
+          path: consegna/
+          if-no-files-found: error
+          retention-days: 3

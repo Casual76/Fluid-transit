@@ -40,6 +40,7 @@ import dev.antigravity.fluidtransit.FluidTransitApp
 import dev.antigravity.fluidtransit.routing.DepartureBoard
 import dev.antigravity.fluidtransit.data.nav.NavPlan
 import dev.antigravity.fluidtransit.data.routines.Routines
+import dev.antigravity.fluidtransit.data.store.SaveResult
 import dev.antigravity.fluidtransit.data.time.UiClock
 import dev.antigravity.fluidtransit.routing.BundleReader
 import dev.antigravity.fluidtransit.routing.Coverage
@@ -550,7 +551,8 @@ internal fun MapBottomPanels(
                                 },
                                 onRemoveSaved = state.ref.savedId?.let { id ->
                                     {
-                                        if (app.savedPlaces.remove(id).savedOrWarn(scope, notifications)) {
+                                        val result = app.savedPlaces.remove(id)
+                                        if (result == SaveResult.UNCHANGED || result.savedOrWarn(scope, notifications)) {
                                             onExitRouteMode()
                                         }
                                     }

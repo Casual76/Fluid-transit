@@ -10,6 +10,7 @@ import dev.antigravity.fluidtransit.collectOnlineTransitions
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -107,6 +108,22 @@ class EngineNetworkPolicyTest {
         FluidDeviceConditions.publish(FluidConditions(online = true, connected = true, known = true))
         assertTrue(FluidDeviceConditions.current.online)
         assertTrue(FluidDeviceConditions.allows(FluidWork.Sync).allowed)
+    }
+
+    @Test
+    fun `dal Wi-Fi ai dati senza caduta si avvisa una volta sola il primo scarico`() = runTest {
+        val wifi = FluidConditions(online = true, metered = false)
+        val mobile = wifi.copy(metered = true)
+        var changes = 0
+        var returns = 0
+        collectOnlineTransitions(
+            states = flowOf(FluidConditions.Unknown, wifi, mobile, mobile.copy(charging = true)),
+            onOnlineChange = { assertTrue(it) },
+            onNetworkReturned = { returns++ },
+            onNetworkChanged = { changes++ },
+        )
+        assertEquals(1, changes)
+        assertEquals(0, returns)
     }
 
     @Test

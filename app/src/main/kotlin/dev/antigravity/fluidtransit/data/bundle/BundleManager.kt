@@ -128,6 +128,7 @@ class BundleManager(
     /** Quanto vive ancora il lettore vecchio dopo lo scambio. */
     private val RETIRE_GRACE_MS = 60_000L
     private val mutex = Mutex()
+    private val firstRetry = FirstDownloadRetry(mutex)
 
     /**
      * Il callback "aspetto il Wi-Fi" in carica, se c'e'.
@@ -200,6 +201,10 @@ class BundleManager(
      * "aggiorno?" per un'ora dopo il ritorno della rete.
      */
     fun refreshOnForeground() {
+        if (canRetryFirstDownload(state.value, automatic = true)) {
+            retryFirstDownload(automatic = true)
+            return
+        }
         scope.launch(Dispatchers.IO) {
             if (state.value !is BundleState.Ready) return@launch
             val now = System.currentTimeMillis()
@@ -446,11 +451,12 @@ class BundleManager(
 
     // Sotto lo stesso mutex del download: la rete puo' tornare prima
     // che la lettura interrotta abbia pubblicato il suo errore.
-    fun retryFirstDownload(networkReturned: Boolean = false) {
+    fun retryFirstDownload(automatic: Boolean = false) {
         scope.launch(Dispatchers.IO) {
-            mutex.withLock {
-                if (!canRetryFirstDownload(state.value, networkReturned)) return@withLock
-                requestDownload(userApprovedMetered = false)
+            firstRetry.run(state, automatic, awaitNetwork = {
+                Metered.awaitConnection(context.getSystemService(ConnectivityManager::class.java))
+            }) { metered ->
+                startFirstDownload(metered, userApprovedMetered = false)
             }
         }
     }
@@ -493,6 +499,10 @@ class BundleManager(
         if (state.value is BundleState.Ready) return
         val cm = context.getSystemService(ConnectivityManager::class.java)
         val metered = if (userApprovedMetered) null else Metered.await(cm)
+        startFirstDownload(metered, userApprovedMetered)
+    }
+
+    private fun startFirstDownload(metered: Boolean?, userApprovedMetered: Boolean) {
         when (firstDownloadNetwork(state.value, metered, userApprovedMetered)) {
             BundleRefreshPolicy.Network.AskFirst -> {
                 _state.value = BundleState.AskMetered(EXPECTED_BYTES)
@@ -733,8 +743,34 @@ class BundleManager(
     }
 }
 
-internal fun canRetryFirstDownload(state: BundleManager.BundleState, networkReturned: Boolean): Boolean =
-    state is BundleManager.BundleState.Failed && (!networkReturned || state.network)
+internal fun canRetryFirstDownload(state: BundleManager.BundleState, automatic: Boolean): Boolean =
+    state is BundleManager.BundleState.Failed && (!automatic || state.network)
+
+internal class FirstDownloadRetry(private val mutex: Mutex) {
+    private var lastAttempt: Metered.Connection? = null
+
+    suspend fun run(
+        state: StateFlow<BundleManager.BundleState>,
+        automatic: Boolean,
+        awaitNetwork: suspend () -> Metered.Connection?,
+        request: suspend (metered: Boolean) -> Unit,
+    ) {
+        val observed = state.value
+        mutex.withLock {
+            val current = state.value
+            if (!canRetryFirstDownload(current, automatic)) return
+            // Un secondo tocco sullo stesso errore puo' aver aspettato il
+            // primo dietro il mutex. Non vale come tocco sull'errore nuovo.
+            if (!automatic && current !== observed) return
+            // Nessuna risposta non consuma il tentativo. Al rientro la rete
+            // puo' essersi aperta anche senza un passaggio da offline a online.
+            val network = awaitNetwork() ?: return
+            if (automatic && network == lastAttempt) return
+            lastAttempt = network
+            request(network.metered)
+        }
+    }
+}
 
 // Senza risposta da Metered al primo avvio si tenta, per poter dire
 // perche' non si scarica. Nei tentativi successivi c'e' gia' l'errore

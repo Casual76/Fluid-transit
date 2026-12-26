@@ -30,10 +30,16 @@ object Metered {
      * la prima versione di [await] si fidava di quella — il download partiva
      * subito e moriva su "Unable to resolve host github.com".
      */
-    fun now(cm: ConnectivityManager): Boolean? {
+    fun now(cm: ConnectivityManager): Boolean? = connection(cm)?.metered
+
+    // Costo e identita' vanno letti sulla stessa rete: fra due letture
+    // di activeNetwork si puo' passare dal Wi-Fi ai dati.
+    internal data class Connection(val handle: Long, val metered: Boolean)
+
+    private fun connection(cm: ConnectivityManager): Connection? {
         val network = cm.activeNetwork ?: return null
         val caps = cm.getNetworkCapabilities(network) ?: return null
-        return isMetered(caps)
+        return Connection(network.networkHandle, isMetered(caps))
     }
 
     /**
@@ -48,13 +54,16 @@ object Metered {
      * qualche secondo, e non c'e' una callback che dica "adesso e' aperta
      * per te" su tutte le versioni di Android che l'app supporta.
      */
-    suspend fun await(cm: ConnectivityManager, timeoutMs: Long = WAIT_MS): Boolean? {
-        now(cm)?.let { return it }
+    suspend fun await(cm: ConnectivityManager, timeoutMs: Long = WAIT_MS): Boolean? =
+        awaitConnection(cm, timeoutMs)?.metered
+
+    internal suspend fun awaitConnection(cm: ConnectivityManager, timeoutMs: Long = WAIT_MS): Connection? {
+        connection(cm)?.let { return it }
         return withTimeoutOrNull(timeoutMs) {
-            var risposta = now(cm)
+            var risposta = connection(cm)
             while (risposta == null) {
                 delay(POLL_MS)
-                risposta = now(cm)
+                risposta = connection(cm)
             }
             risposta
         }

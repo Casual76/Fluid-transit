@@ -7,11 +7,13 @@ import org.junit.Test
 
 class MapIntentTest {
     @Test
-    fun `ogni tocco sulla notifica chiede alla mappa di riaprire la carta`() {
-        repeat(2) {
-            val link = Deeplink.parse(Deeplink.nav())!!
-            assertSame(MapIntent.Nav, link.directMapIntent())
-        }
+    fun `il link della notifica diventa una richiesta di riaprire la carta`() {
+        val link = Deeplink.parse(Deeplink.nav())!!
+        assertSame(MapIntent.Nav, link.directMapIntent())
+    }
+
+    @Test
+    fun `i link di fermata e linea conservano i riferimenti`() {
         val stop = Deeplink.Stop("abcd", "PONTE").directMapIntent() as MapIntent.Stop
         assertEquals("abcd", stop.idHashHex)
         assertEquals("PONTE", stop.name)

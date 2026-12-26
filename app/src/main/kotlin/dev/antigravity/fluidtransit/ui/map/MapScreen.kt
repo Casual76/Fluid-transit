@@ -1382,6 +1382,13 @@ fun MapScreen(
         searchOpen = true
     }
 
+    fun resetPlanner() {
+        plannerOpen = false
+        plannerField = null
+        destRef = null
+        originRef = null
+    }
+
     // Le richieste da fuori: da un'altra scheda (Preferiti, Oggi) o da fuori
     // dall'app (un widget, una notifica, un deep link). Si consumano appena
     // bundle e mappa ci sono — chi arriva da una notifica con l'app spenta
@@ -1395,6 +1402,13 @@ fun MapScreen(
         when (i) {
             MapIntent.Home -> Unit
             MapIntent.Nav -> {
+                // Il pop-up vive sopra i pannelli e puo' sopravvivere
+                // alla fermata che lo ha aperto.
+                whyRow = null
+                showTimeDialog = false
+                searchOpen = false
+                query = ""
+                resetPlanner()
                 exitRouteMode()
                 navEsteso = true
             }
@@ -2450,10 +2464,7 @@ fun MapScreen(
                 plannerField = null
             },
             onClosePlanner = {
-                plannerOpen = false
-                plannerField = null
-                destRef = null
-                originRef = null
+                resetPlanner()
                 panel = null
                 controller.clearJourney()
                 controller.clearPlaceMarker()

@@ -1,6 +1,7 @@
 package dev.antigravity.fluidtransit.data.routines
 
 import dev.antigravity.fluidtransit.data.routines.Routines.Companion.AdviceState
+import dev.antigravity.fluidtransit.routing.DepartureText
 import dev.antigravity.fluidtransit.routing.Times
 import java.time.LocalDate
 
@@ -37,6 +38,7 @@ object RoutineText {
     ): Riga =
         when (Routines.adviceState(r, day, nowEpoch)) {
             AdviceState.GOOD -> goodOnWidget(r, compact, stacked)
+            AdviceState.NO_TIMETABLE -> Riga(ORARI_MANCANTI, r.coverageNote)
             AdviceState.NO_BUS -> Riga(
                 title = NESSUN_BUS,
                 subtitle = "calcolato alle ${Times.hhmm(r.lastComputeEpoch)}: " +
@@ -103,7 +105,7 @@ object RoutineText {
             pezzi.line != null -> "bus ${pezzi.busHm}"
             else -> WALK
         }
-        return Riga(title = pezzi.leave, subtitle = sub, trailing = trailing)
+        return Riga(title = pezzi.leave, subtitle = r.coverageNote.ifEmpty { sub }, trailing = trailing)
     }
 
     /**
@@ -165,7 +167,8 @@ object RoutineText {
     /** La riga sotto la routine nella scheda Oggi; null se non c'e' niente da dire (o e' in pausa). */
     fun today(r: Routines.Routine, day: LocalDate, nowEpoch: Long): String? =
         if (!r.enabled) null else when (Routines.adviceState(r, day, nowEpoch)) {
-            AdviceState.GOOD -> r.lastAdviceText.ifEmpty { null }
+            AdviceState.GOOD -> r.lastAdviceText.ifEmpty { null }?.let { withCoverage(it, r) }
+            AdviceState.NO_TIMETABLE -> withCoverage(ORARI_MANCANTI, r)
             AdviceState.NO_BUS ->
                 "$NESSUN_BUS (calcolato alle ${Times.hhmm(r.lastComputeEpoch)})"
             AdviceState.PASSED -> "L'ora di uscire era le ${Times.hhmm(r.lastAdviceEpoch)}"
@@ -182,7 +185,8 @@ object RoutineText {
     fun assistant(r: Routines.Routine, day: LocalDate, nowEpoch: Long): String? =
         if (!r.enabled) null else when (Routines.adviceState(r, day, nowEpoch)) {
             AdviceState.GOOD ->
-                r.lastAdviceText.ifEmpty { null }?.let { "$it (${calcolato(r)})" }
+                r.lastAdviceText.ifEmpty { null }?.let { withCoverage("$it (${calcolato(r)})", r) }
+            AdviceState.NO_TIMETABLE -> withCoverage(ORARI_MANCANTI, r)
             AdviceState.NO_BUS ->
                 "oggi nessun bus utile, calcolato alle ${Times.hhmm(r.lastComputeEpoch)}"
             AdviceState.PASSED ->
@@ -197,6 +201,12 @@ object RoutineText {
             "calcolato coi ritardi live"
         }
 
+    private fun withCoverage(text: String, r: Routines.Routine): String =
+        if (r.coverageNote.isEmpty()) text else "$text · ${r.coverageNote}"
+
+    fun missingTitle(name: String): String = "$ORARI_MANCANTI — $name"
+
+    const val ORARI_MANCANTI = DepartureText.INCOMPLETE_TIMETABLE
     const val NESSUN_BUS = "Oggi nessun bus utile"
 
     /**
@@ -236,10 +246,12 @@ object RoutineText {
     /**
      * La frase sotto il tasto, a routine creata. [alertsOn] vuol dire che
      * Android lascia arrivare le notifiche dell'app adesso, non che una volta
-     * lo facesse.
+     * lo facesse. [enabled] e' falso se nel frattempo e' stata messa in pausa da Oggi.
      */
-    fun created(alertsOn: Boolean): String =
-        if (alertsOn) {
+    fun created(alertsOn: Boolean, enabled: Boolean = true): String =
+        if (!enabled) {
+            "Routine creata, ma è in pausa: la riattivi dalla scheda Oggi."
+        } else if (alertsOn) {
             "Routine creata: la trovi nella scheda Oggi. Nei giorni scelti " +
                 "ti dirò io quando uscire."
         } else {

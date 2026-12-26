@@ -26,6 +26,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import dev.antigravity.fluidengine.map.icons.Directions
 import dev.antigravity.fluidengine.map.icons.NearMe
 import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
@@ -103,6 +105,8 @@ fun SearchGlass(
     onPick: (Suggestion) -> Unit,
     /** Se c'e', in cima al pannello compare "Calcola un percorso". */
     onPlanRoute: (() -> Unit)? = null,
+    /** Se c'e', subito sotto compare "Salva un punto sulla mappa". */
+    onPickPoint: (() -> Unit)? = null,
     /** Se c'e', accanto a RECENTI compare "Cancella". */
     onClearRecents: (() -> Unit)? = null,
     /**
@@ -376,33 +380,25 @@ fun SearchGlass(
                 // sempre partendo da dove sei.
                 if (onPlanRoute != null) {
                     item {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onPlanRoute() }
-                                .padding(horizontal = 20.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Icon(
-                                imageVector = FluidIcons.Directions,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Column {
-                                Text(
-                                    text = "Calcola un percorso",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                Text(
-                                    text = "Da un punto qualsiasi a un altro",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
+                        SearchEntryRow(
+                            icon = FluidIcons.Directions,
+                            title = "Calcola un percorso",
+                            subtitle = "Da un punto qualsiasi a un altro",
+                            onClick = onPlanRoute,
+                        )
+                    }
+                }
+                // Il tieni-premuto c'e' sempre stato, ma non lo diceva niente:
+                // chi cerca un posto senza indirizzo lo cerca qui, e non lo
+                // trova perche' un nome da scrivere non c'e'.
+                if (onPickPoint != null) {
+                    item {
+                        SearchEntryRow(
+                            icon = FluidIcons.LocationOn,
+                            title = "Salva un punto sulla mappa",
+                            subtitle = "Anche dove non c'è un indirizzo",
+                            onClick = onPickPoint,
+                        )
                     }
                 }
                 if (saved.isNotEmpty()) {
@@ -600,4 +596,36 @@ internal fun placesWaitOf(state: PlacesManager.State): PlacesWait = when (state)
     is PlacesManager.State.WaitingForWifi -> PlacesWait.WIFI
     is PlacesManager.State.Failed -> PlacesWait.FAILED
     is PlacesManager.State.Missing, is PlacesManager.State.Ready -> PlacesWait.ABSENT
+}
+
+/** Un ingresso in cima al pannello di ricerca: porta altrove, non cerca. */
+@Composable
+private fun SearchEntryRow(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp),
+        )
+        Column {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
 }

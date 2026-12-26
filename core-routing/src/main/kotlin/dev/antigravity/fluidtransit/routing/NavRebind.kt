@@ -1,5 +1,7 @@
 package dev.antigravity.fluidtransit.routing
 
+import java.time.Instant
+import java.time.temporal.ChronoUnit
 import kotlin.math.abs
 
 /**
@@ -44,10 +46,16 @@ object NavRebind {
         alightStopHash: Long,
         boardPosition: Int,
         alightPosition: Int,
+        dayStartEpoch: Long,
     ): Ride? {
         if (tripHash == 0L || boardStopHash == 0L || alightStopHash == 0L) return null
         val trip = reader.findTripByIdHash(tripHash)
         if (trip < 0) return null
+        // L'origine GTFS puo' cadere alle 23 del giorno prima. Sommare le
+        // dodici ore tolte da serviceDayStart ritrova il mezzogiorno giusto.
+        val date = Instant.ofEpochSecond(dayStartEpoch + 12 * 3600).atZone(Ftb.ROME).toLocalDate()
+        val dayIndex = ChronoUnit.DAYS.between(reader.feedStart, date).toInt()
+        if (!reader.serviceActive(reader.tripService(trip), dayIndex)) return null
         val pattern = reader.tripPattern(trip)
         val n = reader.patternStopCount(pattern)
         val hashes = LongArray(n) { reader.stopIdHash(reader.patternStop(pattern, it)) }

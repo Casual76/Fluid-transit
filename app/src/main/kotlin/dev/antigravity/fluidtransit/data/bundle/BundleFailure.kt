@@ -28,7 +28,18 @@ object BundleFailure {
          * aspetta l'autobus.
          */
         val technical: String?,
+        val network: Boolean = false,
     )
+
+    // Su Android la stessa interruzione puo' arrivare senza messaggio o
+    // dentro una IOException generica. Un errore di disco non si riprova
+    // quando torna la rete.
+    internal fun isNetworkFailure(error: Throwable): Boolean =
+        generateSequence(error) { it.cause }.any {
+            it is java.net.UnknownHostException || it is java.net.SocketException ||
+                it is java.net.SocketTimeoutException || it is java.io.EOFException ||
+                words(it.message).network
+        }
 
     /**
      * @param message il messaggio dell'eccezione, quello che finiva in faccia.
@@ -51,6 +62,7 @@ object BundleFailure {
                     "Il telefono non arriva a internet. Se sei su un Wi-Fi che " +
                         "chiede di accettare qualcosa, di solito è quello.",
                     raw,
+                    network = true,
                 )
 
             "timeout" in m || "timed out" in m ->
@@ -58,16 +70,18 @@ object BundleFailure {
                     "La rete ha smesso di rispondere mentre scaricavamo. " +
                         "Riprovare di solito basta.",
                     raw,
+                    network = true,
                 )
 
             "econnreset" in m || "connection reset" in m || "unexpected end of stream" in m ->
                 Words(
                     "Il download si è interrotto a metà. Riprovare di solito basta.",
                     raw,
+                    network = true,
                 )
 
             "connect" in m && ("refused" in m || "failed" in m) ->
-                Words("Il collegamento è stato rifiutato. Riprova fra poco.", raw)
+                Words("Il collegamento è stato rifiutato. Riprova fra poco.", raw, network = true)
 
             "ssl" in m || "certificate" in m || "trust anchor" in m ->
                 Words(

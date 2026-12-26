@@ -36,6 +36,12 @@ import dev.antigravity.fluidtransit.data.bundle.BundleManager.BundleState
 import dev.antigravity.fluidtransit.data.bundle.BundleManager.UpdateOffer
 import dev.antigravity.fluidtransit.data.bundle.BundleRefreshPolicy
 import dev.antigravity.fluidtransit.data.places.PlacesManager
+import dev.antigravity.fluidtransit.data.time.UiClock
+import dev.antigravity.fluidtransit.routing.BundleReader
+import dev.antigravity.fluidtransit.routing.Coverage
+import dev.antigravity.fluidtransit.routing.DepartureText
+import dev.antigravity.fluidtransit.routing.Ftb
+import dev.antigravity.fluidtransit.routing.ServiceDays
 import dev.antigravity.fluidtransit.routing.Words
 import java.time.Instant
 import kotlinx.coroutines.Dispatchers
@@ -43,6 +49,17 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.system.measureNanoTime
+
+/** A mezzanotte puo' restare in strada una notturna, ma manca il totale del nuovo giorno. */
+internal class DataStatusDay(reader: BundleReader?, now: Instant) {
+    val date = now.atZone(Ftb.ROME).toLocalDate()
+    val warning = reader?.let { DepartureText.warning(ServiceDays.coverage(it, now, now)) }
+
+    fun realtimeMeta(status: Coverage.Stato?): String = when {
+        warning != null || status == null -> "—"
+        else -> status.percento?.let { "${status.seguite} di ${status.inViaggio} · $it%" } ?: "niente in strada"
+    }
+}
 
 /**
  * Lo stato dei dati, in italiano comprensibile.
@@ -58,6 +75,10 @@ import kotlin.system.measureNanoTime
 fun DataStatusScreen(app: FluidTransitApp, onBack: () -> Unit) {
     val state by app.bundleManager.state.collectAsStateWithLifecycle()
     val ready = state as? BundleState.Ready
+    val battito = remember { UiClock.ticks() }
+    val adesso by battito.collectAsStateWithLifecycle(initialValue = remember { Instant.now().epochSecond })
+    val now = Instant.ofEpochSecond(adesso)
+    val day = DataStatusDay(ready?.reader, now)
 
     // Le spiegazioni lunghe si aprono, non stanno sempre aperte.
     //
@@ -142,9 +163,7 @@ fun DataStatusScreen(app: FluidTransitApp, onBack: () -> Unit) {
                                 // data l'app rispondeva "nessun passaggio" a
                                 // qualunque domanda, senza mai dire che il motivo era
                                 // che gli orari erano finiti: sembrava un guasto.
-                                val today = java.time.LocalDate.now(
-                                    dev.antigravity.fluidtransit.routing.Ftb.ROME,
-                                )
+                                val today = day.date
                                 val daysLeft = java.time.temporal.ChronoUnit.DAYS
                                     .between(today, r.feedEnd)
                                 // Le date a parole: qui c'era `LocalDate.toString()`,
@@ -267,7 +286,7 @@ fun DataStatusScreen(app: FluidTransitApp, onBack: () -> Unit) {
                                 val queryMicros = remember(s.buildId) {
                                     var result = 0L
                                     val nanos = measureNanoTime {
-                                        result = r.nextDepartures(stop = 0, now = Instant.now(), limit = 5).size.toLong()
+                                        result = r.nextDepartures(stop = 0, now = now, limit = 5).size.toLong()
                                     }
                                     nanos / 1000 + (result * 0) // il risultato tiene viva la query
                                 }
@@ -346,11 +365,7 @@ fun DataStatusScreen(app: FluidTransitApp, onBack: () -> Unit) {
                         // L'eta' cresce col battito comune: il numero dell'ultimo giro
                         // e' "quanto era vecchio allora", e scriverlo fermo dava
                         // "40 s" anche dieci minuti dopo.
-                        val battito = remember { dev.antigravity.fluidtransit.data.time.UiClock.ticks() }
-                        val adesso by battito.collectAsStateWithLifecycle(
-                            initialValue = Instant.now().epochSecond,
-                        )
-                        val etaAdesso = rtStatus.ageAt(Instant.ofEpochSecond(adesso))
+                        val etaAdesso = rtStatus.ageAt(now)
                         val controllato = rtStatus.polledAt?.let {
                             "controllato alle " + dev.antigravity.fluidtransit.routing.Times.hhmm(it.epochSecond)
                         }
@@ -394,17 +409,14 @@ fun DataStatusScreen(app: FluidTransitApp, onBack: () -> Unit) {
                         // prima che i ritardi fossero risolti, e la riga restava a
                         // "0 di 1274" per due minuti proprio mentre sopra si contavano
                         // duemila ritardi scaricati.
-                        val copertura by produceState<
-                            dev.antigravity.fluidtransit.routing.Coverage.Stato?,
-                            >(null, ready, liveVersion) {
+                        val copertura by produceState<Coverage.Stato?>(null, ready, liveVersion, day.date) {
                             val r = ready?.reader
-                            value = if (r == null) {
+                            value = if (r == null || day.warning != null) {
                                 null
                             } else {
                                 withContext(Dispatchers.Default) {
                                     runCatching {
-                                        dev.antigravity.fluidtransit.routing.Coverage
-                                            .now(r, Instant.now(), app.departureBoards.live())
+                                        Coverage.now(r, now, app.departureBoards.live(r))
                                     }.getOrNull()
                                 }
                             }
@@ -412,15 +424,14 @@ fun DataStatusScreen(app: FluidTransitApp, onBack: () -> Unit) {
                         FluidListDivider()
                         FluidListRow(
                             title = "Copertura del tempo reale",
-                            subtitle = if (aperta == "Copertura del tempo reale") {
+                            subtitle = if (day.warning != null) {
+                                if (aperta == "Copertura del tempo reale") day.warning.message else day.warning.title
+                            } else if (aperta == "Copertura del tempo reale") {
                                 "Quante delle corse che gli ORARI dicono in strada in questo momento hanno qualcosa dal vivo. È la risposta alla domanda che viene guardando un tabellone dove metà delle righe dicono \"orario da tabella\": non è un aggancio fallito, sono corse di cui il feed non parla."
                             } else {
                                 "Quanta parte dei bus in strada è seguita"
                             },
-                            meta = copertura?.let { c ->
-                                c.percento?.let { "${c.seguite} di ${c.inViaggio} · $it%" }
-                                    ?: "niente in strada"
-                            } ?: "—",
+                            meta = day.realtimeMeta(copertura),
                             onClick = { aperta = if (aperta == "Copertura del tempo reale") null else "Copertura del tempo reale" },
                         )
                         FluidListDivider()

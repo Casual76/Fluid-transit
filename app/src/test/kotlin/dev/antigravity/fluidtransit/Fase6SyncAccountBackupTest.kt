@@ -31,9 +31,12 @@ import dev.antigravity.fluidengine.sync.SyncStore
 import dev.antigravity.fluidengine.sync.SyncStoreTransaction
 import dev.antigravity.fluidengine.sync.SyncStoredRecord
 import dev.antigravity.fluidengine.sync.testing.FakeSyncRelay
+import dev.antigravity.fluidtransit.data.account.AccountPlaceSave
 import dev.antigravity.fluidtransit.data.account.TransitAccountGateway
 import dev.antigravity.fluidtransit.data.account.TransitSharedPlaces
 import dev.antigravity.fluidtransit.data.account.mergePlacesWithShared
+import dev.antigravity.fluidtransit.data.account.offersAccountSave
+import dev.antigravity.fluidtransit.data.ai.assistantPlaces
 import dev.antigravity.fluidtransit.data.diagnostics.TransitDiagnosticSnapshot
 import dev.antigravity.fluidtransit.data.diagnostics.buildTransitDiagnosticReport
 import dev.antigravity.fluidtransit.data.favorites.Favorites
@@ -76,6 +79,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -140,7 +144,19 @@ class Fase6SyncAccountBackupTest {
         override suspend fun appKey(purpose: KeyPurpose): AppKeyResult = appKeyResult
         override suspend fun availableBackups(): List<BackupInfo> = backups
         override fun places(): Flow<PlacesResult> = placesFlow
-        override suspend fun placesAccess(): PlacesAccess = access
+        var accessHook: (suspend () -> Unit)? = null
+        override suspend fun placesAccess(): PlacesAccess {
+            accessHook?.invoke()
+            return access
+        }
+        val written = mutableListOf<Place>()
+        var putHook: ((Place) -> PlacesResult)? = null
+        override suspend fun putPlace(place: Place): PlacesResult {
+            written += place
+            putHook?.let { return it(place) }
+            val before = (placesFlow.value as? PlacesResult.Ok)?.places.orEmpty()
+            return PlacesResult.Ok(before.filter { it.id != place.id } + place, canWrite = true)
+        }
         override fun placesRequestIntent(write: Boolean): Intent? = null
         override fun storeIntent(section: String): Intent? = null
         override fun onWiped(handler: suspend () -> Unit) {
@@ -2428,6 +2444,123 @@ class Fase6SyncAccountBackupTest {
             srcDir.deleteRecursively()
             dstDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun `un luogo dell'account con lo stesso nome altrove si vede anche lui`() {
+        val casa = SavedPlaces.Entry(10L, "Casa", 43.770, 11.250)
+        // Pisa: la Casa dei genitori, salvata in Pampa Store.
+        val altrove = Place("p1", "Casa", Place.HOME, 43.716, 10.402)
+        val merged = mergePlacesWithShared(listOf(casa), listOf(altrove, altrove.copy(id = "p2")))
+        assertEquals(listOf(false, true), merged.map { it.fromAccount })
+        assertEquals(43.716, merged[1].lat, 0.0)
+    }
+
+    @Test
+    fun `salvare un posto anche nell'account - permesso, spostamento e risposta vera`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val gw = FakeAccountGateway(access = PlacesAccess.READ)
+            val ctrl = TransitSharedPlaces(gw, scope)
+            ctrl.start()
+            val casa = Place("p1", "casa", Place.HOME, 43.716, 10.402)
+            gw.placesFlow.value = PlacesResult.Ok(listOf(casa), canWrite = false)
+
+            // Col solo permesso di lettura non si scrive.
+            assertEquals(AccountPlaceSave.NOT_ALLOWED, ctrl.save("Casa", 43.77, 11.25, null))
+            assertTrue(gw.written.isEmpty())
+
+            // «Casa» c'e' gia': si sposta quella, non ne nasce una seconda.
+            gw.access = PlacesAccess.READ_WRITE
+            assertEquals(AccountPlaceSave.SAVED, ctrl.save(" Casa ", 43.77, 11.25, " Via Roma 1 "))
+            assertEquals(Place("p1", "Casa", Place.HOME, 43.77, 11.25, "Via Roma 1"), gw.written.single())
+            assertEquals("la mappa lo vede subito", listOf(43.77), ctrl.places.value.map { it.latitude })
+
+            // Un nome nuovo e' un luogo nuovo.
+            assertEquals(AccountPlaceSave.SAVED, ctrl.save("Palestra", 43.78, 11.26, null))
+            val palestra = gw.written.last()
+            assertEquals(Place.OTHER, palestra.kind)
+            assertNull(palestra.address)
+            assertNotEquals("p1", palestra.id)
+
+            // Store muto o permesso tolto a meta': non si dice «salvato».
+            gw.putHook = { PlacesResult.NoStore }
+            assertEquals(AccountPlaceSave.NO_STORE, ctrl.save("Bar", 43.7, 11.2, null))
+            gw.putHook = { PlacesResult.NotAllowed }
+            assertEquals(AccountPlaceSave.NOT_ALLOWED, ctrl.save("Bar", 43.7, 11.2, null))
+            gw.putHook = { error("provider morto") }
+            assertEquals(AccountPlaceSave.NO_STORE, ctrl.save("Bar", 43.7, 11.2, null))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `un'uscita da remoto a meta' salvataggio non lascia scritto niente e non dice salvato`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val gw = FakeAccountGateway(access = PlacesAccess.READ_WRITE)
+            val ctrl = TransitSharedPlaces(gw, scope)
+            gw.placesFlow.value = PlacesResult.Ok(emptyList(), canWrite = true)
+
+            // L'uscita arriva mentre lo Store sta scrivendo.
+            gw.putHook = {
+                ctrl.clearOnWipe()
+                PlacesResult.Ok(listOf(it), canWrite = true)
+            }
+            assertEquals(AccountPlaceSave.NOT_ALLOWED, ctrl.save("Casa", 43.77, 11.25, null))
+            assertTrue(ctrl.places.value.isEmpty())
+            assertEquals(PlacesAccess.NO_STORE, ctrl.access.value)
+
+            // E mentre si chiede il permesso: non si scrive affatto.
+            gw.written.clear()
+            gw.accessHook = { ctrl.clearOnWipe() }
+            assertEquals(AccountPlaceSave.NO_STORE, ctrl.save("Casa", 43.77, 11.25, null))
+            assertTrue(gw.written.isEmpty())
+            assertEquals(PlacesAccess.NO_STORE, ctrl.access.value)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `due salvataggi insieme dello stesso nome fanno un luogo solo`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val gw = FakeAccountGateway(access = PlacesAccess.READ_WRITE)
+            val ctrl = TransitSharedPlaces(gw, scope)
+            gw.placesFlow.value = PlacesResult.Ok(emptyList(), canWrite = true)
+            gw.accessHook = { delay(30) }
+            gw.putHook = { p ->
+                val before = (gw.placesFlow.value as PlacesResult.Ok).places
+                PlacesResult.Ok(before.filter { it.id != p.id } + p, canWrite = true).also { gw.placesFlow.value = it }
+            }
+            listOf(async { ctrl.save("Palestra", 43.1, 11.1, null) }, async { ctrl.save("palestra", 43.2, 11.2, null) }).awaitAll()
+            assertEquals(1, (gw.placesFlow.value as PlacesResult.Ok).places.size)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `l'assistente distingue due posti con lo stesso nome`() {
+        val merged = mergePlacesWithShared(
+            listOf(SavedPlaces.Entry(1L, "Casa", 43.770, 11.250)),
+            listOf(Place("p1", "casa", Place.HOME, 43.716, 10.402), Place("p2", "Scuola", Place.SCHOOL, 43.7, 11.2)),
+        )
+        assertEquals(listOf("Casa", "casa (Account Pampa)", "Scuola"), assistantPlaces(merged).map { it.name })
+    }
+
+    @Test
+    fun `con l'account chiuso al pubblico non si propone di salvare nell'account`() {
+        assertFalse(offersAccountSave(PlacesAccess.NOT_ASKED, accountVisible = false))
+        assertFalse(offersAccountSave(PlacesAccess.DENIED, accountVisible = false))
+        assertTrue(offersAccountSave(PlacesAccess.NOT_ASKED, accountVisible = true))
+        // Nemmeno a chi in Pampa Store il permesso l'ha dato da fuori: funziona anche senza account.
+        assertFalse(offersAccountSave(PlacesAccess.READ_WRITE, accountVisible = false))
+        assertTrue(offersAccountSave(PlacesAccess.READ_WRITE, accountVisible = true))
+        assertFalse(offersAccountSave(PlacesAccess.NO_STORE, accountVisible = true))
+        assertFalse(offersAccountSave(PlacesAccess.NEVER, accountVisible = true))
     }
 
     @Test

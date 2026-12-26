@@ -84,6 +84,30 @@ object WidgetRefresher {
         runCatching { RoutineWidget().updateAll(context) }
     }
 
+    private var pendingGroups: Long? = null
+
+    // Un widget ancora in attesa sul vecchio file non deve coprire
+    // la richiesta di ridisegno di chi ha gia' letto il nuovo.
+    @Synchronized
+    internal fun waitingForGroups(app: FluidTransitApp, buildId: Long) {
+        val ready = app.bundleManager.state.value as? BundleManager.BundleState.Ready
+        if (ready?.buildId == buildId) pendingGroups = buildId
+    }
+
+    @Synchronized
+    internal fun groupsReady(app: FluidTransitApp, buildId: Long) {
+        if (pendingGroups != buildId) return
+        pendingGroups = null
+        timetableChanged(app)
+    }
+
+    internal fun timetableChanged(app: FluidTransitApp) {
+        app.applicationScope.launch {
+            updateAllWidgets(app)
+            runCatching { scheduleNext(app) }
+        }
+    }
+
     suspend fun scheduleNext(context: Context) {
         val app = context.applicationContext as? FluidTransitApp ?: return
         val minutes = runCatching { nextWakeMinutes(app) }.getOrDefault(COLD_MINUTES)
@@ -129,8 +153,7 @@ object WidgetRefresher {
      * fino a mezz'ora prima del prossimo passaggio.
      */
     private suspend fun nextWakeMinutes(app: FluidTransitApp): Long {
-        val reader = (app.bundleManager.state.value as? BundleManager.BundleState.Ready)?.reader
-            ?: return COLD_MINUTES
+        if (app.bundleManager.state.value !is BundleManager.BundleState.Ready) return COLD_MINUTES
         val manager = GlanceAppWidgetManager(app)
         val ids = manager.getGlanceIds(StopWidget::class.java)
         if (ids.isEmpty()) return COLD_MINUTES
@@ -143,8 +166,6 @@ object WidgetRefresher {
             }.getOrNull() ?: continue
             val hashHex = prefs[KEY_STOP_HASH] ?: continue
             val hash = hashHex.toULongOrNull(16)?.toLong() ?: continue
-            val stop = reader.findStopByIdHash(hash)
-            if (stop < 0) continue
             // Il tabellone che il widget disegna, non una sua parte.
             //
             // Prima si chiedeva il prossimo passaggio alla SOLA banchina
@@ -156,10 +177,9 @@ object WidgetRefresher {
             // il disegno usera', la sveglia e le righe non possono litigare,
             // e i minuti contano col ritardo dal vivo gia' applicato.
             val prossima = runCatching {
-                app.departureBoards
-                    .snapshot(listOf(stop), limit = 3, horizonSeconds = 3 * 3600)
-                    .rows
-                    .firstOrNull { !it.canceled && !it.skipped }
+                val result = widgetBoard(app, hash, limit = 3, horizonSeconds = 3 * 3600)
+                if (result is StopBoard.Ready && result.partial) return HOT_MINUTES
+                (result as? StopBoard.Ready)?.board?.rows?.firstOrNull { !it.canceled && !it.skipped }
             }.getOrNull() ?: continue
             val fra = prossima.effectiveEpoch - now.epochSecond
             soonest = minOf(soonest ?: fra, fra)

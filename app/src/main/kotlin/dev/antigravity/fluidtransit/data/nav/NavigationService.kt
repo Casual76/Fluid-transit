@@ -17,6 +17,7 @@ import dev.antigravity.fluidengine.notify.FluidNotify
 import dev.antigravity.fluidtransit.FluidTransitApp
 import dev.antigravity.fluidtransit.data.notify.TransitNotify
 import dev.antigravity.fluidtransit.routing.Ftb
+import dev.antigravity.fluidtransit.routing.JourneyText
 import dev.antigravity.fluidtransit.routing.NavArrival
 import dev.antigravity.fluidtransit.routing.Times
 import java.time.Instant
@@ -706,12 +707,11 @@ class NavigationService : Service() {
         leg: NavLeg.Ride,
         now: Long,
         earliest: Long,
-        canceled: Set<Int>,
     ): Persa? {
-        if (!stessoGiorno(reader, leg, now)) return null
-        val live = app.departureBoards.live()
-        val cancellata = canceled.contains(leg.trip)
-        val passata = !cancellata && dev.antigravity.fluidtransit.routing.NavApproach.passed(
+        val live = app.departureBoards.live(reader)
+        val cancellata = live.canceled(leg.trip, leg.dayStartEpoch)
+        val oggi = stessoGiorno(reader, leg, now)
+        val passata = !cancellata && oggi && dev.antigravity.fluidtransit.routing.NavApproach.passed(
             live = live,
             trip = leg.trip,
             stopCount = reader.patternStopCount(leg.pattern),
@@ -721,7 +721,7 @@ class NavigationService : Service() {
         // Il feed dichiara SALTATA la fermata di salita: il bus passa, ma di
         // li' non carica. Non guardarlo voleva dire camminare verso la fermata
         // e sentirsi dire "e' alla tua fermata" per un mezzo che tirava dritto.
-        val saltata = !cancellata && !passata && live.skipped(leg.trip, leg.boardPosition)
+        val saltata = !cancellata && !passata && live.skipped(leg.trip, leg.boardPosition, leg.dayStartEpoch)
         if (!cancellata && !passata && !saltata) return null
         return Persa(
             headline = when {
@@ -777,6 +777,7 @@ class NavigationService : Service() {
             .filter { it.tripIndex != leg.trip && it.patternIndex == leg.pattern }
             .filter { it.positionInPattern == leg.boardPosition }
             .filter { !it.canceled && !it.skipped && it.effectiveEpoch >= maxOf(now, earliest) }
+            .filter { it.canAlight(leg.alightPosition, live) }
             .minOfOrNull { it.effectiveEpoch }
     }
 
@@ -809,7 +810,6 @@ class NavigationService : Service() {
         // annunciava un orario e la scheda della stessa corsa ne mostrava un
         // altro, perche' i pannelli passano da DelayModel e sanno che il
         // ritardo si consuma strada facendo.
-        val canceled = app.canceledTrips.value
 
         // Due conti diversi, e servono tutti e due. La barra conta sul viaggio
         // intero — con un cambio ripartiva da capo a meta' viaggio — mentre
@@ -879,7 +879,7 @@ class NavigationService : Service() {
                             // tempo a prendere: da quando si arriva alla
                             // fermata, non da adesso.
                             val arrivo = inizio + leg.seconds
-                            val persa = corsaPersa(app, r, corsa, now, arrivo, canceled)
+                            val persa = corsaPersa(app, r, corsa, now, arrivo)
                             if (persa != null) {
                                 return NavState(
                                     kind = p.kind,
@@ -1022,7 +1022,7 @@ class NavigationService : Service() {
                     // le previsioni per fermata che il feed pubblica. Il bus
                     // che stai aspettando poteva dire due minuti diversi a
                     // seconda che guardassi la capsula o la sua fermata.
-                    val live = app.departureBoards.live()
+                    val live = app.departureBoards.live(reader)
                     val boardAt = live.at(leg.trip, leg.boardPosition, stops, now)
                     val boardDelay = boardAt?.delaySeconds ?: 0
                     val alightAt = live.at(leg.trip, leg.alightPosition, stops, now)
@@ -1049,7 +1049,7 @@ class NavigationService : Service() {
                         // silenzio e' la cosa peggiore che l'app possa fare.
                         // `canceledTrips` era gia' calcolato e non lo leggeva
                         // nessuno.
-                        if (oggi && canceled.contains(leg.trip)) {
+                        if (live.canceled(leg.trip, leg.dayStartEpoch)) {
                             return NavState(
                                 kind = p.kind,
                                 destName = p.destName,
@@ -1076,7 +1076,7 @@ class NavigationService : Service() {
                         // senza questo la card diceva "La 20 e' a 2 fermate" e
                         // partiva "Il tuo bus sta arrivando" per un mezzo che
                         // non si sarebbe fermato.
-                        if (oggi && live.skipped(leg.trip, leg.boardPosition)) {
+                        if (live.skipped(leg.trip, leg.boardPosition, leg.dayStartEpoch)) {
                             return NavState(
                                 kind = p.kind,
                                 destName = p.destName,
@@ -1195,7 +1195,7 @@ class NavigationService : Service() {
                         reader.stopLon(alightStop),
                     )
                     // Il feed dichiara SALTATA la fermata dove devo scendere.
-                    val discesaSaltata = oggi && live.skipped(leg.trip, leg.alightPosition)
+                    val discesaSaltata = live.skipped(leg.trip, leg.alightPosition, leg.dayStartEpoch)
                     // L'orario di discesa e' una previsione, non un fatto:
                     // passato quello si resta a bordo finche' c'e' motivo di
                     // dubitare, invece di dichiarare l'arrivo (e fermare
@@ -1251,7 +1251,7 @@ class NavigationService : Service() {
                         // non si ferma, e nessuno diceva di scendere prima.
                         val alternativa = if (discesaSaltata) {
                             NavArrival.alternativeStop(
-                                skipped = { pos -> live.skipped(leg.trip, pos) },
+                                skipped = { pos -> live.skipped(leg.trip, pos, leg.dayStartEpoch) },
                                 from = maxOf(nextPos, leg.boardPosition + 1),
                                 alight = leg.alightPosition,
                                 stopCount = stops,
@@ -1300,7 +1300,7 @@ class NavigationService : Service() {
                                 dev.antigravity.fluidtransit.routing.DepartureText
                                     .skippedLine(leg.lineName, leg.alightName)
                             } else {
-                                "Scendi a ${leg.alightName}"
+                                JourneyText.alightAt(leg.alightName)
                             },
                             detail = dettaglio(now),
                             detailAt = dettaglio,
@@ -1352,8 +1352,8 @@ class NavigationService : Service() {
     }
 
     /**
-     * Il guscio degli avvisi: la regola sta in [NavAlerts], qui c'e' solo il
-     * cassetto delle notifiche.
+     * La regola sta in [NavAlerts]: la carta e il cassetto ricevono lo stesso
+     * avviso, senza un secondo conteggio delle fermate.
      *
      * `<= 1` e non `== 1` per la discesa: col poll a sessanta secondi del
      * modo Risparmio, e un bus che fa due fermate in quel minuto, il momento
@@ -1366,7 +1366,13 @@ class NavigationService : Service() {
         val message = TransitNotify.navAlertMessage(avviso)
         mainHandler.post {
             if (activeSessionId != sessionId) return@post
-            runCatching { FluidNotify.get(this).post(message) }
+            val app = application as FluidTransitApp
+            val notify = runCatching { FluidNotify.get(this) }.getOrNull()
+            // Il canale urgente nav-alert per le discese, quello silenzioso
+            // per il preavviso: Android puo' averne spento solo uno.
+            val canPost = runCatching { notify?.canPost(message.channel) == true }.getOrDefault(false)
+            app.navigation.announceIfBlocked(s, avviso, canPost)
+            runCatching { notify?.post(message) }
         }
     }
 

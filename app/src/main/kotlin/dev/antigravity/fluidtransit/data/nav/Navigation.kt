@@ -2,7 +2,9 @@ package dev.antigravity.fluidtransit.data.nav
 
 import android.content.Context
 import android.content.Intent
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -130,6 +132,7 @@ fun NavPlan.reboundTo(
             alightStopHash = leg.alightStopHash,
             boardPosition = leg.boardPosition,
             alightPosition = leg.alightPosition,
+            dayStartEpoch = leg.dayStartEpoch,
         )
         when {
             r != null -> NavLeg.Ride(
@@ -277,6 +280,16 @@ class NavigationHolder {
     /** Il piano che il servizio deve raccogliere all'avvio. */
     @Volatile
     var pendingPlan: NavPlan? = null
+
+    // Nessun replay: una discesa annunciata in primo piano non va ripetuta
+    // dopo una rotazione, ne' recuperata quando si riaccende lo schermo.
+    internal class Announcement(val state: NavState, val text: String)
+    private val _announcements = MutableSharedFlow<Announcement>(extraBufferCapacity = 1)
+    internal val announcements: SharedFlow<Announcement> = _announcements
+
+    internal fun announceIfBlocked(state: NavState, alert: NavAlerts.Avviso, canPost: Boolean) {
+        if (!canPost) _announcements.tryEmit(Announcement(state, "${alert.titolo}. ${alert.testo}"))
+    }
 
     private val _state = MutableStateFlow<NavState?>(null)
     val state: StateFlow<NavState?> = _state

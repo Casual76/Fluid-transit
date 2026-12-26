@@ -40,6 +40,7 @@ import dev.antigravity.fluidtransit.FluidTransitApp
 import dev.antigravity.fluidtransit.routing.DepartureBoard
 import dev.antigravity.fluidtransit.data.nav.NavPlan
 import dev.antigravity.fluidtransit.data.routines.Routines
+import dev.antigravity.fluidtransit.data.store.SaveResult
 import dev.antigravity.fluidtransit.data.time.UiClock
 import dev.antigravity.fluidtransit.routing.BundleReader
 import dev.antigravity.fluidtransit.routing.Coverage
@@ -47,6 +48,7 @@ import dev.antigravity.fluidtransit.routing.DaysText
 import dev.antigravity.fluidtransit.routing.NextDeparture
 import dev.antigravity.fluidtransit.routing.Times
 import dev.antigravity.fluidtransit.ui.common.WhyThisNumberPortal
+import dev.antigravity.fluidtransit.ui.common.savedOrWarn
 import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -72,11 +74,12 @@ internal fun MapBottomPanels(
     routeDirection: Int,
     routeFailedFor: Int?,
     tripInfo: TripInfo?,
-    tripFailedFor: Int?,
+    tripFailedFor: TripRef?,
     resolved: ResolvedRt?,
     resolvedAtSec: Long,
     nearbyBoard: DepartureBoard,
     journeys: List<UiJourney>?,
+    journeyWarning: dev.antigravity.fluidtransit.routing.DepartureText.Empty?,
     journeysFailed: Boolean,
     journeysSearching: Boolean,
     journeyOrigin: Pair<Double, Double>?,
@@ -88,6 +91,9 @@ internal fun MapBottomPanels(
     avvisiDiLinea: SheetAlerts.View,
     avvisiDiCorsa: SheetAlerts.View,
     avvisiDiViaggio: SheetAlerts.View,
+    /** La mappa e' abbastanza vicina da indicare un punto preciso. */
+    pickCloseEnough: Boolean,
+    onPickHere: () -> Unit,
     whyRow: NextDeparture?,
     whyAt: Long,
     whyOrigin: Rect?,
@@ -107,7 +113,7 @@ internal fun MapBottomPanels(
     onUseLocation: () -> Unit,
     onOpenTimeDialog: () -> Unit,
     onStartNav: (NavPlan) -> Unit,
-    onCreateRoutine: (Routines.Routine, String) -> Unit,
+    onCreateRoutine: (Routines.Routine, String) -> Boolean,
     onWhyTap: (NextDeparture, Rect?) -> Unit,
     onDismissWhy: () -> Unit,
     onOpenAlerts: () -> Unit,
@@ -131,6 +137,8 @@ internal fun MapBottomPanels(
         label = "panelBottomPad",
     )
 
+    val accountSave = rememberAccountSave(app, scope, notifications, (panel as? Panel.Place)?.ref)
+
     // "Perche' questo numero", dichiarato qui e disegnato alla radice: si
     // apre SUL numero toccato, non al centro dello schermo.
     WhyThisNumberPortal(
@@ -145,7 +153,7 @@ internal fun MapBottomPanels(
                 null
             } else {
                 withContext(Dispatchers.Default) {
-                    Coverage.now(reader, Instant.now(), app.departureBoards.live())
+                    Coverage.now(reader, Instant.now(), app.departureBoards.live(reader))
                 }
             }
         },
@@ -186,6 +194,7 @@ internal fun MapBottomPanels(
                     is Panel.TripMini, is Panel.TripFull -> "Corsa"
                     is Panel.Place -> p.ref.name.ifEmpty { "Luogo" }
                     Panel.Nearby -> "Qui intorno"
+                    Panel.PickPoint -> "Scegli il punto"
                     is Panel.Journeys -> "Come arrivare a ${p.to.name}"
                     is Panel.JourneyDetail -> "Il viaggio per ${p.to.name}"
                 },
@@ -199,7 +208,7 @@ internal fun MapBottomPanels(
                 // L'esteso si RIDUCE nel mini e il mini TORNA tab bar:
                 // rimbalzo sul posto piu' trasformazione, mai lo
                 // scivola-via-e-riappari segnalato come "roba strana".
-                transformOnDismiss = p !is Panel.Stop && p !is Panel.Place,
+                transformOnDismiss = p !is Panel.Stop && p !is Panel.Place && p !is Panel.PickPoint,
                 onDragExpand = when (p) {
                     is Panel.RouteMini -> ({ onSetPanel(Panel.RouteFull(p.routeIndex)) })
                     is Panel.TripMini -> ({ onSetPanel(Panel.TripFull(p.ref)) })
@@ -246,8 +255,9 @@ internal fun MapBottomPanels(
                             is Panel.TripFull -> "tfull-${state.ref.vehKey}"
                             is Panel.Place -> "place-${state.ref.lat}-${state.ref.lon}"
                             is Panel.Nearby -> "nearby"
+                            is Panel.PickPoint -> "pick"
                             is Panel.Journeys -> "journeys-${state.to.lat}"
-                            is Panel.JourneyDetail -> "jdetail-${state.index}"
+                            is Panel.JourneyDetail -> "jdetail-${state.key}"
                         }
                     },
                     label = "panelContent",
@@ -285,19 +295,17 @@ internal fun MapBottomPanels(
                                 isFavorite = isFav,
                                 onToggleFavorite = {
                                     app.favorites.toggleStop(state.tap.idHashHex, state.tap.name)
+                                        .savedOrWarn(scope, notifications)
                                 },
-                                onFlyToBus = { tripIdx ->
-                                    val meta = resolved?.vehicleByTrip?.get(tripIdx)
-                                        ?.let { vk -> resolved.busMetaByKey[vk] }
-                                    if (meta != null) {
-                                        onShowTrip(
-                                            TripRef(
-                                                meta.vehKey, meta.tripHash, meta.routeHash,
-                                                meta.tripIndex, meta.routeIndex,
-                                            ),
-                                            meta.lat to meta.lon,
-                                        )
-                                    }
+                                resolved = resolved,
+                                onFlyToBus = { meta ->
+                                    onShowTrip(
+                                        TripRef(
+                                            meta.vehKey, meta.tripHash, meta.routeHash,
+                                            meta.tripIndex, meta.routeIndex,
+                                        ),
+                                        meta.lat to meta.lon,
+                                    )
                                 },
                             )
                         }
@@ -345,7 +353,7 @@ internal fun MapBottomPanels(
                                     onToggleFavorite = {
                                         app.favorites.toggleRoute(
                                             routeHashHex, info.shortName, info.colorRgb,
-                                        )
+                                        ).savedOrWarn(scope, notifications)
                                     },
                                     onDismiss = onExitRouteMode,
                                     alerts = avvisiDiLinea.rows,
@@ -368,9 +376,9 @@ internal fun MapBottomPanels(
                             ),
                         ) {
                             val info = tripInfo
-                            if (info != null && info.ref.vehKey == state.ref.vehKey) {
+                            if (info != null && info.ref === state.ref) {
                                 TripMiniContent(info)
-                            } else if (tripFailedFor == state.ref.vehKey) {
+                            } else if (tripFailedFor === state.ref) {
                                 PanelFailed("Non sono riuscito a leggere questa corsa.", onTripRetry)
                             } else {
                                 PanelLoading("Leggo la corsa\u2026", compact = true)
@@ -385,8 +393,8 @@ internal fun MapBottomPanels(
                             val adesso by battito.collectAsStateWithLifecycle(
                                 initialValue = Instant.now().epochSecond,
                             )
-                            if (info != null && info.ref.vehKey == state.ref.vehKey) {
-                                val meta = resolved?.busMetaByKey?.get(state.ref.vehKey)
+                            if (info != null && info.ref === state.ref) {
+                                val meta = resolved?.vehicleFor(state.ref, reader.buildId)
                                 // La guardia GPS decisa in Fase 2: pulsante solo se la
                                 // posizione e' coerente col mezzo; GPS spento = via libera.
                                 val guard = if (meta == null || info.ref.tripIndex < 0) {
@@ -436,7 +444,7 @@ internal fun MapBottomPanels(
                                             ?.get(info.ref.tripIndex) ?: 0
                                         val plan = buildBusNavPlan(
                                             reader, info.ref.tripIndex, delay,
-                                            app.departureBoards.live(),
+                                            app.departureBoards.live(reader),
                                         )
                                         if (plan != null) {
                                             onStartNav(plan)
@@ -467,7 +475,7 @@ internal fun MapBottomPanels(
                                     alertsNote = avvisiDiCorsa.staleNote,
                                     onOpenAlerts = onOpenAlerts,
                                 )
-                            } else if (tripFailedFor == state.ref.vehKey) {
+                            } else if (tripFailedFor === state.ref) {
                                 PanelFailed("Non sono riuscito a leggere questa corsa.", onTripRetry)
                             } else {
                                 PanelLoading("Leggo la corsa\u2026")
@@ -519,10 +527,21 @@ internal fun MapBottomPanels(
                             )
                         }
 
+                        is Panel.PickPoint -> PickPointContent(
+                            closeEnough = pickCloseEnough,
+                            onSaveHere = onPickHere,
+                            onDismiss = onExitRouteMode,
+                            onMyLocation = controller.lastLocation()?.let { (lat, lon) ->
+                                { controller.flyTo(lat, lon, 16.5) }
+                            },
+                        )
+
                         is Panel.Place -> Column {
                             PlacePanelContent(
                                 ref = state.ref,
                                 backdrop = backdrop,
+                                startSaving = state.save,
+                                accountSave = accountSave?.option,
                                 onEditing = onPlaceEditingChange,
                                 onDismiss = onExitRouteMode,
                                 onGo = { onGoToPlace(state.ref) },
@@ -534,8 +553,10 @@ internal fun MapBottomPanels(
                                     controller.clearPlaceMarker()
                                     onStartFromPlace(state.ref)
                                 },
-                                onSave = { label ->
-                                    app.savedPlaces.add(label, state.ref.lat, state.ref.lon)
+                                onSave = save@{ label ->
+                                    val result = app.savedPlaces.add(label, state.ref.lat, state.ref.lon)
+                                    if (!result.savedOrWarn(scope, notifications)) return@save false
+                                    accountSave?.saveIfChosen(label, state.ref)
                                     val id = app.savedPlaces.load()
                                         .firstOrNull { it.label.equals(label.trim(), true) }?.id
                                     onSetPanel(
@@ -543,11 +564,14 @@ internal fun MapBottomPanels(
                                             PlaceRef(label.trim(), state.ref.name, state.ref.lat, state.ref.lon, id),
                                         ),
                                     )
+                                    true
                                 },
                                 onRemoveSaved = state.ref.savedId?.let { id ->
                                     {
-                                        app.savedPlaces.remove(id)
-                                        onExitRouteMode()
+                                        val result = app.savedPlaces.remove(id)
+                                        if (result == SaveResult.UNCHANGED || result.savedOrWarn(scope, notifications)) {
+                                            onExitRouteMode()
+                                        }
                                     }
                                 },
                             )
@@ -557,6 +581,7 @@ internal fun MapBottomPanels(
                             JourneysContent(
                                 toName = state.to.name,
                                 journeys = journeys,
+                                warning = journeyWarning,
                                 failed = journeysFailed,
                                 searching = journeysSearching,
                                 samePlace = journeyOrigin?.let { (lat, lon) ->
@@ -574,13 +599,13 @@ internal fun MapBottomPanels(
                                 },
                                 backdrop = backdrop,
                                 onTimeTap = onOpenTimeDialog,
-                                onPick = { i -> onSetPanel(Panel.JourneyDetail(state.to, i)) },
+                                onPick = { onSetPanel(Panel.JourneyDetail(state.to, it)) },
                                 onDismiss = { onSetPanel(Panel.Place(state.to)) },
                             )
                         }
 
                         is Panel.JourneyDetail -> Column {
-                            val j = journeys?.getOrNull(state.index)
+                            val j = state.journey
                             if (j != null) {
                                 JourneyDetailContent(
                                     j = j,
@@ -623,8 +648,8 @@ internal fun MapBottomPanels(
                                             val summary = "${DaysText.short(days)} · " +
                                                 (if (anchor == "arrive") "entro le " else "parti alle ") +
                                                 Times.clockOfDay(minutes)
-                                            onCreateRoutine(routine, summary)
-                                        }
+                                            if (onCreateRoutine(routine, summary)) routine.id else null
+                                        } else null
                                     }.takeIf { !partenzaDalCentro },
                                 )
                             }

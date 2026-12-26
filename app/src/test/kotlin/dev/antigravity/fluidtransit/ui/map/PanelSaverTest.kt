@@ -2,6 +2,8 @@ package dev.antigravity.fluidtransit.ui.map
 
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.SaverScope
+import dev.antigravity.fluidtransit.routing.Raptor
+import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -108,11 +110,82 @@ class PanelSaverTest {
     }
 
     @Test
+    fun `la scelta del punto resta, il modulo aperto no`() {
+        assertSame(Panel.PickPoint, panel(Panel.PickPoint))
+        assertEquals(false, (panel(Panel.Place(luogo, save = true)) as Panel.Place).save)
+    }
+
+    @Test
+    fun `il segno sta al centro, e sale solo se il pannello lo coprirebbe`() {
+        assertEquals(1000, pickAnchorY(heightPx = 2000, coveredBottomPx = 700, marginPx = 40))
+        // In orizzontale il pannello passa la meta'.
+        assertEquals(410, pickAnchorY(heightPx = 1000, coveredBottomPx = 550, marginPx = 40))
+        assertEquals(250, pickAnchorY(heightPx = 1000, coveredBottomPx = 950, marginPx = 40))
+    }
+
+    @Test
     fun `i viaggi e il dettaglio di un viaggio`() {
         assertLuogo((panel(Panel.Journeys(luogo)) as Panel.Journeys).to)
-        val d = panel(Panel.JourneyDetail(luogo, 3)) as Panel.JourneyDetail
-        assertEquals(3, d.index)
+        val d = panel(Panel.JourneyDetail(luogo, viaggio())) as Panel.JourneyDetail
+        assertNull(d.journey)
         assertLuogo(d.to)
+        val old = PanelSaver.restore(listOf("jdetail", 3) + placeOut(luogo))
+        assertLuogo((old as Panel.Journeys).to)
+    }
+
+    private fun viaggio(trip: Int = 1, board: Int = 2, alight: Int = 5, day: Int = 0, delay: Int = 0): UiJourney {
+        val start = Instant.ofEpochSecond(day * 86400L + 90000L + delay)
+        val ride = Raptor.Leg.Ride(
+            pattern = 0, trip = trip, route = 0, boardStop = 4, alightStop = 6,
+            boardPosition = board, alightPosition = alight, departure = start,
+            arrival = start.plusSeconds(600), delaySeconds = delay,
+        )
+        return UiJourney(
+            "", "", "", 0, 0, false, false, emptyList(), emptyList(),
+            Raptor.Journey(listOf(ride), 0, 0),
+        )
+    }
+
+    @Test
+    fun `cambiando dalle otto alle diciassette si lascia il dettaglio delle otto`() {
+        val detail = Panel.JourneyDetail(luogo, viaggio())
+        val eight = 8 * 3600L
+        val list = panelAfterTimeChoice(detail, "depart", eight, "depart", 17 * 3600L)
+        assertSame(luogo, (list as Panel.Journeys).to)
+        assertTrue(panelAfterTimeChoice(detail, "depart", eight, "arrive", eight) is Panel.Journeys)
+        assertTrue(panelAfterTimeChoice(detail, "depart", eight, "now", 0L) is Panel.Journeys)
+        assertSame(detail, panelAfterTimeChoice(detail, "depart", eight, "depart", eight))
+    }
+
+    @Test
+    fun `un ritardo nuovo non riavvia l'inquadratura dello stesso viaggio`() {
+        val detail = Panel.JourneyDetail(luogo, viaggio())
+        val updated = detail.updated(listOf(viaggio(delay = 90)), false)
+        val frame = journeyFrameKey(detail, 1L)
+        assertEquals(detail.key to 1L, frame)
+        assertEquals(frame, journeyFrameKey(updated, 1L))
+        assertTrue(frame != journeyFrameKey(updated, 2L))
+        assertTrue(frame != journeyFrameKey(Panel.JourneyDetail(luogo, viaggio(trip = 2)), 1L))
+        assertNull(journeyFrameKey(panel(detail), 1L))
+        assertNull(journeyFrameKey(Panel.Journeys(luogo), 1L))
+    }
+
+    @Test
+    fun `il dettaglio ritrova la corsa spostata e in ritardo anche dopo la rotazione`() {
+        val scelto = viaggio()
+        val aperto = Panel.JourneyDetail(luogo, scelto)
+        // Su un anello la stessa fermata si puo' toccare a posizioni diverse.
+        val altri = listOf(viaggio(trip = 2), viaggio(board = 1), viaggio(alight = 6), viaggio(day = 1))
+        assertSame(scelto, (aperto.updated(altri, false) as Panel.JourneyDetail).journey)
+
+        val ripreso = panel(aperto) as Panel.JourneyDetail
+        assertSame(ripreso, ripreso.updated(null, false))
+        assertSame(ripreso, ripreso.updated(altri, true))
+        val tardi = viaggio(delay = 180)
+        val trovato = ripreso.updated(altri + tardi, false) as Panel.JourneyDetail
+        assertSame(tardi, trovato.journey)
+        assertSame(tardi, (trovato.updated(altri, false) as Panel.JourneyDetail).journey)
+        assertLuogo((ripreso.updated(altri, false) as Panel.Journeys).to)
     }
 
     @Test

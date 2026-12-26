@@ -43,6 +43,19 @@ class ServiceDaysTest {
     // ------------------------------------------------------- i giorni
 
     @Test
+    fun `la notturna resta del 12 fino a sessanta minuti dopo il capolinea`() {
+        val day = LocalDate.of(2027, 1, 12)
+        val start = Ftb.serviceDayStart(day).epochSecond
+        val tomorrow = Ftb.serviceDayStart(day.plusDays(1)).epochSecond
+        BundleReader(TestBundle.write(tmp, feedStart = day)).use { reader ->
+            val end = start + reader.maxTripEndSeconds
+            assertEquals(start, ServiceDays.observedStart(reader, 1, end + 3600))
+            assertEquals(tomorrow, ServiceDays.observedStart(reader, 1, end + 3601))
+            assertEquals(tomorrow, ServiceDays.observedStart(reader, 0, end + 60))
+        }
+    }
+
+    @Test
     fun `a mezzanotte e mezza i giorni sono ieri e oggi`() {
         val giorni = ServiceDays.at(inizio, 30, fineCorse, alle(giorno, 0, 30))
 

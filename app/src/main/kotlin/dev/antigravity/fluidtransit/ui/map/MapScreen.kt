@@ -10,8 +10,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.provider.Settings
 import android.speech.RecognizerIntent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -69,6 +71,7 @@ import dev.antigravity.fluidengine.aiui.chat.FluidComposerPagePill
 import dev.antigravity.fluidengine.aiui.chat.FluidPageContextStrings
 import dev.antigravity.fluidengine.aiui.chat.fluidCopyToClipboard
 import dev.antigravity.fluidengine.foundation.FluidLanguage
+import dev.antigravity.fluidengine.notify.FluidNotify
 import dev.antigravity.fluidengine.ui.fluid.FluidConfirmationPreset
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingTabBarDefaults
 import dev.antigravity.fluidengine.ui.fluid.FluidFullScreenConfirmation
@@ -80,6 +83,9 @@ import dev.antigravity.fluidengine.ui.fluid.glassBackdropSource
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidSweepController
 import dev.antigravity.fluidtransit.FluidTransitApp
 import dev.antigravity.fluidtransit.data.account.mergePlacesWithShared
+import dev.antigravity.fluidtransit.data.notify.TransitNotify
+import dev.antigravity.fluidtransit.data.routines.saveAndSchedule
+import dev.antigravity.fluidtransit.ui.common.savedOrWarn
 import dev.antigravity.fluidtransit.ui.assistant.WhatAriaSeesDialog
 import dev.antigravity.fluidtransit.ui.assistant.ariaSuggestionsFor
 import dev.antigravity.fluidtransit.ui.assistant.buildTransitAriaPage
@@ -207,7 +213,7 @@ fun MapScreen(
     // mappa — un gesto la butta a FREE e toglie l'attesa.
     var attendiPosizione by remember { mutableStateOf(false) }
     /** Cosa dire al ritorno dalle impostazioni di Android: vedi `avvisa`. */
-    var ritornoDaImpostazioni by remember { mutableStateOf<RitornoDaImpostazioni?>(null) }
+    var ritornoDaImpostazioni by rememberSaveable { mutableStateOf<RitornoDaImpostazioni?>(null) }
     // E si riguarda a ogni ritorno nell'app: chi va nelle Impostazioni di
     // Android e accende la posizione da li', tornando trovava l'app
     // convinta del contrario finche' non la chiudeva.
@@ -271,7 +277,7 @@ fun MapScreen(
 
     /**
      * Quando si porta la persona nelle impostazioni di Android, la parola si
-     * dice al ritorno, e solo se e' ancora vera ([ancoraVero]).
+     * dice al ritorno, e solo se e' ancora vera.
      *
      * Messa in coda prima di partire, la notizia non faceva in tempo a
      * comparire — il pannello aspetta che l'app sia davanti — e compariva al
@@ -284,7 +290,7 @@ fun MapScreen(
         titolo: String,
         messaggio: String,
         impostazioni: Intent? = null,
-        ancoraVero: () -> Boolean = { true },
+        motivo: NotifMotivo? = null,
     ) {
         if (impostazioni == null) {
             mostra(id, titolo, messaggio)
@@ -292,7 +298,7 @@ fun MapScreen(
         }
         val aperta = runCatching { activityCorrente()?.startActivity(impostazioni) }.isSuccess
         if (aperta) {
-            ritornoDaImpostazioni = RitornoDaImpostazioni(id, titolo, messaggio, ancoraVero)
+            ritornoDaImpostazioni = RitornoDaImpostazioni(id, titolo, messaggio, motivo)
         } else {
             mostra(id, titolo, messaggio)
         }
@@ -300,7 +306,14 @@ fun MapScreen(
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
         val r = ritornoDaImpostazioni ?: return@LifecycleEventEffect
         ritornoDaImpostazioni = null
-        if (r.ancoraVero()) mostra(r.id, r.titolo, r.messaggio)
+        // Si salva il motivo, non una lambda che trattiene la vecchia Activity.
+        val ancoraVero = when {
+            r.motivo != null -> !r.motivo.canPost(context)
+            r.id == "posizione-spenta" -> !posizioneDiSistemaAccesa(context)
+            r.id == "posizione-negata" -> !posizioneConcessa()
+            else -> true
+        }
+        if (ancoraVero) mostra(r.id, r.titolo, r.messaggio)
     }
 
     // La Posizione di Android spenta, col permesso dell'app gia' concesso.
@@ -317,7 +330,6 @@ fun MapScreen(
             } else {
                 null
             },
-            ancoraVero = { !posizioneDiSistemaAccesa(context) },
         )
     }
 
@@ -350,7 +362,6 @@ fun MapScreen(
                     android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     android.net.Uri.fromParts("package", context.packageName, null),
                 ),
-                ancoraVero = { !posizioneConcessa() },
             )
         }
     }
@@ -550,20 +561,11 @@ fun MapScreen(
     // Il perche' si e' chiesto decide cosa si perde se la risposta e' no: la
     // routine vive di quell'avviso ("Esci alle 8:12"), il viaggio ha la sua
     // scheda dentro l'app e perde solo l'avviso a schermo spento.
-    var notifMotivo by remember { mutableStateOf(NotifMotivo.ROUTINE) }
+    var notifMotivo by rememberSaveable { mutableStateOf(NotifMotivo.ROUTINE) }
 
-    // Il rifiuto delle notifiche va detto. Il risultato della richiesta
-    // finiva in una lambda vuota: si creava la routine, il pannello diceva
-    // "ti diro' io quando uscire", Oggi la elencava come attiva, e ogni
-    // notifica "Esci alle..." cadeva in silenzio — chi lo scopriva lo
-    // scopriva perdendo l'autobus. `perSempre` vuol dire che Android non
-    // mostra piu' la finestra: e' l'unico caso in cui si porta alle
-    // impostazioni, come per la posizione — e solo per la routine, che senza
-    // l'avviso perde il suo scopo. Per un viaggio si dice e basta: portare
-    // via dall'app chi ha appena premuto "Avvia", con l'autobus in arrivo,
-    // sarebbe peggio del silenzio.
+    // L'interruttore dell'app puo' essere acceso e il solo avviso di
+    // discesa spento. Anche al ritorno conta il canale di quel viaggio.
     fun notificheSpente(motivo: NotifMotivo, perSempre: Boolean) {
-        val apri = perSempre && motivo == NotifMotivo.ROUTINE
         avvisa(
             id = "notifiche-spente",
             titolo = "Le notifiche sono spente",
@@ -578,40 +580,27 @@ fun MapScreen(
                     "Il viaggio lo segui restando nell'app: fuori dall'app non ti " +
                         "avviso quando scendere."
             },
-            impostazioni = if (apri) {
-                Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
-            } else {
-                null
-            },
-            ancoraVero = {
-                !androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
-            },
+            impostazioni = motivo.impostazioni(context, perSempre),
+            motivo = motivo,
         )
     }
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        if (!granted) {
+        if (!notifMotivo.canPost(context)) {
             notificheSpente(
                 notifMotivo,
-                perSempre = negatoPerSempre(Manifest.permission.POST_NOTIFICATIONS),
+                perSempre = !granted && negatoPerSempre(Manifest.permission.POST_NOTIFICATIONS),
             )
         }
     }
 
-    // Da chiamare quando nasce qualcosa che vive di notifiche. Le cose che
-    // dipendono dall'avviso si promettono solo se l'avviso puo' arrivare:
-    // `areNotificationsEnabled` dice tutt'e due i casi — il permesso di
-    // Android 13 negato e l'interruttore dell'app spento nelle impostazioni,
-    // che sotto Android 13 e' l'unico modo di non riceverle.
     fun chiediNotifiche(motivo: NotifMotivo) {
-        if (androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()) {
-            return
-        }
+        if (motivo.canPost(context)) return
         notifMotivo = motivo
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            !FluidNotify.get(context).notificationsAllowed() &&
             ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.POST_NOTIFICATIONS,
@@ -716,30 +705,67 @@ fun MapScreen(
 
     // Il pannello del luogo: dalla ricerca, da un posto salvato o dal
     // tieni-premuto sulla mappa. Marker + volo + pannello, come deciso.
-    fun showPlace(ref: PlaceRef, fly: Boolean = true) {
+    fun showPlace(ref: PlaceRef, fly: Boolean = true, save: Boolean = false) {
         controller.exitRouteMode()
         controller.setSelectedBus(null)
         controller.clearJourney()
         follow = FollowMode.FREE
         controller.showPlaceMarker(ref.lat, ref.lon, accentArgb)
         if (fly) controller.flyTo(ref.lat, ref.lon, maxOf(15.2, cameraZoom))
-        panel = Panel.Place(ref)
+        panel = Panel.Place(ref, save)
     }
 
+    // "Salva un punto sulla mappa": il segno sta fermo e la mappa si muove.
+    // Da lontano si parte da dove sei, se si sa: dalla Toscana intera un
+    // punto non lo indica nessuno.
+    var pickAnchor by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    fun startPickPoint() {
+        searchOpen = false
+        query = ""
+        exitRouteMode()
+        follow = FollowMode.FREE
+        attendiPosizione = false
+        pickAnchor = null
+        // Lo stato sa solo l'ultima sosta: appena aperta, la mappa e' gia' sulla
+        // camera di ieri e lui dice ancora "tutta la Toscana".
+        cameraZoom = controller.cameraZoom() ?: mapPrefs.camera?.getOrNull(2) ?: cameraZoom
+        if (cameraZoom < PICK_MIN_ZOOM) {
+            controller.lastLocation()?.let { (lat, lon) -> controller.flyTo(lat, lon, 16.5) }
+        }
+        panel = Panel.PickPoint
+    }
+    fun savePickedPoint() {
+        // In volo, o pizzicata fuori un attimo fa: si ferma dov'e' e si guarda lo
+        // zoom vero, non quello dell'ultima sosta.
+        controller.stopCamera()
+        controller.cameraZoom()?.let { cameraZoom = it }
+        if (cameraZoom < PICK_MIN_ZOOM) return
+        val (lat, lon) = pickAnchor?.let { (x, y) -> controller.pointAt(x, y) } ?: return
+        showPlace(PlaceRef("Punto sulla mappa", "", lat, lon), fly = false, save = true)
+    }
+
+    // Mentre si sceglie un punto i tocchi non aprono niente: la mappa si
+    // trascina, e un dito che parte da una fermata portava via la scelta.
     controller.onStopTap = { tap ->
-        // Aprire una fermata chiude la modalita' linea: il pannello torna scheda fermata.
-        controller.exitRouteMode()
-        controller.setSelectedBus(null)
-        panel = Panel.Stop(tap)
+        if (panel != Panel.PickPoint) {
+            // Aprire una fermata chiude la modalita' linea: il pannello torna scheda fermata.
+            controller.exitRouteMode()
+            controller.setSelectedBus(null)
+            panel = Panel.Stop(tap)
+        }
     }
     controller.onEmptyTap = {
         // Il tocco a vuoto e' una delle tre uscite decise.
-        exitRouteMode()
+        if (panel != Panel.PickPoint) exitRouteMode()
     }
     controller.onMapLongPress = { lat, lon ->
         // Tieni premuto = un posto senza nome OSM, pronto da salvare.
         searchOpen = false
-        showPlace(PlaceRef("Punto sulla mappa", "", lat, lon), fly = false)
+        showPlace(
+            PlaceRef("Punto sulla mappa", "", lat, lon),
+            fly = false,
+            save = panel == Panel.PickPoint,
+        )
     }
     controller.onGesture = {
         // In navigazione spanare la mappa non e' un incidente: e' il modo in
@@ -747,7 +773,8 @@ fun MapScreen(
         // subito il sopravvento e non c'era nessun tasto per uscirne, quindi
         // l'unico modo di guardare dove si stava andando era terminare il
         // viaggio.
-        if (navActive) navManuale = true
+        // Scegliere un punto non e' guardare avanti sul percorso: finito, si torna a seguire.
+        if (navActive && panel != Panel.PickPoint) navManuale = true
         if (follow != FollowMode.FREE) follow = FollowMode.FREE
         // Chi prende in mano la mappa non sta piu' aspettando la posizione:
         // accenderla dopo non deve strapparla da dove l'ha portata.
@@ -886,7 +913,6 @@ fun MapScreen(
         if (ready?.reader == null) return
         follow = FollowMode.FREE
         panel = Panel.TripMini(ref)
-        controller.setSelectedBus(ref.vehKey)
         if (ref.routeIndex >= 0) {
             scope.launch {
                 highlightRoute(ref.routeIndex)
@@ -900,7 +926,8 @@ fun MapScreen(
         }
     }
 
-    controller.onBusTap = { tap ->
+    controller.onBusTap = bus@{ tap ->
+        if (panel == Panel.PickPoint) return@bus
         val meta = resolved?.busMetaByKey?.get(tap.vehKey)
         val ref = if (meta != null) {
             TripRef(meta.vehKey, meta.tripHash, meta.routeHash, meta.tripIndex, meta.routeIndex)
@@ -949,7 +976,6 @@ fun MapScreen(
         // questo nella stessa passata e puo' averlo appena buttato via.
         val ora = PanelOnMap.of(panel)
         if (ora.routeIndex >= 0) highlightRoute(ora.routeIndex)
-        ora.vehKey?.let { controller.setSelectedBus(it) }
         ora.place?.let { controller.showPlaceMarker(it.lat, it.lon, accentArgb) }
     }
 
@@ -1001,7 +1027,7 @@ fun MapScreen(
         // ripartire il calcolo col bundle nuovo.
         val built = withContext(Dispatchers.Default) {
             runCatching {
-                RouteInfo.build(reader, idx, Instant.now(), app.departureBoards.live())
+                RouteInfo.build(reader, idx, Instant.now(), app.departureBoards.live(reader))
             }.getOrNull()
         }
         // Un ricalcolo fallito non butta la scheda che c'era: e' la stessa
@@ -1150,6 +1176,10 @@ fun MapScreen(
         is Panel.TripFull -> p.ref
         else -> null
     }
+    val selectedBus = currentTripRef?.let { resolved?.vehicleFor(it, ready?.buildId)?.vehKey }
+    LaunchedEffect(controller, currentTripRef, selectedBus) {
+        if (currentTripRef != null) controller.setSelectedBus(selectedBus)
+    }
     // Il battito della scheda corsa: senza, le "prossime fermate" restavano
     // quelle del momento in cui si era aperta.
     var tripTick by remember { mutableStateOf(0) }
@@ -1159,7 +1189,7 @@ fun MapScreen(
             tripTick++
         }
     }
-    var tripFailedFor by remember { mutableStateOf<Int?>(null) }
+    var tripFailedFor by remember { mutableStateOf<TripRef?>(null) }
     var tripRetry by remember { mutableStateOf(0) }
     val tripInfo by produceState<TripInfo?>(
         initialValue = null,
@@ -1189,17 +1219,16 @@ fun MapScreen(
                     reader = reader,
                     ref = ref,
                     now = Instant.now(),
-                    delaySec = d?.takeIf { !it.noData }?.delaySec,
-                    canceled = d?.canceled == true,
-                    live = app.departureBoards.live(),
+                    freshUpdate = d,
+                    live = app.departureBoards.live(reader),
                 )
             }.getOrNull()
         }
         if (built != null) {
             tripFailedFor = null
             value = built
-        } else if (value?.ref?.vehKey != ref.vehKey) {
-            tripFailedFor = ref.vehKey
+        } else if (value?.ref !== ref) {
+            tripFailedFor = ref
             value = null
         }
     }
@@ -1313,6 +1342,29 @@ fun MapScreen(
     val partenzaDalCentro = originRef == null &&
         journeyFrom != dev.antigravity.fluidtransit.routing.OriginText.HERE
 
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            // MapLibre puo' ripartire con l'ultimo rilevamento di prima della
+            // pausa. Aspettiamo quello nuovo come al primo avvio, una volta
+            // per rientro e solo sull'elenco che era gia' aperto.
+            val resumedAtNanos = android.os.SystemClock.elapsedRealtimeNanos()
+            val aperto = panel as? Panel.Journeys ?: return@repeatOnLifecycle
+            if (originRef != null || journeyFrom != dev.antigravity.fluidtransit.routing.OriginText.HERE) {
+                return@repeatOnLifecycle
+            }
+            repeat(30) {
+                if (panel !== aperto || !locationGranted || !serviceOn) return@repeatOnLifecycle
+                val loc = controller.lastLocation(afterElapsedNanos = resumedAtNanos)
+                if (movedSincePlanning(panel, originRef, journeyFrom, journeyOrigin, loc)) {
+                    journeyOrigin = loc
+                    return@repeatOnLifecycle
+                }
+                kotlinx.coroutines.delay(1_000)
+            }
+        }
+    }
+
     // Il primo viaggio di chi non ha ancora dato la posizione parte dal
     // centro della mappa, e quando la posizione arriva — il permesso dato dal
     // tasto "Usa la mia posizione", o la Posizione di Android accesa — il
@@ -1351,10 +1403,18 @@ fun MapScreen(
      * per quando non e' scontata.
      */
     fun openPlanner() {
+        if (panel == Panel.PickPoint) panel = null
         query = ""
         plannerOpen = true
         plannerField = "to"
         searchOpen = true
+    }
+
+    fun resetPlanner() {
+        plannerOpen = false
+        plannerField = null
+        destRef = null
+        originRef = null
     }
 
     // Le richieste da fuori: da un'altra scheda (Preferiti, Oggi) o da fuori
@@ -1364,13 +1424,32 @@ fun MapScreen(
     // generica e doversi cercare la fermata a mano.
     LaunchedEffect(intent, ready?.buildId) {
         val reader = ready?.reader
-        val i = intent
-        if (i == null || reader == null) return@LaunchedEffect
+        val i = intent ?: return@LaunchedEffect
+        // La carta legge il servizio e puo' riaprirsi anche senza orari.
+        if (reader == null && i != MapIntent.Nav) return@LaunchedEffect
         when (i) {
-            // Arrivare qui era tutto quello che chiedeva.
             MapIntent.Home -> Unit
+            MapIntent.Nav -> {
+                // Il pop-up vive sopra i pannelli e puo' sopravvivere
+                // alla fermata che lo ha aperto.
+                whyRow = null
+                showTimeDialog = false
+                showWhatAriaSees = false
+                ariaState.onPageInteraction()
+                searchOpen = false
+                query = ""
+                resetPlanner()
+                exitRouteMode()
+                navEsteso = true
+            }
+
+            MapIntent.PickPoint -> {
+                resetPlanner()
+                startPickPoint()
+            }
 
             is MapIntent.Stop -> {
+                reader ?: return@LaunchedEffect
                 controller.exitRouteMode()
                 controller.setSelectedBus(null)
                 val hash = i.idHashHex.toULongOrNull(16)?.toLong()
@@ -1383,6 +1462,7 @@ fun MapScreen(
             }
 
             is MapIntent.Route -> {
+                reader ?: return@LaunchedEffect
                 val hash = i.idHashHex.toULongOrNull(16)?.toLong()
                 val idx = hash?.let { reader.findRouteByIdHash(it) } ?: -1
                 if (idx >= 0) showRoute(idx)
@@ -1572,6 +1652,7 @@ fun MapScreen(
         is Panel.JourneyDetail -> p.to
         else -> null
     }
+    var journeyWarning by remember { mutableStateOf<dev.antigravity.fluidtransit.routing.DepartureText.Empty?>(null) }
     // Il calcolo e' fallito, che e' diverso da "non c'e' niente".
     var journeysFailed by remember { mutableStateOf(false) }
     /** Il calcolo sta ancora andando: la lista che si vede e' parziale. */
@@ -1596,6 +1677,11 @@ fun MapScreen(
     var journeysSig by remember { mutableStateOf<List<Any?>?>(null) }
     val rtPredictions by rt.predictions.collectAsStateWithLifecycle()
     var journeysLiveSig by remember { mutableStateOf<Pair<Any?, Any?>?>(null) }
+    // Allo scambio degli orari la risoluzione dei mezzi resta quella di prima finche' la nuova non e'
+    // pronta. I suoi indici, letti nel bundle nuovo, darebbero il ritardo di un'altra corsa: il calcolo
+    // la salta, e questa firma lo fa rifare quando arriva quella giusta.
+    fun liveSig(build: Long?): Pair<Any?, Any?> =
+        (rtDelays?.generatedAt to resolved?.buildId?.takeIf { it != build }) to rtPredictions
     val journeys by produceState<List<UiJourney>?>(
         initialValue = null,
         // La PARTENZA fra le chiavi, che e' dove mancava.
@@ -1635,11 +1721,20 @@ fun MapScreen(
         val stessaDomanda = firma == journeysSig && value != null
         journeysSig = firma
         journeysCalcAtMs = System.currentTimeMillis()
+        val now = Instant.ofEpochMilli(journeysCalcAtMs)
+        val requested = Instant.ofEpochSecond(journeyTimeEpoch)
+        journeyWarning = dev.antigravity.fluidtransit.routing.DepartureText.warning(
+            dev.antigravity.fluidtransit.routing.ServiceDays.journeyCoverage(
+                reader, now,
+                departAt = requested.takeIf { journeyTimeMode == "depart" },
+                arriveBy = requested.takeIf { journeyTimeMode == "arrive" },
+            ),
+        )
         journeysHadLive = rtDelays != null || rtPredictions != null
-        journeysLiveSig = rtDelays?.generatedAt to rtPredictions
+        journeysLiveSig = liveSig(reader.buildId)
         if (!stessaDomanda) value = null
         // Il realtime entra nel calcolo: ritardi e cancellazioni di ADESSO.
-        val rtNow = resolved
+        val rtNow = resolved?.takeIf { it.buildId == reader.buildId }
         val fresco = app.realtime.delaysFresh()
         // Il tempo reale si costruisce SEMPRE, non solo quando lo snapshot dei
         // mezzi e' gia' risolto. Toccando la notifica "Esci tra 12 min" con
@@ -1650,12 +1745,11 @@ fun MapScreen(
         // pallino live — mentre la notifica aveva calcolato l'uscita coi
         // ritardi. Le previsioni stanno in `live()`, che non dipende dai mezzi.
         val liveData = dev.antigravity.fluidtransit.routing.Raptor.Realtime(
-            // Il numero unico per corsa e le cancellazioni solo se il
-            // pacchetto e' ancora buono (delaysFresh); le previsioni
-            // fermata per fermata invecchiano da se'.
+            // Il ritardo scade in minuti, la cancellazione vale per
+            // tutta l'occorrenza della corsa.
             if (fresco) rtNow?.delayByTrip ?: emptyMap() else emptyMap(),
-            if (fresco) rtNow?.canceledTrips ?: app.canceledTrips.value else emptySet(),
-            java.time.Instant.now().epochSecond,
+            rtNow?.canceledTrips ?: app.canceledTrips.value,
+            now.epochSecond,
             // Le stesse previsioni che usa il tabellone della fermata.
             //
             // Senza, il motore applicava a tutta la corsa il primo
@@ -1663,7 +1757,7 @@ fun MapScreen(
             // fermata giusta: sul feed delle 07:30 le due cose
             // divergevano in media di 78 secondi, oltre il minuto su un
             // terzo delle corse. Stesso bus, stessa fermata, due orari.
-            live = app.departureBoards.live(),
+            live = app.departureBoards.live(reader),
         )
         journeysFailed = false
         journeysSearching = !stessaDomanda
@@ -1707,20 +1801,20 @@ fun MapScreen(
                 // parziali sarebbero i viaggi piu' lontani dall'ora chiesta,
                 // cioe' la lista si riempirebbe dalla parte sbagliata.
                 "arrive" -> raptor.planArriveBy(
-                    fromPlace, toPlace, Instant.ofEpochSecond(journeyTimeEpoch), liveData,
+                    fromPlace, toPlace, requested, liveData,
                     // Mai un bus gia' partito.
-                    notBefore = Instant.now(),
+                    notBefore = now,
                     shouldStop = abbandonato,
                 )
 
                 "depart" -> raptor.plan(
-                    fromPlace, toPlace, Instant.ofEpochSecond(journeyTimeEpoch), liveData,
+                    fromPlace, toPlace, requested, liveData,
                     onPartial = if (stessaDomanda) null else { { parziali.trySend(it) } },
                     shouldStop = abbandonato,
                 )
 
                 else -> raptor.plan(
-                    fromPlace, toPlace, Instant.now(), liveData,
+                    fromPlace, toPlace, now, liveData,
                     onPartial = if (stessaDomanda) null else { { parziali.trySend(it) } },
                     shouldStop = abbandonato,
                 )
@@ -1738,8 +1832,8 @@ fun MapScreen(
         // orario" — e cambiare orario non serviva a niente.
         parziali.close()
         mostraParziali.join()
-        journeysSearching = false
         if (raw == null) {
+            journeysSearching = false
             // Un ricalcolo che non riesce non butta la lista buona: i ritardi
             // restano quelli di un minuto fa, che e' meglio di "non sono
             // riuscito" su viaggi che c'erano.
@@ -1754,6 +1848,7 @@ fun MapScreen(
             val liveTrips = rtNow?.delayByTrip?.keys.orEmpty()
             runCatching { raw.map { UiJourney.of(reader, it, liveTrips) } }.getOrNull()
         }
+        journeysSearching = false
         if (nuovi == null) {
             if (!stessaDomanda) {
                 journeysFailed = true
@@ -1761,16 +1856,12 @@ fun MapScreen(
             }
             return@produceState
         }
-        // Col dettaglio di un viaggio aperto l'elenco non cambia: il dettaglio
-        // punta a una riga per indice, e un elenco rifatto gli metterebbe sotto
-        // un altro viaggio (il ricalcolo puo' essere partito prima del tocco).
-        // Si dimentica la firma dei ritardi, cosi' quando si torna all'elenco
-        // il ricalcolo riparte.
-        if (stessaDomanda && panel is Panel.JourneyDetail) {
-            journeysLiveSig = null
-            return@produceState
-        }
         value = nuovi
+    }
+
+    LaunchedEffect(panel, journeys, journeysSearching) {
+        val detail = panel as? Panel.JourneyDetail ?: return@LaunchedEffect
+        panel = detail.updated(journeys, journeysSearching)
     }
 
     // I ritardi nuovi rifanno l'elenco, al massimo una volta al minuto e solo
@@ -1779,8 +1870,8 @@ fun MapScreen(
     // "arriva entro", cioe' quelli di una routine, che il giro di "Parti ora"
     // qui sotto non ricalcola mai: restavano con i ritardi di quando si erano
     // aperti.
-    LaunchedEffect(rtDelays?.generatedAt, rtPredictions, panel is Panel.Journeys) {
-        val sig = rtDelays?.generatedAt to rtPredictions
+    LaunchedEffect(rtDelays?.generatedAt, rtPredictions, resolved?.buildId, panel is Panel.Journeys) {
+        val sig = liveSig(ready?.buildId)
         if (sig == journeysLiveSig) return@LaunchedEffect
         val attesa = JourneyLiveRefresh.waitMs(
             listOpen = panel is Panel.Journeys,
@@ -1802,7 +1893,7 @@ fun MapScreen(
     // Il motore calcola sul percorso di tabella: se una delle linee oggi e'
     // deviata, il viaggio proposto puo' non esistere come e' scritto.
     val currentJourneyRoutes = (panel as? Panel.JourneyDetail)
-        ?.let { journeys?.getOrNull(it.index) }
+        ?.journey
         ?.raw?.legs
         ?.filterIsInstance<dev.antigravity.fluidtransit.routing.Raptor.Leg.Ride>()
         ?.map { it.route }
@@ -1854,11 +1945,11 @@ fun MapScreen(
         if (attesa > 0) kotlinx.coroutines.delay(attesa)
         nowRefresh++
     }
-    LaunchedEffect(panel, journeys, navState) {
-        val p = panel
+    val frame = journeyFrameKey(panel, ready?.buildId?.takeIf { it == panelBuild })
+    LaunchedEffect(frame) {
+        val j = (panel as? Panel.JourneyDetail)?.journey
         val r2 = ready?.reader
-        if (p is Panel.JourneyDetail && r2 != null) {
-            val j = journeys?.getOrNull(p.index) ?: return@LaunchedEffect
+        if (frame != null && j != null && r2 != null) {
             val (shape, bbox) = withContext(Dispatchers.Default) {
                 buildJourneyGeometry(r2, j.raw)
             }
@@ -1969,7 +2060,6 @@ fun MapScreen(
                     )
         }
     }
-    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     LaunchedEffect(vehiclesActive) {
         if (!vehiclesActive) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
@@ -2173,7 +2263,8 @@ fun MapScreen(
     // mostrare l'icona "passa alla bussola" su una mappa ferma. Se e' spenta
     // si resta liberi e si aspetta: appena si accende, sotto, si segue.
     LaunchedEffect(Unit) {
-        if (locationGranted && navState == null) {
+        // Non se si arriva qui per scegliere un punto: seguirebbe te, via dal segno.
+        if (locationGranted && navState == null && panel != Panel.PickPoint) {
             if (serviceOn) {
                 follow = FollowMode.FOLLOW
             } else {
@@ -2213,19 +2304,18 @@ fun MapScreen(
 
     // Il selettore d'orario: "Parti alle / Arriva entro" col TimePicker
     // dentro FluidAlert concentrico R35 con icona e FluidGlassTabs.
+    fun chooseTime(mode: String, epoch: Long) {
+        panel = panelAfterTimeChoice(panel, journeyTimeMode, journeyTimeEpoch, mode, epoch)
+        journeyTimeMode = mode
+        journeyTimeEpoch = epoch
+        showTimeDialog = false
+    }
     MapTimeDialog(
         visible = showTimeDialog,
         journeyTimeMode = journeyTimeMode,
         journeyTimeEpoch = journeyTimeEpoch,
-        onNow = {
-            journeyTimeMode = "now"
-            showTimeDialog = false
-        },
-        onChoose = { modeChosen, epoch ->
-            journeyTimeMode = modeChosen
-            journeyTimeEpoch = epoch
-            showTimeDialog = false
-        },
+        onNow = { chooseTime("now", 0L) },
+        onChoose = ::chooseTime,
         onDismiss = { showTimeDialog = false },
     )
 
@@ -2288,6 +2378,7 @@ fun MapScreen(
         routeHashHexForAria,
         tripInfo,
         journeys,
+        journeyWarning,
         journeyFrom,
         originRef?.isPersonal,
         nearbyBoard,
@@ -2301,13 +2392,14 @@ fun MapScreen(
             routeInfo = routeInfo,
             routeDirection = routeDirection,
             routeHashHex = routeHashHexForAria,
-            tripInfo = tripInfo,
+            tripInfo = tripInfo?.takeIf { it.ref === currentTripRef },
             journeys = journeys,
             journeyFrom = journeyFrom,
             journeyFromIsPersonal = originRef?.isPersonal == true,
             navDestIsPersonal = navPlan?.destIsPersonal == true,
             nearbyBoard = nearbyBoard,
             savedPlaceLabels = savedPlaceLabelsForAria,
+            journeyWarning = journeyWarning,
         )
     }
     val currentAriaPage by rememberUpdatedState(ariaPage)
@@ -2369,6 +2461,16 @@ fun MapScreen(
             )
         }
 
+        // Fuori dalla sorgente del vetro: e' un segno sopra la mappa, non la
+        // mappa, e sotto la barra di ricerca si vedrebbe sfocato.
+        // Senza orari il pannello non c'e', e il segno da solo non avrebbe un'uscita.
+        if (panel == Panel.PickPoint && ready != null && !searchOpen && !ariaState.isOpen) {
+            PickPointPin(
+                coveredBottomPx = altezzaPannello,
+                onAnchor = { x, y -> pickAnchor = x to y },
+            )
+        }
+
         // --- chrome in alto: barra espandibile, pianificatore, filtri, capsule ---
         val risultati = rememberSearchResults(
             query = query,
@@ -2424,10 +2526,7 @@ fun MapScreen(
                 plannerField = null
             },
             onClosePlanner = {
-                plannerOpen = false
-                plannerField = null
-                destRef = null
-                originRef = null
+                resetPlanner()
                 panel = null
                 controller.clearJourney()
                 controller.clearPlaceMarker()
@@ -2442,12 +2541,12 @@ fun MapScreen(
                 query = ""
                 searchOpen = true
             },
-            onSwap = {
-                // Scambiare con "la tua posizione" ha senso solo se quella
-                // posizione diventa un punto vero.
-                val here = originRef ?: controller.lastLocation()?.let {
-                    PlaceRef("La tua posizione", "", it.first, it.second)
-                }
+            onSwap = swap@{
+                val here = swappedDestination(
+                    originRef, partenzaDalCentro && destRef != null,
+                    journeyOrigin.takeIf { destRef != null },
+                    controller.lastLocation(), controller.cameraCenter(),
+                ) ?: return@swap
                 originRef = destRef
                 destRef = here
                 runPlanner()
@@ -2503,6 +2602,7 @@ fun MapScreen(
                 }
             },
             onPlanRoute = if (plannerField == null) ({ openPlanner() }) else null,
+            onPickPoint = if (plannerField == null && !plannerOpen && ready != null) ::startPickPoint else null,
             onClearRecents = {
                 recentStore.clear()
                 recentsVersion++
@@ -2620,6 +2720,7 @@ fun MapScreen(
             resolvedAtSec = resolvedAtSec,
             nearbyBoard = nearbyBoard,
             journeys = journeys,
+            journeyWarning = journeyWarning,
             journeysFailed = journeysFailed,
             journeysSearching = journeysSearching,
             journeyOrigin = journeyOrigin,
@@ -2631,6 +2732,8 @@ fun MapScreen(
             avvisiDiLinea = avvisiDiLinea,
             avvisiDiCorsa = avvisiDiCorsa,
             avvisiDiViaggio = avvisiDiViaggio,
+            pickCloseEnough = cameraZoom >= PICK_MIN_ZOOM,
+            onPickHere = ::savePickedPoint,
             whyRow = whyRow,
             whyAt = whyAt,
             whyOrigin = whyOrigin,
@@ -2655,12 +2758,11 @@ fun MapScreen(
             onOpenTimeDialog = { showTimeDialog = true },
             onStartNav = ::avviaNavigazione,
             onCreateRoutine = { routine, summary ->
-                app.routines.add(routine)
-                dev.antigravity.fluidtransit.data.routines.RoutineScheduler
-                    .scheduleNextCompute(context, routine)
-                chiediNotifiche(NotifMotivo.ROUTINE)
-                confirmationTitle = "Routine creata"
-                confirmationSubtitle = summary
+                app.routines.saveAndSchedule(context, routine).savedOrWarn(scope, notifications) {
+                    chiediNotifiche(NotifMotivo.ROUTINE)
+                    confirmationTitle = "Routine creata"
+                    confirmationSubtitle = summary
+                }
             },
             onWhyTap = { r, rect ->
                 whyRow = r
@@ -2875,7 +2977,27 @@ private fun hhmm(epochSecond: Long): String {
 /**
  * Perche' si chiedono le notifiche: cambia cosa si dice se la risposta e' no.
  */
-private enum class NotifMotivo { ROUTINE, VIAGGIO }
+internal enum class NotifMotivo(private val channelId: String) {
+    ROUTINE(TransitNotify.ChannelRoutine.id),
+    VIAGGIO(TransitNotify.ChannelNavAlert.id);
+
+    fun canPost(context: Context): Boolean = FluidNotify.get(context).canPost(channelId)
+
+    fun impostazioni(context: Context, perSempre: Boolean): Intent? {
+        val notify = FluidNotify.get(context)
+        if (notify.notificationsAllowed()) {
+            if (notify.canPost(channelId)) return null
+            return Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                .putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
+        }
+        // Per un rifiuto generale non si porta via dall'app chi ha appena
+        // avviato il viaggio. La routine, invece, vive del suo avviso.
+        if (!perSempre || this != ROUTINE) return null
+        return Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+    }
+}
 
 /**
  * La Posizione di Android e' accesa?
@@ -2904,5 +3026,5 @@ private class RitornoDaImpostazioni(
     val id: String,
     val titolo: String,
     val messaggio: String,
-    val ancoraVero: () -> Boolean,
-)
+    val motivo: NotifMotivo?,
+) : java.io.Serializable

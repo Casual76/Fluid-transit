@@ -68,6 +68,72 @@ object ServiceDays {
     fun covers(reader: BundleReader, date: LocalDate): Boolean =
         covers(reader.feedStart, reader.feedEnd, date)
 
+    // Dopo la fine prevista una notturna in ritardo puo' essere ancora in strada.
+    private const val NIGHT_GRACE_SECONDS = 60 * 60L
+
+    /**
+     * Il feed non porta la data della corsa. Si data l'osservazione una
+     * volta sola: dopo mezzanotte, finche' la corsa di ieri non e' finita,
+     * le sue cancellazioni e fermate saltate riguardano ancora ieri.
+     */
+    fun observedStart(reader: BundleReader, trip: Int, observedEpoch: Long): Long {
+        val today = Instant.ofEpochSecond(observedEpoch).atZone(Ftb.ROME).toLocalDate()
+        val previous = today.minusDays(1)
+        val start = Ftb.serviceDayStart(previous).epochSecond
+        if (observedEpoch <= start + reader.maxTripEndSeconds + NIGHT_GRACE_SECONDS) {
+            val day = ChronoUnit.DAYS.between(reader.feedStart, previous).toInt()
+            if (reader.serviceActive(reader.tripService(trip), day)) {
+                val last = reader.patternStopCount(reader.tripPattern(trip)) - 1
+                val end = start + reader.tripDeparture0(trip) + reader.profileOffset(reader.tripProfile(trip), last)
+                if (observedEpoch <= end + NIGHT_GRACE_SECONDS) return start
+            }
+        }
+        return Ftb.serviceDayStart(today).epochSecond
+    }
+
+    const val DEPART_WINDOW_SECONDS = 2 * 3600
+    const val ARRIVE_WINDOW_SECONDS = 3 * 3600
+
+    /** La finestra effettiva di RAPTOR, anche per un arrivo a meno di tre ore da ora. */
+    fun journeyCoverage(
+        reader: BundleReader,
+        now: Instant,
+        departAt: Instant? = null,
+        arriveBy: Instant? = null,
+    ): Coverage {
+        if (arriveBy != null) {
+            val earliest = arriveBy.minusSeconds(ARRIVE_WINDOW_SECONDS.toLong())
+            return coverage(reader, maxOf(earliest, minOf(now, arriveBy)), arriveBy)
+        }
+        val start = departAt ?: now
+        return coverage(reader, start, start.plusSeconds(DEPART_WINDOW_SECONDS.toLong()))
+    }
+
+    enum class Extent { FULL, PARTIAL, NONE }
+
+    class Coverage(
+        val extent: Extent,
+        val feedStart: LocalDate,
+        val feedEnd: LocalDate,
+        val from: LocalDate,
+        val to: LocalDate,
+    )
+
+    /**
+     * Estremi inclusi, come in nextDepartures. La notte del 12 puo' dare
+     * ancora corse il 13, ma non dice nulla sulle corse del 13 stesso.
+     */
+    fun coverage(reader: BundleReader, start: Instant, end: Instant, zone: ZoneId = Ftb.ROME): Coverage {
+        val from = start.atZone(zone).toLocalDate()
+        val to = end.atZone(zone).toLocalDate()
+        val extent = when {
+            covers(reader, from) && covers(reader, to) -> Extent.FULL
+            to < reader.feedStart || from > reader.feedEnd -> Extent.NONE
+            else -> Extent.PARTIAL
+        }
+        return Coverage(extent, reader.feedStart, reader.feedEnd, from, to)
+    }
+
     /**
      * I giorni di servizio da guardare adesso, dal piu' vecchio: ieri (se sta
      * ancora finendo) e oggi.

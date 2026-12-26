@@ -48,6 +48,40 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      # Le prove di :app girano su un Android finto, uno per versione provata: due jar da 330 MB che
+      # Robolectric scarica da se' da Maven Central, a ogni giro e senza riprovare. Il 26/12/2026 Maven
+      # ha risposto 429 (troppe richieste dalle macchine di GitHub) due volte in un giorno, e la build e'
+      # caduta con un codice sano. Si scaricano una volta, riprovando, e poi stanno nella cache. Se un
+      # giorno cambiano le versioni qui sotto, Robolectric torna a scaricare da se': si aggiorna l'elenco.
+      - name: Android finti per le prove, dalla cache
+        id: android-finti
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-11-6757853-i7-15-13954326-i7
+
+      - name: Android finti per le prove, da Maven Central
+        if: steps.android-finti.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          for v in 11-robolectric-6757853-i7 15-robolectric-13954326-i7; do
+            d=~/.m2/repository/org/robolectric/android-all-instrumented/$v
+            f=android-all-instrumented-$v.jar
+            u=https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented/$v/$f
+            mkdir -p "$d"
+            curl -fsSL --retry 10 --retry-delay 30 --retry-all-errors --max-time 600 -o "$d/$f.part" "$u"
+            h=$(curl -fsSL --retry 10 --retry-delay 30 --retry-all-errors "$u.sha512" | cut -c1-128)
+            echo "$h  $d/$f.part" | sha512sum -c -
+            mv "$d/$f.part" "$d/$f"
+          done
+
+      - name: Android finti per le prove, in cache
+        if: steps.android-finti.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ steps.android-finti.outputs.cache-primary-key }}
+
       # :core-ai ha i suoi test (i tetti di tempo degli strumenti, i valori di partenza delle
       # preferenze, la tabella dei guasti della voce) e qui non girava: `:app:testDebugUnitTest`
       # non li comprende, e una modifica all'assistente poteva rompere un tetto senza che nessuno

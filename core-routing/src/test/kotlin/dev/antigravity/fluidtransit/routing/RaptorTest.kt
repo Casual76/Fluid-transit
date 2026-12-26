@@ -30,6 +30,31 @@ class RaptorTest {
         tmp.forEach { it.delete() }
     }
 
+    @Test
+    fun `la ricerca a cavallo del 12 e del 13 non nega i bus fuori calendario`() {
+        val last = LocalDate.of(2027, 1, 12)
+        val now = last.atTime(23, 30).atZone(Ftb.ROME).toInstant()
+        val file = TestBundle.write(tmp, feedStart = last.minusDays(TestBundle.dayCount - 1L), patternStops = listOf(0, 3))
+        BundleReader(file).use { r ->
+            val to = Raptor.Place(r.stopLat(3), r.stopLon(3))
+            val raptor = Raptor(r)
+            val ride = raptor.plan(nearA, to, now).first().legs.filterIsInstance<Raptor.Leg.Ride>().single()
+            assertEquals("01:30", Times.hhmm(ride.departure.epochSecond))
+            assertTrue(raptor.plan(nearA, to, now.plusSeconds(8 * 3600)).isEmpty())
+            val depart = ServiceDays.journeyCoverage(r, now)
+            val deadline = now.plusSeconds(3600)
+            val arrive = ServiceDays.journeyCoverage(r, now, arriveBy = deadline)
+            for (window in listOf(depart, arrive)) {
+                assertEquals(ServiceDays.Extent.PARTIAL, window.extent)
+                val warning = DepartureText.warning(window)
+                assertEquals("Orari disponibili fino al 12 gennaio", warning?.title)
+                assertTrue("non ci arriva" !in OriginText.noJourneyDetail(false, warning))
+            }
+            assertEquals(ServiceDays.Extent.NONE, ServiceDays.journeyCoverage(r, now, deadline).extent)
+            assertEquals(ServiceDays.Extent.FULL, ServiceDays.journeyCoverage(r, now.minusSeconds(7200)).extent)
+        }
+    }
+
     private val stopIds = listOf("stopA", "stopB", "stopC", "stopD")
     private val stopLats = listOf(43.000000, 43.004500, 43.009000, 43.050000)
     private val stopLons = listOf(11.000000, 11.000000, 11.000000, 11.050000)
@@ -278,17 +303,59 @@ class RaptorTest {
     }
 
     @Test
+    fun `la scansione delle salite si ferma dopo il limite anche senza una corsa utile`() {
+        val day = LocalDate.of(2027, 1, 6)
+        val file = TestBundle.write(
+            tmp, feedStart = day, patternStops = listOf(0, 3), dep0s = listOf(8 * 3600, 8 * 3600 + 1),
+        )
+        BundleReader(file).use { r ->
+            val checked = mutableListOf<Int>()
+            val live = object : LiveTimes {
+                override fun at(tripIndex: Int, position: Int, stopCount: Int, nowEpoch: Long): LiveTimes.At? = null
+                override fun canceled(tripIndex: Int, dayStartEpoch: Long): Boolean {
+                    checked += tripIndex
+                    return true
+                }
+            }
+            val journeys = Raptor(r).plan(
+                nearA, Raptor.Place(r.stopLat(3), r.stopLon(3)), epochAt(day, 7, 50),
+                Raptor.Realtime(live = live), latestBoard = epochAt(day, 8, 0),
+            )
+            assertTrue(journeys.isEmpty())
+            assertEquals(listOf(0), checked)
+        }
+    }
+
+    @Test
     fun `la corsa cancellata non si sale`() {
         BundleReader(writeBundle()).use { r ->
             val raptor = Raptor(r)
             // La R2 delle 08:10 (trip 3) e' cancellata: si arriva con quella
             // delle 09:10 anche partendo in perfetto orario.
-            val rt = Raptor.Realtime(canceledTrips = setOf(3))
+            val canceled = CanceledTrips(r.buildId, mapOf(3 to Ftb.serviceDayStart(feedStart).epochSecond))
+            val rt = Raptor.Realtime(canceledTrips = canceled)
             val journeys = raptor.plan(nearA, nearD, epochAt(feedStart, 7, 50), rt)
             val bus = journeys.first { !it.isWalkOnly }
             val rides = bus.legs.filterIsInstance<Raptor.Leg.Ride>()
             val day = Ftb.serviceDayStart(feedStart).epochSecond
             assertEquals(day + 9 * 3600 + 600 + 600, rides.last().arrival.epochSecond)
+        }
+    }
+
+    @Test
+    fun `la cancellazione del 12 dura tutto il giorno ma il 13 si sale`() {
+        val date = LocalDate.of(2027, 1, 12)
+        val file = TestBundle.write(tmp, feedStart = date, patternStops = listOf(0, 3))
+        BundleReader(file).use { r ->
+            val to = Raptor.Place(r.stopLat(3), r.stopLon(3))
+            val observed = Ftb.serviceDayStart(date).epochSecond + 3600
+            val canceled = CanceledTrips(r.buildId, mapOf(0 to ServiceDays.observedStart(r, 0, observed)))
+            val rt = Raptor.Realtime(canceledTrips = canceled)
+            val raptor = Raptor(r)
+            fun first(day: LocalDate) = raptor.plan(nearA, to, epochAt(day, 7, 50), rt)
+                .first().legs.filterIsInstance<Raptor.Leg.Ride>().single()
+            assertEquals(1, first(date).trip)
+            assertEquals(0, first(date.plusDays(1)).trip)
         }
     }
 

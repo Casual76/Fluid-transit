@@ -4,6 +4,7 @@ import dev.antigravity.fluidtransit.routing.BundleReader
 import dev.antigravity.fluidtransit.routing.DelayModel
 import dev.antigravity.fluidtransit.routing.PlacesSearch
 import dev.antigravity.fluidtransit.routing.Raptor
+import dev.antigravity.fluidtransit.routing.SaveText
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -84,6 +85,9 @@ class AssistantToolsTest {
         override fun findRoutes(query: String, limit: Int): List<RouteHit> = emptyList()
         override fun vehiclesOfRoute(routeIndex: Int): List<LiveVehicle>? = null
         override fun savedPlaces(): List<NamedPoint> = saved
+        override fun savedPlacesWithId(): List<SavedPlaceInfo> =
+            saved.filterNot { it.context == "Da Account Pampa" }
+                .mapIndexed { i, p -> SavedPlaceInfo(i + 1L, p.name, p.lat, p.lon) }
         override fun favouriteStops(): List<NamedPoint> = emptyList()
         override fun favouriteRouteNames(): List<String> = emptyList()
         override suspend fun alerts(): List<String> = emptyList()
@@ -203,6 +207,20 @@ class AssistantToolsTest {
     // ------------------------------------------------ salva_posto
 
     @Test
+    fun `un posto non salvato dice se e' mancata la lettura o la scrittura`() = runBlocking {
+        val sink = Sink()
+        val bridge = Bridge(here0 = 43.77 to 11.25)
+        for ((outcome, message) in listOf(
+            ActionOutcome.READ_FAILED to SaveText.READ_FAILED,
+            ActionOutcome.WRITE_FAILED to SaveText.WRITE_FAILED,
+        )) {
+            sink.outcome = outcome
+            val out = SavePlaceTool().answer(args("nome" to "Casa"), ctx(bridge, sink))
+            assertEquals("${SaveText.TITLE}. $message", out)
+        }
+    }
+
+    @Test
     fun `salva questo posto senza dove usa la posizione`() = runBlocking {
         val sink = Sink()
         val bridge = Bridge(here0 = 43.77 to 11.25)
@@ -246,6 +264,18 @@ class AssistantToolsTest {
         val a = sink.actions.single() as AssistantAction.SavePlace
         assertEquals("Careggi", a.point.name)
         assertEquals("Casa", a.replaces)
+    }
+
+    @Test
+    fun `una Casa che sta solo nell'Account Pampa non viene spostata, e la scheda non lo dice`() = runBlocking {
+        val sink = Sink()
+        val bridge = Bridge(
+            here0 = 43.0 to 11.0,
+            stops = listOf(careggi()),
+            saved = listOf(NamedPoint("Casa", "Da Account Pampa", 43.1, 11.1)),
+        )
+        SavePlaceTool().answer(args("nome" to "casa", "dove" to "Careggi"), ctx(bridge, sink))
+        assertNull((sink.actions.single() as AssistantAction.SavePlace).replaces)
     }
 
     @Test

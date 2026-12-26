@@ -48,10 +48,11 @@ class StartNavigationTool : TransitTool {
     override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
         val q = args.str("a") ?: return "errore: manca la destinazione"
         val t = Resolve.target(ctx, q) ?: return Resolve.notFound(ctx, "non trovo \"$q\"")
-        return outcomeText(
-            ctx.actions.perform(AssistantAction.StartNavigation(t.point)),
-            "navigazione avviata verso ${t.point.name}",
-        )
+        val outcome = ctx.actions.perform(AssistantAction.StartNavigation(t.point))
+        if (outcome == ActionOutcome.NO_ITINERARY) {
+            Resolve.journeyWarning(ctx, null, null)?.let { return "non fatto: ${it.message}" }
+        }
+        return outcomeText(outcome, "navigazione avviata verso ${t.point.name}")
     }
 }
 
@@ -86,9 +87,10 @@ class SavePlaceTool : TransitTool {
             (Resolve.target(ctx, q) ?: return Resolve.notFound(ctx, "non trovo \"$q\"")).point
         }
         // Un'etichetta esiste una volta sola: salvarla di nuovo sposta quella che c'e', e la
-        // scheda di conferma lo deve dire.
-        val replaces = ctx.transit.savedPlaces()
-            .firstOrNull { it.name.equals(label, ignoreCase = true) }?.name
+        // scheda di conferma lo deve dire. Solo fra quelle salvate qui: un luogo dell'Account
+        // Pampa con lo stesso nome non si tocca.
+        val replaces = ctx.transit.savedPlacesWithId()
+            .firstOrNull { it.label.equals(label, ignoreCase = true) }?.label
         return outcomeText(
             ctx.actions.perform(AssistantAction.SavePlace(label, point, replaces)),
             "salvato come \"$label\"",

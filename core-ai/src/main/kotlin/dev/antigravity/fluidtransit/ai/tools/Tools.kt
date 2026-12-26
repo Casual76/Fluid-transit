@@ -6,6 +6,7 @@ import dev.antigravity.fluidengine.ai.tools.Schema
 import dev.antigravity.fluidengine.ai.tools.ToolOutput
 import dev.antigravity.fluidtransit.routing.BundleReader
 import dev.antigravity.fluidtransit.routing.DelayModel
+import dev.antigravity.fluidtransit.routing.LiveTimes
 import dev.antigravity.fluidtransit.routing.PlacesSearch
 import dev.antigravity.fluidtransit.routing.Raptor
 import java.time.ZoneId
@@ -138,6 +139,9 @@ interface TransitBridge {
     val places: PlacesSearch?
     val delays: DelayModel?
 
+    /** Per sapere se la corsa del tabellone ferma anche dove si vuole scendere. */
+    fun live(reader: BundleReader): LiveTimes? = null
+
     /**
      * Le prossime partenze da una fermata.
      *
@@ -240,10 +244,16 @@ interface TransitBridge {
     fun realtimeStatus(): String = "sconosciuto"
 
     /** Lo stato dei dati offline (l'orario scaricato): pronto, in scaricamento, mancante. */
-    fun dataStatus(): String = "sconosciuto"
+    fun dataStatus(nowEpoch: Long): String = "sconosciuto"
 
     /** Riscarica l'orario offline; torna come e' andata, in parole. */
-    suspend fun refreshData(): String = "non disponibile"
+    suspend fun refreshData(nowEpoch: Long): String = "non disponibile"
+
+    // Dopo la ricerca per nome o id un elenco parziale permette di trovare
+    // una voce, ma non di dire che una voce assente non esiste.
+    val savedPlacesReadable: Boolean get() = true
+    val routinesReadable: Boolean get() = true
+    val favoritesReadable: Boolean get() = true
 
     /** Le routine dell'utente, con l'id per cambiarle. */
     fun routines(): List<RoutineInfo> = emptyList()

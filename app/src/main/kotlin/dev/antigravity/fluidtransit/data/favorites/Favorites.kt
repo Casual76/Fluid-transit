@@ -1,7 +1,7 @@
 package dev.antigravity.fluidtransit.data.favorites
 
 import android.content.Context
-import dev.antigravity.fluidtransit.data.store.Durable
+import dev.antigravity.fluidtransit.data.store.JsonArchive
 import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
@@ -16,7 +16,7 @@ import org.json.JSONObject
  * JSON su file come gli altri archivi utente; [version] scatta a ogni
  * modifica cosi' la UI si ricompone senza rileggere il disco a ogni frame.
  */
-class Favorites(private val file: File) {
+class Favorites(file: File) {
 
     /**
      * Il costruttore di tutti i giorni.
@@ -65,11 +65,12 @@ class Favorites(private val file: File) {
 
     @Synchronized
     fun toggleStop(idHashHex: String, name: String) {
-        val (s, r) = load()
+        val before = readFromDisk() ?: return
+        val (s, r) = before.value
         val without = s.filter { it.idHashHex != idHashHex }
         val adding = without.size == s.size
         val stop = Stop(idHashHex, name)
-        if (write(if (adding) s + stop else without, r)) {
+        if (write(before, if (adding) s + stop else without, r)) {
             onMutation?.invoke(if (adding) Mutation.StopAdded(stop) else Mutation.StopRemoved(idHashHex))
         }
     }
@@ -80,22 +81,24 @@ class Favorites(private val file: File) {
      */
     @Synchronized
     fun addStop(stop: Stop, index: Int = Int.MAX_VALUE) {
-        val (s, r) = load()
+        val before = readFromDisk() ?: return
+        val (s, r) = before.value
         if (s.any { it.idHashHex == stop.idHashHex }) return
         val at = index.coerceIn(0, s.size)
         val updated = s.toMutableList().apply { add(at, stop) }
-        if (write(updated, r)) {
+        if (write(before, updated, r)) {
             onMutation?.invoke(Mutation.StopAdded(stop))
         }
     }
 
     @Synchronized
     fun toggleRoute(idHashHex: String, shortName: String, colorRgb: Int) {
-        val (s, r) = load()
+        val before = readFromDisk() ?: return
+        val (s, r) = before.value
         val without = r.filter { it.idHashHex != idHashHex }
         val adding = without.size == r.size
         val route = Route(idHashHex, shortName, colorRgb)
-        if (write(s, if (adding) r + route else without)) {
+        if (write(before, s, if (adding) r + route else without)) {
             onMutation?.invoke(if (adding) Mutation.RouteAdded(route) else Mutation.RouteRemoved(idHashHex))
         }
     }
@@ -106,11 +109,12 @@ class Favorites(private val file: File) {
      */
     @Synchronized
     fun addRoute(route: Route, index: Int = Int.MAX_VALUE) {
-        val (s, r) = load()
+        val before = readFromDisk() ?: return
+        val (s, r) = before.value
         if (r.any { it.idHashHex == route.idHashHex }) return
         val at = index.coerceIn(0, r.size)
         val updated = r.toMutableList().apply { add(at, route) }
-        if (write(s, updated)) {
+        if (write(before, s, updated)) {
             onMutation?.invoke(Mutation.RouteAdded(route))
         }
     }
@@ -121,42 +125,44 @@ class Favorites(private val file: File) {
      * pulire le copie locali su uscita da remoto `onWiped`). Falso se non si e' salvato.
      */
     @Synchronized
-    fun replaceAll(stops: List<Stop>, routes: List<Route>): Boolean = write(stops, routes)
+    fun replaceAll(stops: List<Stop>, routes: List<Route>): Boolean {
+        val before = readFromDisk() ?: return false
+        return write(before, stops, routes)
+    }
 
     @Synchronized
-    fun clear(): Boolean = write(emptyList(), emptyList())
+    fun clear(): Boolean = replaceAll(emptyList(), emptyList()) && archive.removeCopies()
 
     /**
      * Come [clear], ma se il disco e' pieno e il file vuoto non si scrive toglie il file: cancellare
      * riesce anche li'. Per l'uscita da remoto, che non ha un secondo tentativo.
      */
     @Synchronized
-    fun wipe(): Boolean = clear() || (file.delete() || !file.exists()).also { cache = null; version.value++ }
+    fun wipe(): Boolean = clear() || archive.wipe().also { cache = null; version.value++ }
+
+    private val archive = JsonArchive(file, emptyList<Stop>() to emptyList<Route>()) { json ->
+        val o = JSONObject(json)
+        val stops = rows(o.optJSONArray("stops")) { e ->
+            Stop(e.requiredString("h"), e.optString("n"))
+        }
+        val routes = rows(o.optJSONArray("routes")) { e ->
+            Route(e.requiredString("h"), e.optString("n"), e.optInt("c"))
+        }
+        stops to routes
+    }
+
+    val readable: Boolean get() = archive.readable
 
     private fun load(): Pair<List<Stop>, List<Route>> =
         cache ?: synchronized(this) {
-            cache ?: readFromDisk().also { cache = it }
+            cache ?: readFromDisk()?.value ?: archive.empty
         }
 
-    private fun readFromDisk(): Pair<List<Stop>, List<Route>> = runCatching {
-        if (!file.isFile) return emptyList<Stop>() to emptyList()
-        val o = JSONObject(file.readText())
-        val stops = o.optJSONArray("stops")?.let { a ->
-            (0 until a.length()).map { i ->
-                val e = a.getJSONObject(i)
-                Stop(e.getString("h"), e.optString("n"))
-            }
-        }.orEmpty()
-        val routes = o.optJSONArray("routes")?.let { a ->
-            (0 until a.length()).map { i ->
-                val e = a.getJSONObject(i)
-                Route(e.getString("h"), e.optString("n"), e.optInt("c"))
-            }
-        }.orEmpty()
-        stops to routes
-    }.getOrElse { emptyList<Stop>() to emptyList() }
+    // La copia serve alla UI. Prima di scrivere si controlla sempre il file
+    // che si sta per sostituire, anche se la UI l'aveva gia' letto.
+    private fun readFromDisk() = archive.read().also { cache = it?.value }
 
-    private fun write(stops: List<Stop>, routes: List<Route>): Boolean {
+    private fun write(before: JsonArchive.Read<*>, stops: List<Stop>, routes: List<Route>): Boolean {
         val scritto = runCatching {
             val o = JSONObject()
             o.put("stops", JSONArray().apply {
@@ -167,7 +173,7 @@ class Favorites(private val file: File) {
                     put(JSONObject().put("h", it.idHashHex).put("n", it.shortName).put("c", it.colorRgb))
                 }
             })
-            Durable.write(file, o.toString())
+            archive.write(before, o.toString())
         }.getOrDefault(false)
         // Se non si e' scritto niente, la copia in memoria non deve dire il
         // contrario: la stella tornerebbe indietro al riavvio, e nel

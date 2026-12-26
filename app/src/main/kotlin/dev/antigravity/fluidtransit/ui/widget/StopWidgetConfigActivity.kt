@@ -19,10 +19,40 @@ import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidtransit.FluidTransitApp
+import dev.antigravity.fluidtransit.data.favorites.Favorites
+import dev.antigravity.fluidtransit.routing.BundleReader
+import dev.antigravity.fluidtransit.routing.Words
 import dev.antigravity.fluidtransit.ui.theme.FluidTransitTheme
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.remember
 import androidx.glance.appwidget.updateAll
+
+internal class WidgetStopChoice(val stop: Favorites.Stop, val title: String, val subtitle: String)
+
+internal fun widgetStopChoices(stops: List<Favorites.Stop>, reader: BundleReader?): List<WidgetStopChoice> {
+    // Si confrontano i nomi mostrati: quelli salvati con la stella
+    // potrebbero essere diversi da quelli degli orari di oggi.
+    val resolved = stops.map { stop ->
+        val index = stop.idHashHex.toULongOrNull(16)?.toLong()?.let { reader?.findStopByIdHash(it) } ?: -1
+        val title = if (index >= 0) reader?.stopName(index) else null
+        index to (title?.takeIf { it.isNotEmpty() } ?: stop.name)
+    }
+    val counts = resolved.groupingBy { it.second.trim().lowercase() }.eachCount()
+    return resolved.mapIndexed { i, (index, title) ->
+        val duplicate = counts.getValue(title.trim().lowercase()) > 1
+        val lines = if (duplicate && reader != null && index >= 0) {
+            Words.linesAtStop(
+                reader.patternsAtStop(index).map { pattern ->
+                    val route = reader.patternRoute(pattern)
+                    if (route < 0) "" else reader.routeShortName(route).ifEmpty { reader.routeLongName(route) }
+                },
+            )
+        } else {
+            null
+        }
+        WidgetStopChoice(stops[i], title, lines ?: "Le prossime partenze sulla home")
+    }
+}
 
 /**
  * La configurazione del widget fermata: scegli una delle tue fermate
@@ -63,13 +93,7 @@ class StopWidgetConfigActivity : ComponentActivity() {
                     bundle
                         as? dev.antigravity.fluidtransit.data.bundle.BundleManager.BundleState.Ready
                     )?.reader
-                fun nomeDi(stop: dev.antigravity.fluidtransit.data.favorites.Favorites.Stop): String =
-                    reader?.let { r ->
-                        stop.idHashHex.toULongOrNull(16)?.toLong()
-                            ?.let { r.findStopByIdHash(it) }
-                            ?.takeIf { it >= 0 }
-                            ?.let { r.stopName(it) }
-                    }?.ifEmpty { null } ?: stop.name
+                val choices = remember(stops, reader) { widgetStopChoices(stops, reader) }
                 val ambient = remember { FluidAmbient(tone = FluidHeroTone.Primary) }
                 FluidScreen(title = "Quale fermata?", ambient = ambient) {
                     if (stops.isEmpty()) {
@@ -95,11 +119,11 @@ class StopWidgetConfigActivity : ComponentActivity() {
                     } else {
                         item {
                             FluidListGroup(glass = true) {
-                                for (stop in stops) {
+                                for (choice in choices) {
                                     FluidListRow(
-                                        title = nomeDi(stop),
-                                        subtitle = "Le prossime partenze sulla home",
-                                        onClick = { pick(appWidgetId, stop, nomeDi(stop)) },
+                                        title = choice.title,
+                                        subtitle = choice.subtitle,
+                                        onClick = { pick(appWidgetId, choice.stop, choice.title) },
                                     )
                                 }
                             }
@@ -130,7 +154,7 @@ class StopWidgetConfigActivity : ComponentActivity() {
 
     private fun pick(
         appWidgetId: Int,
-        stop: dev.antigravity.fluidtransit.data.favorites.Favorites.Stop,
+        stop: Favorites.Stop,
         nome: String,
     ) {
         lifecycleScope.launch {

@@ -39,6 +39,16 @@ object Words {
     fun count(n: Int, one: String, many: String): String =
         if (n == 1) "$n $one" else "$n $many"
 
+    /** La stessa linea puo' passare dalla fermata con piu' percorsi. */
+    fun linesAtStop(names: List<String>): String? {
+        val lines = names.filter { it.isNotBlank() }.distinct()
+        return when (lines.size) {
+            0 -> null
+            1 -> "Linea ${lines.single()}"
+            else -> "Linee ${lines.dropLast(1).joinToString(", ")} e ${lines.last()}"
+        }
+    }
+
     /**
      * Una distanza come la direbbe una persona: "350 m", "2,4 km".
      *

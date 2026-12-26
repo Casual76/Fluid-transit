@@ -6,7 +6,6 @@ import dev.antigravity.fluidengine.ai.tools.Args.str
 import dev.antigravity.fluidengine.ai.tools.Schema
 import dev.antigravity.fluidengine.ai.tools.ToolText
 import dev.antigravity.fluidtransit.routing.BundleReader
-import dev.antigravity.fluidtransit.routing.Ftb
 import dev.antigravity.fluidtransit.routing.DepartureText
 import dev.antigravity.fluidtransit.routing.Times
 import dev.antigravity.fluidtransit.routing.WhenText
@@ -158,8 +157,7 @@ class StopDayScheduleTool : TransitTool {
       args.str("alle"),
       DayWindow.serviceDayEndMinutes(reader.maxTripEndSeconds),
     ) ?: return "errore: fascia oraria non capita (es. dalle 07:00 alle 09:00, anche oltre mezzanotte: dalle 23:00 alle 02:00)"
-    val dayStart = Ftb.serviceDayStart(date, ctx.zone)
-    val start = dayStart.plusSeconds(window.fromMinutes * 60L)
+    val interval = window.on(date, ctx.zone)
     val lineFilter = args.str("linea")?.let { q -> ctx.transit.findRoutes(q, 1).firstOrNull()?.routeIndex }
     // Senza tetto: `corse` deve essere il totale vero, e "prima" e "ultima" quelle vere. Con
     // `limit = 60` il numero si fermava a sessanta e l'ultimo bus della giornata non c'era.
@@ -170,7 +168,7 @@ class StopDayScheduleTool : TransitTool {
     // cadono dopo la mezzanotte di quel giorno. Con un "alle" esplicito oltre la mezzanotte, il
     // giorno dopo e' quello che si e' chiesto e resta.
     val mezzanotteDopo = date.plusDays(1).atStartOfDay(ctx.zone).toInstant()
-    val soloIlGiorno = args.str("alle") == null
+    val soloIlGiorno = window.throughLastTrip
     // Tutte le banchine della fermata, come fa il tabellone: da un palo solo "il primo bus di
     // domani" e "l'ultimo" erano quelli di una direzione. La regola e' quella di
     // `Departures.oneRowPerBus`: di ogni corsa si tiene il palo preferito (il trovato per
@@ -179,7 +177,7 @@ class StopDayScheduleTool : TransitTool {
     // piu' tardi "l'ultimo bus di stasera" era sbagliato.
     val poli = (listOf(stop) + ctx.transit.siblings(stop).filter { it != stop }).distinct()
     val daiPoli = poli.map { palo ->
-      reader.nextDepartures(palo, start, limit = Int.MAX_VALUE, horizonSeconds = window.horizonSeconds, zone = ctx.zone)
+      reader.nextDepartures(palo, interval.start, limit = Int.MAX_VALUE, horizonSeconds = interval.horizonSeconds, zone = ctx.zone)
     }
     val departures = onePolePerTrip(daiPoli)
       .sortedBy { it.instant }

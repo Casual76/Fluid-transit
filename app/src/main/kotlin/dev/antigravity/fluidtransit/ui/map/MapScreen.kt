@@ -80,6 +80,8 @@ import dev.antigravity.fluidengine.ui.fluid.glassBackdropSource
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidSweepController
 import dev.antigravity.fluidtransit.FluidTransitApp
 import dev.antigravity.fluidtransit.data.account.mergePlacesWithShared
+import dev.antigravity.fluidtransit.data.routines.saveAndSchedule
+import dev.antigravity.fluidtransit.ui.common.savedOrWarn
 import dev.antigravity.fluidtransit.ui.assistant.WhatAriaSeesDialog
 import dev.antigravity.fluidtransit.ui.assistant.ariaSuggestionsFor
 import dev.antigravity.fluidtransit.ui.assistant.buildTransitAriaPage
@@ -2655,12 +2657,11 @@ fun MapScreen(
             onOpenTimeDialog = { showTimeDialog = true },
             onStartNav = ::avviaNavigazione,
             onCreateRoutine = { routine, summary ->
-                app.routines.add(routine)
-                dev.antigravity.fluidtransit.data.routines.RoutineScheduler
-                    .scheduleNextCompute(context, routine)
-                chiediNotifiche(NotifMotivo.ROUTINE)
-                confirmationTitle = "Routine creata"
-                confirmationSubtitle = summary
+                app.routines.saveAndSchedule(context, routine).savedOrWarn(scope, notifications) {
+                    chiediNotifiche(NotifMotivo.ROUTINE)
+                    confirmationTitle = "Routine creata"
+                    confirmationSubtitle = summary
+                }
             },
             onWhyTap = { r, rect ->
                 whyRow = r

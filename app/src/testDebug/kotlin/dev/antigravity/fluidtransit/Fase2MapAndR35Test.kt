@@ -1,6 +1,7 @@
 package dev.antigravity.fluidtransit
 
 import android.app.Application
+import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,6 +12,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -26,6 +28,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.foundation.ThemeMode
 import dev.antigravity.fluidengine.map.FluidGeoPoint
@@ -50,7 +53,10 @@ import dev.antigravity.fluidengine.ui.fluid.rememberGlassBackdrop
 import dev.antigravity.fluidtransit.data.nav.NavPlan
 import dev.antigravity.fluidtransit.data.nav.NavigationHolder
 import dev.antigravity.fluidtransit.data.nav.TravelMode
+import dev.antigravity.fluidtransit.data.routines.Routines
+import dev.antigravity.fluidtransit.data.routines.saveAndSchedule
 import dev.antigravity.fluidtransit.routing.Raptor
+import dev.antigravity.fluidtransit.ui.common.savedOrWarn
 import dev.antigravity.fluidtransit.ui.map.BottomGlassPanel
 import dev.antigravity.fluidtransit.ui.map.CategoryChipsRow
 import dev.antigravity.fluidtransit.ui.map.CategoryFilter
@@ -67,6 +73,7 @@ import dev.antigravity.fluidtransit.ui.map.UiJourney
 import dev.antigravity.fluidtransit.ui.map.UpdateCapsule
 import dev.antigravity.fluidtransit.ui.settings.TransitLicenses
 import dev.antigravity.fluidtransit.ui.theme.FluidTransitTheme
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -203,7 +210,10 @@ class Fase2MapAndR35Test {
                         backdrop = backdrop,
                         onDismiss = {},
                         onGo = {},
-                        onSave = { savedLabel = it },
+                        onSave = {
+                            savedLabel = it
+                            true
+                        },
                     )
                 }
             }
@@ -228,23 +238,64 @@ class Fase2MapAndR35Test {
         assertEquals("Palestra", savedLabel)
     }
 
+    private fun viaggio() = UiJourney(
+        depTime = "07:45",
+        arrTime = "08:13",
+        durationLabel = "28 min",
+        transfers = 0,
+        walkMin = 4,
+        walkOnly = false,
+        hasLive = true,
+        pills = listOf("17" to 0xE5484D),
+        legs = emptyList(),
+        raw = Raptor.Journey(legs = emptyList(), transfers = 0, walkSeconds = 240),
+    )
+
+    @Test
+    fun `una scrittura fallita non conferma non arma la sveglia e lascia il modulo compilato`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val file = File(context.filesDir, "prova-routine.json")
+        // Il file puo' nascere, ma la scrittura di Durable accanto e' impossibile.
+        assertTrue(File(file.path + ".part").mkdir())
+        val store = Routines(file)
+        val prefs = context.getSharedPreferences("routine_alarms", Context.MODE_PRIVATE)
+        val id = 742L
+        var confirmed = false
+        val attempts = mutableListOf<Triple<Set<Int>, String, Int>>()
+        compose.setContent {
+            FluidTransitTheme(settings = EngineSettings(themeMode = ThemeMode.LIGHT), systemBars = false) {
+                val scope = rememberCoroutineScope()
+                Column(Modifier.fillMaxWidth()) {
+                    RoutineForm(viaggio(), rememberGlassBackdrop(), onCreateRoutine = { days, anchor, minutes ->
+                        attempts += Triple(days, anchor, minutes)
+                        val r = Routines.Routine(id, "Casa", 43.7, 11.2, 43.8, 11.3, "Casa", days, anchor, minutes, true)
+                        store.saveAndSchedule(context, r).savedOrWarn(scope, null) { confirmed = true }
+                    })
+                }
+            }
+        }
+        compose.onNodeWithText("Fanne una routine").performClick()
+        compose.onNodeWithContentDescription("lunedì").performClick()
+        compose.onNodeWithText("Parti alle 07:45").performClick()
+        compose.onNodeWithContentDescription("Crea la routine").performClick()
+        compose.waitForIdle()
+        assertFalse(confirmed)
+        assertFalse(prefs.contains(id.toString()))
+        assertFalse(file.exists())
+        compose.onNodeWithText("Routine creata", substring = true).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Crea la routine").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        assertEquals(List(2) { Triple(setOf(2, 3, 4, 5), "depart", 465) }, attempts)
+        assertTrue(confirmed)
+        assertTrue(prefs.contains(id.toString()))
+    }
+
     @Test
     fun `RoutineForm con FluidCheckbox, FluidGlassTabs e FluidInputErrorPill blocca i giorni vuoti`() {
         var createdDays: Set<Int>? = null
         var createdAnchor: String? = null
         var createdMinutes: Int? = null
-        val journey = UiJourney(
-            depTime = "07:45",
-            arrTime = "08:13",
-            durationLabel = "28 min",
-            transfers = 0,
-            walkMin = 4,
-            walkOnly = false,
-            hasLive = true,
-            pills = listOf("17" to 0xE5484D),
-            legs = emptyList(),
-            raw = Raptor.Journey(legs = emptyList(), transfers = 0, walkSeconds = 240),
-        )
+        val journey = viaggio()
 
         compose.setContent {
             FluidTransitTheme(settings = EngineSettings(themeMode = ThemeMode.DARK), systemBars = false) {
@@ -257,6 +308,7 @@ class Fase2MapAndR35Test {
                             createdDays = days
                             createdAnchor = anchor
                             createdMinutes = minutes
+                            true
                         },
                     )
                 }

@@ -47,6 +47,7 @@ import dev.antigravity.fluidtransit.routing.DaysText
 import dev.antigravity.fluidtransit.routing.NextDeparture
 import dev.antigravity.fluidtransit.routing.Times
 import dev.antigravity.fluidtransit.ui.common.WhyThisNumberPortal
+import dev.antigravity.fluidtransit.ui.common.savedOrWarn
 import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -107,7 +108,7 @@ internal fun MapBottomPanels(
     onUseLocation: () -> Unit,
     onOpenTimeDialog: () -> Unit,
     onStartNav: (NavPlan) -> Unit,
-    onCreateRoutine: (Routines.Routine, String) -> Unit,
+    onCreateRoutine: (Routines.Routine, String) -> Boolean,
     onWhyTap: (NextDeparture, Rect?) -> Unit,
     onDismissWhy: () -> Unit,
     onOpenAlerts: () -> Unit,
@@ -285,6 +286,7 @@ internal fun MapBottomPanels(
                                 isFavorite = isFav,
                                 onToggleFavorite = {
                                     app.favorites.toggleStop(state.tap.idHashHex, state.tap.name)
+                                        .savedOrWarn(scope, notifications)
                                 },
                                 onFlyToBus = { tripIdx ->
                                     val meta = resolved?.vehicleByTrip?.get(tripIdx)
@@ -345,7 +347,7 @@ internal fun MapBottomPanels(
                                     onToggleFavorite = {
                                         app.favorites.toggleRoute(
                                             routeHashHex, info.shortName, info.colorRgb,
-                                        )
+                                        ).savedOrWarn(scope, notifications)
                                     },
                                     onDismiss = onExitRouteMode,
                                     alerts = avvisiDiLinea.rows,
@@ -534,8 +536,9 @@ internal fun MapBottomPanels(
                                     controller.clearPlaceMarker()
                                     onStartFromPlace(state.ref)
                                 },
-                                onSave = { label ->
-                                    app.savedPlaces.add(label, state.ref.lat, state.ref.lon)
+                                onSave = save@{ label ->
+                                    val result = app.savedPlaces.add(label, state.ref.lat, state.ref.lon)
+                                    if (!result.savedOrWarn(scope, notifications)) return@save false
                                     val id = app.savedPlaces.load()
                                         .firstOrNull { it.label.equals(label.trim(), true) }?.id
                                     onSetPanel(
@@ -543,11 +546,13 @@ internal fun MapBottomPanels(
                                             PlaceRef(label.trim(), state.ref.name, state.ref.lat, state.ref.lon, id),
                                         ),
                                     )
+                                    true
                                 },
                                 onRemoveSaved = state.ref.savedId?.let { id ->
                                     {
-                                        app.savedPlaces.remove(id)
-                                        onExitRouteMode()
+                                        if (app.savedPlaces.remove(id).savedOrWarn(scope, notifications)) {
+                                            onExitRouteMode()
+                                        }
                                     }
                                 },
                             )
@@ -624,7 +629,7 @@ internal fun MapBottomPanels(
                                                 (if (anchor == "arrive") "entro le " else "parti alle ") +
                                                 Times.clockOfDay(minutes)
                                             onCreateRoutine(routine, summary)
-                                        }
+                                        } else false
                                     }.takeIf { !partenzaDalCentro },
                                 )
                             }

@@ -73,7 +73,7 @@ fun PlacePanelContent(
     backdrop: GlassBackdropState,
     onDismiss: () -> Unit,
     onGo: () -> Unit,
-    onSave: (label: String) -> Unit,
+    onSave: (label: String) -> Boolean,
     onRemoveSaved: (() -> Unit)? = null,
     /** "Parti da qui": mette questo punto come ORIGINE del pianificatore. */
     onStartHere: (() -> Unit)? = null,
@@ -115,7 +115,7 @@ fun PlacePanelContent(
             return
         }
         blankError = false
-        onSave(trimmed)
+        if (!onSave(trimmed)) return
         saving = false
         customLabel = ""
     }

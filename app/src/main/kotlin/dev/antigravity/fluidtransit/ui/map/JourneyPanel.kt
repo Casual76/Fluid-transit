@@ -512,7 +512,7 @@ fun JourneyDetailContent(
     onDismiss: () -> Unit,
     backdrop: GlassBackdropState? = null,
     /** (giorni 1-7, "arrive"|"depart", minuti dalla mezzanotte). */
-    onCreateRoutine: ((Set<Int>, String, Int) -> Unit)? = null,
+    onCreateRoutine: ((Set<Int>, String, Int) -> Boolean)? = null,
     onStart: (() -> Unit)? = null,
     /** Gli avvisi in corso sulle linee di QUESTO viaggio, gia' filtrati. */
     alerts: List<String>? = emptyList(),
@@ -822,7 +822,7 @@ fun JourneyDetailContent(
 internal fun RoutineForm(
     j: UiJourney,
     backdrop: GlassBackdropState,
-    onCreateRoutine: (Set<Int>, String, Int) -> Unit,
+    onCreateRoutine: (Set<Int>, String, Int) -> Boolean,
     /** Il margine ai lati: zero dentro la lista, che ha gia' il suo. */
     inset: androidx.compose.ui.unit.Dp = 20.dp,
 ) {
@@ -943,8 +943,7 @@ internal fun RoutineForm(
                 // "Arriva entro" si arrotonda in su ai 5 minuti: un margine
                 // onesto, non una promessa al secondo.
                 val anchorMinutes = if (anchor == "arrive") ((minutes + 4) / 5) * 5 else minutes
-                onCreateRoutine(days, anchor, anchorMinutes)
-                created = true
+                created = onCreateRoutine(days, anchor, anchorMinutes)
             },
             modifier = Modifier
                 .fillMaxWidth()

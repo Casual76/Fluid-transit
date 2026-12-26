@@ -30,7 +30,6 @@ import dev.antigravity.fluidengine.ui.fluid.FluidColumnSection
 import dev.antigravity.fluidengine.ui.fluid.FluidColumnsDefaults
 import dev.antigravity.fluidengine.ui.fluid.FluidContextAction
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
-import dev.antigravity.fluidengine.ui.fluid.FluidNotification
 import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidNotificationHostState
@@ -51,6 +50,7 @@ import dev.antigravity.fluidtransit.data.bundle.BundleManager
 import dev.antigravity.fluidtransit.data.places.SavedPlaces
 import dev.antigravity.fluidtransit.routing.DepartureText
 import dev.antigravity.fluidtransit.ui.common.DepartureRowUi
+import dev.antigravity.fluidtransit.ui.common.offerUndo
 import dev.antigravity.fluidtransit.ui.map.MapIntent
 import dev.antigravity.fluidtransit.ui.map.RoutePill
 import dev.antigravity.fluidtransit.ui.map.routeColorToday
@@ -232,19 +232,12 @@ fun FavoritesTab(
                                                         label = "Rimuovi",
                                                         destructive = true,
                                                         onClick = {
-                                                            app.savedPlaces.remove(p.id)
-                                                            scope.launch {
-                                                                notifications?.show(
-                                                                    FluidNotification.undo(
-                                                                        title = "Posto rimosso",
-                                                                        message = p.label,
-                                                                        seconds = 5,
-                                                                        undoLabel = "Annulla",
-                                                                        group = "favorites-undo",
-                                                                        onUndo = { app.savedPlaces.restore(localEntry) },
-                                                                    ),
-                                                                )
-                                                            }
+                                                            app.savedPlaces.remove(p.id).offerUndo(
+                                                                scope, notifications,
+                                                                title = "Posto rimosso",
+                                                                message = p.label,
+                                                                group = "favorites-undo",
+                                                            ) { app.savedPlaces.restore(localEntry) }
                                                         },
                                                     ),
                                                 )
@@ -335,19 +328,12 @@ fun FavoritesTab(
                                                     label = "Togli dai preferiti",
                                                     destructive = true,
                                                     onClick = {
-                                                        app.favorites.toggleStop(s.idHashHex, s.name)
-                                                        scope.launch {
-                                                            notifications?.show(
-                                                                FluidNotification.undo(
-                                                                    title = "Fermata rimossa",
-                                                                    message = stopTitle,
-                                                                    seconds = 5,
-                                                                    undoLabel = "Annulla",
-                                                                    group = "favorites-undo",
-                                                                    onUndo = { app.favorites.addStop(s, index = stopPos) },
-                                                                ),
-                                                            )
-                                                        }
+                                                        app.favorites.removeStop(s.idHashHex).offerUndo(
+                                                            scope, notifications,
+                                                            title = "Fermata rimossa",
+                                                            message = stopTitle,
+                                                            group = "favorites-undo",
+                                                        ) { app.favorites.addStop(s, index = stopPos) }
                                                     },
                                                 ),
                                             )
@@ -444,19 +430,12 @@ fun FavoritesTab(
                                                     label = "Togli dai preferiti",
                                                     destructive = true,
                                                     onClick = {
-                                                        app.favorites.toggleRoute(r.idHashHex, r.shortName, r.colorRgb)
-                                                        scope.launch {
-                                                            notifications?.show(
-                                                                FluidNotification.undo(
-                                                                    title = "Linea rimossa",
-                                                                    message = routeTitle,
-                                                                    seconds = 5,
-                                                                    undoLabel = "Annulla",
-                                                                    group = "favorites-undo",
-                                                                    onUndo = { app.favorites.addRoute(r, index = routePos) },
-                                                                ),
-                                                            )
-                                                        }
+                                                        app.favorites.removeRoute(r.idHashHex).offerUndo(
+                                                            scope, notifications,
+                                                            title = "Linea rimossa",
+                                                            message = routeTitle,
+                                                            group = "favorites-undo",
+                                                        ) { app.favorites.addRoute(r, index = routePos) }
                                                     },
                                                 ),
                                             )

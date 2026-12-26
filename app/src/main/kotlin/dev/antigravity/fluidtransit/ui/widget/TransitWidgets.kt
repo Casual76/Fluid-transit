@@ -60,6 +60,7 @@ import dev.antigravity.fluidtransit.FluidTransitApp
 import dev.antigravity.fluidtransit.MainActivity
 import dev.antigravity.fluidtransit.widgetAppearanceKey
 import dev.antigravity.fluidtransit.data.bundle.BundleManager
+import dev.antigravity.fluidtransit.routing.BundleReader
 import dev.antigravity.fluidtransit.routing.Certainty
 import dev.antigravity.fluidtransit.routing.DelayModel
 import dev.antigravity.fluidtransit.routing.DepartureBoard
@@ -500,6 +501,31 @@ private fun EtichettaOraDisegno(testo: String, palette: EngineWidgetPalette) {
  */
 private class Caricato(val hash: String?, val esito: StopBoard)
 
+// Il giro di rete puo' durare piu' dello scambio. Si risolve l'hash
+// dopo averlo finito e si ripete solo la lettura locale, una volta.
+internal suspend fun widgetBoard(
+    hash: Long,
+    current: () -> BundleReader?,
+    snapshot: suspend (BundleReader, Int) -> DepartureBoard,
+): StopBoard {
+    var reader = current() ?: return StopBoard.NoTimetable
+    repeat(2) {
+        val stop = reader.findStopByIdHash(hash)
+        val result = if (stop < 0) {
+            StopBoard.UnknownStop
+        } else {
+            val board = snapshot(reader, stop)
+            StopBoard.Ready(board, board.rows.map {
+                Deeplink.route(java.lang.Long.toHexString(reader.routeIdHash(it.routeIndex)))
+            })
+        }
+        val latest = current() ?: return StopBoard.NoTimetable
+        if (reader.buildId == latest.buildId) return result
+        reader = latest
+    }
+    return StopBoard.NoTimetable
+}
+
 class StopWidget : GlanceAppWidget() {
 
     override val sizeMode: SizeMode = SizeMode.Exact
@@ -629,12 +655,10 @@ class StopWidget : GlanceAppWidget() {
      */
     private suspend fun loadBoard(app: FluidTransitApp, stopHashHex: String?): StopBoard {
         if (stopHashHex == null) return StopBoard.NoStop
-        val ready = withTimeoutOrNull(BUNDLE_WAIT_MS) {
+        withTimeoutOrNull(BUNDLE_WAIT_MS) {
             app.bundleManager.state.filterIsInstance<BundleManager.BundleState.Ready>().first()
         } ?: return StopBoard.NoTimetable
         val hash = stopHashHex.toULongOrNull(16)?.toLong() ?: return StopBoard.UnknownStop
-        val stop = ready.reader.findStopByIdHash(hash)
-        if (stop < 0) return StopBoard.UnknownStop
 
         // I ritardi, che il widget prima non guardava affatto: mostrava gli
         // orari di tabella come se fossero certi, e per mezz'ora di fila.
@@ -684,13 +708,11 @@ class StopWidget : GlanceAppWidget() {
             }
         }
         withTimeoutOrNull(COLLECTORS_WAIT_MS) { app.stopGroups.first { it != null } }
-        val board = app.departureBoards.snapshot(listOf(stop), limit = 5)
-        return StopBoard.Ready(
-            board = board,
-            lineLinks = board.rows.map {
-                Deeplink.route(java.lang.Long.toHexString(ready.reader.routeIdHash(it.routeIndex)))
-            },
-        )
+        return widgetBoard(hash, current = {
+            (app.bundleManager.state.value as? BundleManager.BundleState.Ready)?.reader
+        }) { reader, stop ->
+            app.departureBoards.snapshot(listOf(stop), limit = 5, reader = reader)
+        }
     }
 
     private companion object {

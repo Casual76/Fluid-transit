@@ -129,8 +129,7 @@ object WidgetRefresher {
      * fino a mezz'ora prima del prossimo passaggio.
      */
     private suspend fun nextWakeMinutes(app: FluidTransitApp): Long {
-        val reader = (app.bundleManager.state.value as? BundleManager.BundleState.Ready)?.reader
-            ?: return COLD_MINUTES
+        if (app.bundleManager.state.value !is BundleManager.BundleState.Ready) return COLD_MINUTES
         val manager = GlanceAppWidgetManager(app)
         val ids = manager.getGlanceIds(StopWidget::class.java)
         if (ids.isEmpty()) return COLD_MINUTES
@@ -143,8 +142,6 @@ object WidgetRefresher {
             }.getOrNull() ?: continue
             val hashHex = prefs[KEY_STOP_HASH] ?: continue
             val hash = hashHex.toULongOrNull(16)?.toLong() ?: continue
-            val stop = reader.findStopByIdHash(hash)
-            if (stop < 0) continue
             // Il tabellone che il widget disegna, non una sua parte.
             //
             // Prima si chiedeva il prossimo passaggio alla SOLA banchina
@@ -156,10 +153,12 @@ object WidgetRefresher {
             // il disegno usera', la sveglia e le righe non possono litigare,
             // e i minuti contano col ritardo dal vivo gia' applicato.
             val prossima = runCatching {
-                app.departureBoards
-                    .snapshot(listOf(stop), limit = 3, horizonSeconds = 3 * 3600)
-                    .rows
-                    .firstOrNull { !it.canceled && !it.skipped }
+                val result = widgetBoard(hash, current = {
+                    (app.bundleManager.state.value as? BundleManager.BundleState.Ready)?.reader
+                }) { reader, stop ->
+                    app.departureBoards.snapshot(listOf(stop), limit = 3, horizonSeconds = 3 * 3600, reader = reader)
+                }
+                (result as? StopBoard.Ready)?.board?.rows?.firstOrNull { !it.canceled && !it.skipped }
             }.getOrNull() ?: continue
             val fra = prossima.effectiveEpoch - now.epochSecond
             soonest = minOf(soonest ?: fra, fra)

@@ -101,8 +101,9 @@ class DepartureBoards(private val app: FluidTransitApp) {
         stops: List<Int>,
         limit: Int = 10,
         horizonSeconds: Int = DEFAULT_HORIZON,
+        reader: BundleReader? = readerOrNull(),
     ): DepartureBoard = withContext(Dispatchers.Default) {
-        compute(Key(stops, limit, horizonSeconds), Instant.now())
+        compute(Key(stops, limit, horizonSeconds), Instant.now(), reader)
     }
 
     // --------------------------------------------------------------- interni
@@ -162,12 +163,12 @@ class DepartureBoards(private val app: FluidTransitApp) {
             )
     }
 
-    private fun compute(key: Key, now: Instant): DepartureBoard {
+    private fun compute(key: Key, now: Instant, reader: BundleReader? = readerOrNull()): DepartureBoard {
         // Senza orari aperti il tabellone non e' vuoto: non e' ancora stato
         // calcolato. Resta a zero, e le schede dicono "Leggo gli orari";
         // appena il bundle arriva, `bundleManager.state` lo ricalcola.
-        val reader = readerOrNull() ?: return empty(key)
-        val live = liveTimes()
+        if (reader == null) return empty(key)
+        val live = liveTimes(reader)
         if (key.stops.size != 1) {
             return Departures.merged(reader, key.stops, now, key.limit, key.horizon, live)
         }
@@ -180,7 +181,7 @@ class DepartureBoards(private val app: FluidTransitApp) {
         // in ogni riga dice gia' quale sia quale. Prima bisognava aprirle tutte
         // e due per sapere quando passa il bus.
         val stop = key.stops[0]
-        val siblings = app.stopGroups.value?.siblings(stop)
+        val siblings = app.stopGroups.value?.takeIf { it.buildId == reader.buildId }?.siblings(stop)
         if (siblings == null || siblings.size <= 1) {
             return Departures.build(reader, stop, now, key.limit, key.horizon, live)
         }
@@ -216,9 +217,9 @@ class DepartureBoards(private val app: FluidTransitApp) {
      * fermata. Lo stesso bus, alla stessa fermata, poteva dire due numeri
      * diversi a seconda di quale scheda avevi aperto.
      */
-    fun live(): LiveTimes = liveTimes()
+    fun live(): LiveTimes = liveTimes(readerOrNull())
 
-    private fun liveTimes(): LiveTimes {
+    private fun liveTimes(reader: BundleReader?): LiveTimes {
         val base = LiveFromFeed(
             delays = app.delayModel,
             canceled = app.canceledTrips.value,
@@ -230,9 +231,9 @@ class DepartureBoards(private val app: FluidTransitApp) {
         // Lo snapshot uguale non basta: dopo lo scambio del bundle e' lo
         // stesso per un paio di minuti (i 304 non ne pubblicano uno nuovo),
         // ma gli indici di corsa dentro la risoluzione sono quelli di ieri.
-        val reader = readerOrNull()
-        if (gia != null && reader != null && gia.valeAncora(grezzo, reader.buildId)) return gia
-        return risolvi(grezzo, base)
+        if (reader == null) return base
+        if (gia != null && gia.valeAncora(grezzo, reader.buildId)) return gia
+        return risolvi(reader, grezzo, base)
     }
 
     /**
@@ -253,12 +254,12 @@ class DepartureBoards(private val app: FluidTransitApp) {
      * pubblica dove tutti lo leggono.
      */
     @Synchronized
-    private fun risolvi(grezzo: RtPredictionSet, base: LiveTimes): LiveTimes =
+    private fun risolvi(reader: BundleReader, grezzo: RtPredictionSet, base: LiveTimes): LiveTimes =
         // Sotto lo stesso lucchetto dello scambio del bundle: le cancellate e
         // i mezzi vivi si leggono qui dentro, non prima, e lo scambio non
         // puo' svuotare tutto a meta' mentre si risolve col lettore di ieri.
         synchronized(app.risoluzioneLock) {
-            val reader = readerOrNull() ?: return@synchronized base
+            if (!app.ancoraCorrente(reader)) return@synchronized base
             val gia = app.livePredictions.value
             if (gia != null && gia.valeAncora(grezzo, reader.buildId)) return@synchronized gia
             val risolte = runCatching {

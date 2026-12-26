@@ -69,6 +69,8 @@ object TestBundle {
         patternStops: List<Int> = listOf(0, 1, 2),
         feedStart: LocalDate = this.feedStart,
         inactive: Set<LocalDate> = emptySet(),
+        stopIds: List<String> = this.stopIds,
+        routeId: String = this.routeId,
     ): File {
         require(tripIds.size == dep0s.size) { "una corsa, un orario" }
         require(stopNames.size == this.stopNames.size) { "la rete ha quattro fermate" }

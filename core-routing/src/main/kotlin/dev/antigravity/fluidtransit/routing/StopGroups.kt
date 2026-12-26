@@ -27,6 +27,7 @@ package dev.antigravity.fluidtransit.routing
 class StopGroups private constructor(
     private val groupOf: IntArray,
     private val members: Array<IntArray>,
+    val buildId: Long?,
 ) {
     val size: Int get() = members.size
 
@@ -68,6 +69,7 @@ class StopGroups private constructor(
             name = reader::stopName,
             lat = reader::stopLat,
             lon = reader::stopLon,
+            buildId = reader.buildId,
         )
 
         /** La porta d'ingresso dei test, che non hanno un bundle sotto. */
@@ -76,6 +78,7 @@ class StopGroups private constructor(
             name: (Int) -> String,
             lat: (Int) -> Double,
             lon: (Int) -> Double,
+            buildId: Long? = null,
         ): StopGroups {
             val byName = HashMap<String, MutableList<Int>>()
             for (i in 0 until count) {
@@ -126,7 +129,7 @@ class StopGroups private constructor(
                     members.add(cluster.toIntArray().also { it.sort() })
                 }
             }
-            return StopGroups(groupOf, members.toTypedArray())
+            return StopGroups(groupOf, members.toTypedArray(), buildId)
         }
     }
 }

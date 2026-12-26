@@ -1,5 +1,7 @@
 package dev.antigravity.fluidtransit.ai.tools
 
+import dev.antigravity.fluidtransit.routing.Ftb
+import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -15,7 +17,23 @@ import org.junit.Test
  */
 class DayWindowTest {
 
-    // ---------------------------------------------- orari_fermata_giorno, la fascia
+    private val ordinary = LocalDate.of(2027, 1, 12)
+
+    @Test
+    fun `la fascia segue il quadrante anche nelle due notti del cambio ora`() {
+        val spring = LocalDate.of(2027, 3, 28)
+        val autumn = LocalDate.of(2027, 10, 31)
+        for ((date, hours) in listOf(spring to 2, autumn to 4)) {
+            val window = DayWindow.parse("01:15", "04:15", 1810)!!.on(date, Ftb.ROME)
+            assertEquals(date.atTime(1, 15).atZone(Ftb.ROME).toInstant(), window.start)
+            assertEquals(hours * 3600, window.horizonSeconds)
+            val overnight = DayWindow.parse("23", "28", 1810)!!.on(date.minusDays(1), Ftb.ROME)
+            assertEquals(date.atTime(4, 0).atZone(Ftb.ROME).toInstant(), overnight.end)
+            val whole = DayWindow.parse(null, null, 1810)!!.on(date, Ftb.ROME)
+            assertEquals(date.atStartOfDay(Ftb.ROME).toInstant(), whole.start)
+            assertEquals(Ftb.serviceDayStart(date).plusSeconds(1810 * 60L), whole.end)
+        }
+    }
 
     @Test
     fun `le ore si leggono come le scrive il modello`() {
@@ -37,7 +55,7 @@ class DayWindowTest {
         assertEquals(23 * 60, fascia!!.fromMinutes)
         assertEquals(26 * 60, fascia.toMinutes)
         // Prima: (2 - 23) * 60 secondi, con un minimo di 60. Ora tre ore.
-        assertEquals(3 * 3600, fascia.horizonSeconds)
+        assertEquals(3 * 3600, fascia.on(ordinary, Ftb.ROME).horizonSeconds)
     }
 
     @Test
@@ -52,7 +70,7 @@ class DayWindowTest {
         val fascia = DayWindow.parse("20:00", "10:00", 1810)!!
         assertEquals(20 * 60, fascia.fromMinutes)
         assertEquals(34 * 60, fascia.toMinutes)
-        assertEquals(14 * 3600, fascia.horizonSeconds)
+        assertEquals(14 * 3600, fascia.on(ordinary, Ftb.ROME).horizonSeconds)
     }
 
     @Test
@@ -97,7 +115,7 @@ class DayWindowTest {
         for (dalle in listOf("00:00", "12:00", "23:59", "29:59")) {
             for (alle in listOf(null, "00:00", "06:00", "12:00", "23:59", "29:59")) {
                 val fascia = DayWindow.parse(dalle, alle, 1810)!!
-                assertTrue("$dalle-$alle", fascia.horizonSeconds > 0)
+                assertTrue("$dalle-$alle", fascia.on(ordinary, Ftb.ROME).horizonSeconds > 0)
             }
         }
     }

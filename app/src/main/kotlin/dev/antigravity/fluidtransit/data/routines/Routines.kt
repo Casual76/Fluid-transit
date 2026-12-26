@@ -47,7 +47,14 @@ class Routines(file: File) {
          * zero: vedi [RoutineText].
          */
         val lastComputeEpoch: Long = 0,
+        /** Vuota anche per i file della 2.0.x, che non distinguevano gli orari incompleti. */
+        val coverageNote: String = "",
     ) {
+        // Chi ricostruisce un consiglio con i soli campi della 2.0.x
+        // conserva il testo, anche se si perde il dettaglio della data.
+        val waitingForTimetable: Boolean get() =
+            lastAdviceEpoch == 0L && (coverageNote.isNotEmpty() || lastAdviceText == RoutineText.ORARI_MANCANTI)
+
         /**
          * La stessa routine, acceso o spento. `Routine` non e' una data class
          * e chi la ricostruiva a mano campo per campo dimenticava
@@ -55,7 +62,7 @@ class Routines(file: File) {
          */
         fun withEnabled(enabled: Boolean) = Routine(
             id, label, fromLat, fromLon, toLat, toLon, toName, days, anchor,
-            anchorMinutes, enabled, lastAdviceEpoch, lastAdviceText, lastComputeEpoch,
+            anchorMinutes, enabled, lastAdviceEpoch, lastAdviceText, lastComputeEpoch, coverageNote,
         )
     }
 
@@ -86,6 +93,7 @@ class Routines(file: File) {
                 lastAdviceEpoch = o.optLong("adviceEpoch"),
                 lastAdviceText = o.optString("adviceText"),
                 lastComputeEpoch = o.optLong("computeEpoch"),
+                coverageNote = o.optString("coverageNote"),
             )
         }
     }
@@ -187,7 +195,8 @@ class Routines(file: File) {
                         .put("enabled", r.enabled)
                         .put("adviceEpoch", r.lastAdviceEpoch)
                         .put("adviceText", r.lastAdviceText)
-                        .put("computeEpoch", r.lastComputeEpoch),
+                        .put("computeEpoch", r.lastComputeEpoch)
+                        .put("coverageNote", r.coverageNote),
                 )
             }
             archive.write(before, a.toString())
@@ -232,13 +241,14 @@ class Routines(file: File) {
          * mezzanotte) passa al giorno dopo invece di lanciare un'eccezione.
          */
         /** A che punto e' una routine oggi: vedi [adviceState]. */
-        enum class AdviceState { NOT_YET, NO_BUS, GOOD, PASSED, DONE }
+        enum class AdviceState { NOT_YET, NO_BUS, NO_TIMETABLE, GOOD, PASSED, DONE }
 
         /**
          * A che punto e' la routine del giorno [day], adesso.
          *
          * - GOOD: c'e' un consiglio e la sua ora di uscita non e' passata
          *   (con la grazia di [GRAZIA_CONSIGLIO_S]);
+         * - NO_TIMETABLE: mancano orari e si aspetta il prossimo aggiornamento;
          * - NO_BUS: il calcolo di oggi c'e' stato e non ha trovato bus;
          * - PASSED: l'ora di uscire e' passata, l'ora della routine no;
          * - NOT_YET: prima dell'ora della routine, e niente ancora calcolato;
@@ -251,7 +261,9 @@ class Routines(file: File) {
                 return AdviceState.GOOD
             }
             if (nowEpoch >= anchor) return AdviceState.DONE
-            if (calcolataOggi && r.lastAdviceEpoch == 0L) return AdviceState.NO_BUS
+            if (calcolataOggi && r.lastAdviceEpoch == 0L) {
+                return if (r.waitingForTimetable) AdviceState.NO_TIMETABLE else AdviceState.NO_BUS
+            }
             if (RoutineTiming.adviceBelongsTo(r.lastAdviceEpoch, anchor)) return AdviceState.PASSED
             return AdviceState.NOT_YET
         }

@@ -137,8 +137,8 @@ class Fase5BridgeAndCardTest {
         override fun starredStops(): List<StarredStop> = starredStopsList
         override fun starredRoutes(): List<StarredRoute> = starredRoutesList
         override fun routines(): List<RoutineInfo> = routinesList
-        override fun dataStatus(): String = "Orari aggiornati, live attivo (proxy, 15 s fa)"
-        override suspend fun refreshData(): String = refreshResponse
+        override fun dataStatus(nowEpoch: Long): String = "Orari aggiornati, live attivo (proxy, 15 s fa)"
+        override suspend fun refreshData(nowEpoch: Long): String = refreshResponse
     }
 
     private fun ctx(
@@ -362,11 +362,13 @@ class Fase5BridgeAndCardTest {
         val bridgeRunning = FakeBridge(refreshResponse = "controllo avviato, ancora in corso")
         val runningOut = TransitToolBridgeSupport.execute(statusTool, args, ctx(bridgeRunning), ToolExecution("op-r2"))
         assertEquals(ToolOutcome.ACCEPTED, runningOut.result?.outcome)
+        assertEquals(bridgeRunning.refreshResponse, runningOut.text)
 
         val bridgeFailed = FakeBridge(refreshResponse = "non aggiornati: nessuna rete")
         val failedOut = TransitToolBridgeSupport.execute(statusTool, args, ctx(bridgeFailed), ToolExecution("op-r3"))
         assertEquals(ToolOutcome.ERROR, failedOut.result?.outcome)
         assertEquals("refresh_failed", failedOut.result?.error?.code)
+        assertEquals(bridgeFailed.refreshResponse, failedOut.text)
 
         // Timeout su azione mappa consegnata -> UNCERTAIN non riprovabile
         val navTool = AllTools.tools().first { it.name == "avvia_navigazione" }

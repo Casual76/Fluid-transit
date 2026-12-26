@@ -371,7 +371,9 @@ fun TodayTab(
                                 // "Poi" in maiuscolo diventa "POI", che in mezzo a
                                 // un'app di mappe si legge come l'acronimo inglese dei
                                 // punti di interesse.
-                                eyebrow = if (prossimo != null) "Dopo" else "Adesso",
+                                eyebrow = if (prossimo != null) {
+                                    DepartureText.warning(board)?.title ?: "Dopo"
+                                } else "Adesso",
                                 title = unicaFermata ?: "Dalle tue fermate",
                                 modifier = Modifier.titoloDiSezione(),
                             )
@@ -399,7 +401,7 @@ fun TodayTab(
                                     // e' il modo in cui due schermate finiscono per
                                     // spiegare la stessa cosa in due modi.
                                     val parole = DepartureText.empty(
-                                        DepartureText.trouble(board),
+                                        board,
                                         oneStop = unicaFermata != null,
                                     )
                                     FluidListRow(title = parole.title, subtitle = parole.detail)
@@ -740,7 +742,7 @@ fun TodayTab(
             } else {
                 withContext(Dispatchers.Default) {
                     dev.antigravity.fluidtransit.routing.Coverage
-                        .now(r, Instant.now(), app.departureBoards.live())
+                        .now(r, Instant.now(), app.departureBoards.live(r))
                 }
             }
         },

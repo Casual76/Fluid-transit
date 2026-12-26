@@ -79,6 +79,7 @@ internal fun MapBottomPanels(
     resolvedAtSec: Long,
     nearbyBoard: DepartureBoard,
     journeys: List<UiJourney>?,
+    journeyWarning: dev.antigravity.fluidtransit.routing.DepartureText.Empty?,
     journeysFailed: Boolean,
     journeysSearching: Boolean,
     journeyOrigin: Pair<Double, Double>?,
@@ -147,7 +148,7 @@ internal fun MapBottomPanels(
                 null
             } else {
                 withContext(Dispatchers.Default) {
-                    Coverage.now(reader, Instant.now(), app.departureBoards.live())
+                    Coverage.now(reader, Instant.now(), app.departureBoards.live(reader))
                 }
             }
         },
@@ -439,7 +440,7 @@ internal fun MapBottomPanels(
                                             ?.get(info.ref.tripIndex) ?: 0
                                         val plan = buildBusNavPlan(
                                             reader, info.ref.tripIndex, delay,
-                                            app.departureBoards.live(),
+                                            app.departureBoards.live(reader),
                                         )
                                         if (plan != null) {
                                             onStartNav(plan)
@@ -564,6 +565,7 @@ internal fun MapBottomPanels(
                             JourneysContent(
                                 toName = state.to.name,
                                 journeys = journeys,
+                                warning = journeyWarning,
                                 failed = journeysFailed,
                                 searching = journeysSearching,
                                 samePlace = journeyOrigin?.let { (lat, lon) ->

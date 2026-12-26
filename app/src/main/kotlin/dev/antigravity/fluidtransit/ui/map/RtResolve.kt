@@ -2,7 +2,9 @@ package dev.antigravity.fluidtransit.ui.map
 
 import dev.antigravity.fluidtransit.data.rt.RtDelays
 import dev.antigravity.fluidtransit.data.rt.RtVehicles
+import dev.antigravity.fluidtransit.routing.CanceledTrips
 import dev.antigravity.fluidtransit.routing.BundleReader
+import dev.antigravity.fluidtransit.routing.ServiceDays
 
 /**
  * Lo snapshot realtime risolto contro il bundle: hash → indici, indici →
@@ -15,7 +17,7 @@ class ResolvedRt(
     val busMetaByKey: Map<Int, BusMeta>,
     /** tripIndex → ritardo in secondi, dal feed trip-updates. */
     val delayByTrip: Map<Int, Int>,
-    val canceledTrips: Set<Int>,
+    val canceledTrips: CanceledTrips,
     /** tripIndex → vehKey del bus vivo che sta facendo quella corsa. */
     val vehicleByTrip: Map<Int, Int>,
     /** Percentuale di trip_id del feed riconosciuti nel bundle: diagnostica. */
@@ -198,13 +200,14 @@ fun resolveRt(reader: BundleReader, vehicles: RtVehicles, delays: RtDelays?): Re
     }
 
     val delayByTrip = HashMap<Int, Int>()
-    val canceled = HashSet<Int>()
+    val canceled = HashMap<Int, Long>()
     if (delays != null) {
         for (d in delays.byTripHash.values) {
             val tripIndex = resolveTrip(d.tripHash, d.routeHash, d.direction, d.startTimeSec)
             if (tripIndex < 0) continue
             if (d.canceled) {
-                canceled.add(tripIndex)
+                val observed = delays.feedTimestamp.takeIf { it > 0 } ?: delays.generatedAt
+                canceled[tripIndex] = ServiceDays.observedStart(reader, tripIndex, observed)
             } else if (!d.noData) {
                 delayByTrip[tripIndex] = d.delaySec
             }
@@ -215,7 +218,7 @@ fun resolveRt(reader: BundleReader, vehicles: RtVehicles, delays: RtDelays?): Re
         buses = buses,
         busMetaByKey = metaByKey,
         delayByTrip = delayByTrip,
-        canceledTrips = canceled,
+        canceledTrips = CanceledTrips(reader.buildId, canceled),
         vehicleByTrip = vehicleByTrip,
         resolvedPercent = if (withTripId > 0) resolved * 100 / withTripId else null,
         buildId = reader.buildId,

@@ -21,14 +21,16 @@ class DataStatusTool : TransitTool {
   override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
     if (args.bool("aggiorna") != true) {
       return ToolText.build {
-        line("orario offline", ctx.transit.dataStatus())
+        line("orario offline", ctx.transit.dataStatus(ctx.nowEpoch))
         line("dati dal vivo", ctx.transit.realtimeStatus())
       }
     }
     if (!ctx.actionsEnabled) return ACTIONS_OFF
     val outcome = ctx.actions.perform(AssistantAction.RefreshData)
     if (outcome != ActionOutcome.DONE) return outcomeText(outcome, "")
-    return "fatto: " + ctx.transit.refreshData()
+    // DONE conferma l'avvio del controllo. Il risultato arriva solo qui.
+    val result = ctx.transit.refreshData(ctx.nowEpoch)
+    return if (result.startsWith("aggiornati:") || result.startsWith("già aggiornati")) "fatto: $result" else result
   }
 }
 

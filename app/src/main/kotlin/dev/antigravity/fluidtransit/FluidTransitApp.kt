@@ -8,6 +8,8 @@ import dev.antigravity.fluidengine.net.EngineHttp
 import dev.antigravity.fluidengine.storage.EngineConfigCache
 import dev.antigravity.fluidengine.storage.EngineSettingsStore
 import dev.antigravity.fluidtransit.data.bundle.BundleManager
+import dev.antigravity.fluidtransit.routing.CanceledTrips
+import dev.antigravity.fluidtransit.ui.widget.WidgetRefresher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -91,10 +93,10 @@ class FluidTransitApp : Application(), dev.antigravity.fluidengine.sync.FluidSyn
     val delayModel by lazy { dev.antigravity.fluidtransit.routing.DelayModel() }
 
     /**
-     * Le corse che il feed dichiara cancellate, gia' risolte in indici del
-     * bundle. Popolato dallo stesso collettore dei ritardi.
+     * Dall'indice della corsa cancellata all'origine del giorno GTFS
+     * osservato. Popolato dallo stesso collettore dei ritardi.
      */
-    val canceledTrips = kotlinx.coroutines.flow.MutableStateFlow<Set<Int>>(emptySet())
+    val canceledTrips = kotlinx.coroutines.flow.MutableStateFlow<CanceledTrips?>(null)
 
     /**
      * Le corse per cui c'e' un mezzo vivo nel feed.
@@ -581,7 +583,7 @@ class FluidTransitApp : Application(), dev.antigravity.fluidengine.sync.FluidSyn
                     // e tornerebbe la finestra degli indici vecchi.
                     synchronized(risoluzioneLock) {
                         delayModel.clear()
-                        canceledTrips.value = emptySet()
+                        canceledTrips.value = null
                         tripsWithVehicle.value = emptySet()
                         livePredictions.value = null
                         runCatching { resolveDelays(realtime.delays.value) }
@@ -589,6 +591,12 @@ class FluidTransitApp : Application(), dev.antigravity.fluidengine.sync.FluidSyn
                         runCatching { resolvePredictions(realtime.predictions.value) }
                     }
                     liveVersion.value += 1
+                    WidgetRefresher.timetableChanged(this@FluidTransitApp)
+                    runCatching {
+                        dev.antigravity.fluidtransit.data.routines.RoutineScheduler.onNewTimetable(
+                            this@FluidTransitApp, java.time.Instant.now().epochSecond,
+                        )
+                    }
                 }
                 lastBuild = id
             }
@@ -621,6 +629,9 @@ class FluidTransitApp : Application(), dev.antigravity.fluidengine.sync.FluidSyn
                         // preparando la ricerca" per tutta la sessione.
                         if (gruppi == null) searchIndexFailed.value = true
                     }
+                }
+                if (reader != null && stopGroups.value != null && ancoraCorrente(reader)) {
+                    WidgetRefresher.groupsReady(this@FluidTransitApp, reader.buildId)
                 }
             }
         }
@@ -723,11 +734,10 @@ class FluidTransitApp : Application(), dev.antigravity.fluidengine.sync.FluidSyn
             // Senza orari o senza snapshot non si sa piu' niente di
             // cosa sia cancellato: meglio nessuna informazione che
             // una vecchia.
-            canceledTrips.value = emptySet()
+            canceledTrips.value = null
             return
         }
-        val at = snapshot.feedTimestamp.takeIf { it > 0 }
-            ?: (System.currentTimeMillis() / 1000)
+        val at = snapshot.feedTimestamp.takeIf { it > 0 } ?: snapshot.generatedAt
         for (d in snapshot.byTripHash.values) {
             if (d.canceled || d.noData) continue
             // Lo scambio del bundle non prende il lucchetto mentre pubblica
@@ -763,12 +773,14 @@ class FluidTransitApp : Application(), dev.antigravity.fluidengine.sync.FluidSyn
                         d.startTimeSec,
                     ).takeIf { it >= 0 }
             }
-            .toSet()
+            .associateWith { trip ->
+                dev.antigravity.fluidtransit.routing.ServiceDays.observedStart(reader, trip, at)
+            }
         // Se nel frattempo il bundle e' stato scambiato, questi indici sono
         // gia' vecchi: lo scambio ricostruisce per conto suo, e scrivere qui
         // li rimetterebbe sopra quelli giusti.
         if (!ancoraCorrente(reader)) return
-        canceledTrips.value = cancellate
+        canceledTrips.value = CanceledTrips(reader.buildId, cancellate)
         // Le corse di cui non si sente parlare da mezz'ora sono
         // finite: la memoria non deve crescere per sempre.
         delayModel.forgetBefore(at - 30 * 60)
@@ -794,11 +806,11 @@ class FluidTransitApp : Application(), dev.antigravity.fluidengine.sync.FluidSyn
                 set = set,
                 fallback = dev.antigravity.fluidtransit.data.departures.LiveFromFeed(
                     delays = delayModel,
-                    canceled = canceledTrips.value,
+                    buildId = reader.buildId,
+                    cancellations = { canceledTrips.value },
                     withVehicle = tripsWithVehicle.value,
                     vehiclesFeedTimestamp = realtime.vehicles.value?.feedTimestamp ?: 0L,
                 ),
-                canceledTrips = canceledTrips.value,
                 withVehicle = tripsWithVehicle.value,
             )
         }.getOrNull()
@@ -903,7 +915,7 @@ class FluidTransitApp : Application(), dev.antigravity.fluidengine.sync.FluidSyn
             delaysCount = rtStatus.delayCount,
             feedAgeSeconds = feedAge,
             predictionsActive = livePredictions.value != null,
-            canceledTripsCount = canceledTrips.value.size,
+            canceledTripsCount = ready?.let { canceledTrips.value?.forBuild(it.buildId)?.size } ?: 0,
             favoriteStopsCount = favorites.stops().size,
             favoriteRoutesCount = favorites.routes().size,
             savedPlacesCount = savedPlaces.load().size,

@@ -39,6 +39,11 @@ import dev.antigravity.fluidtransit.ui.icons.DirectionsWalk
 import dev.antigravity.fluidtransit.ui.icons.Flag
 import dev.antigravity.fluidtransit.ui.map.RoutePill
 
+// Quando la corsa si perde, il servizio conserva l'indice dell'ultima
+// tappa nota per distinguere quelle concluse. Non sta piu' guidando.
+internal fun isCurrentStep(phase: String, legIndex: Int, index: Int): Boolean =
+    phase != "lost" && phase != "arrived" && index == legIndex
+
 // In attesa "saltata" riguarda la salita. Solo a bordo il servizio
 // indica dove scendere al posto della fermata prevista dal piano.
 internal fun alightInstruction(leg: NavLeg.Ride, index: Int, state: NavState): String {
@@ -86,7 +91,7 @@ fun NavSteps(
             // una tappa, e senza questo l'elenco le riproponeva da fare.
             val passata = state.phase == "arrived" ||
                 (state.legIndex >= 0 && i < state.legIndex)
-            val corrente = !passata && i == state.legIndex
+            val corrente = isCurrentStep(state.phase, state.legIndex, i)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

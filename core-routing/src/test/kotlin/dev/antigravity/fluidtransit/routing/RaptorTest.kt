@@ -303,6 +303,30 @@ class RaptorTest {
     }
 
     @Test
+    fun `la scansione delle salite si ferma dopo il limite anche senza una corsa utile`() {
+        val day = LocalDate.of(2027, 1, 6)
+        val file = TestBundle.write(
+            tmp, feedStart = day, patternStops = listOf(0, 3), dep0s = listOf(8 * 3600, 8 * 3600 + 1),
+        )
+        BundleReader(file).use { r ->
+            val checked = mutableListOf<Int>()
+            val live = object : LiveTimes {
+                override fun at(tripIndex: Int, position: Int, stopCount: Int, nowEpoch: Long): LiveTimes.At? = null
+                override fun canceled(tripIndex: Int, dayStartEpoch: Long): Boolean {
+                    checked += tripIndex
+                    return true
+                }
+            }
+            val journeys = Raptor(r).plan(
+                nearA, Raptor.Place(r.stopLat(3), r.stopLon(3)), epochAt(day, 7, 50),
+                Raptor.Realtime(live = live), latestBoard = epochAt(day, 8, 0),
+            )
+            assertTrue(journeys.isEmpty())
+            assertEquals(listOf(0), checked)
+        }
+    }
+
+    @Test
     fun `la corsa cancellata non si sale`() {
         BundleReader(writeBundle()).use { r ->
             val raptor = Raptor(r)

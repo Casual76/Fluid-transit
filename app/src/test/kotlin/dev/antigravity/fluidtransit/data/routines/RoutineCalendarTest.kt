@@ -1,5 +1,7 @@
 package dev.antigravity.fluidtransit.data.routines
 
+import dev.antigravity.fluidtransit.data.routines.RoutineTiming.Alert
+import dev.antigravity.fluidtransit.data.routines.RoutineTiming.Notice
 import dev.antigravity.fluidtransit.data.routines.Routines.Companion.AdviceState
 import dev.antigravity.fluidtransit.routing.BundleReader
 import dev.antigravity.fluidtransit.routing.Ftb
@@ -8,6 +10,10 @@ import dev.antigravity.fluidtransit.routing.TestBundle
 import java.io.File
 import java.time.Instant
 import java.time.LocalDate
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -39,7 +45,7 @@ class RoutineCalendarTest {
         RoutineTiming.calculate(routine, day, now, reader, Raptor(reader), Raptor.Realtime.NONE)
 
     @Test
-    fun `il 13 aspetta gli orari con un solo avviso e riprende la stessa occorrenza`() {
+    fun `il 13 avvisa una volta per gli orari mancanti poi suona al primo consiglio e tace alla rifinitura`() {
         val day = LocalDate.of(2027, 1, 13)
         val now = day.atTime(7, 5).atZone(Ftb.ROME).toInstant()
         val file = File.createTempFile("routine", ".json").also { tmp.add(it) }
@@ -47,10 +53,10 @@ class RoutineCalendarTest {
         timetable(day.minusDays(1)).use { old ->
             val result = calculate(old, day, now)
             assertTrue(result.missing)
-            assertTrue(result.notifyMissing(routine, day, now.epochSecond, alreadyNotified = false))
+            assertTrue(result.notifyMissing(RoutineTiming.COMPUTE, previous = null))
             store.add(result.withoutBus(routine, now.epochSecond))
             val saved = Routines(file).list().single()
-            assertFalse(result.notifyMissing(saved, day, now.epochSecond + 60, alreadyNotified = true))
+            assertFalse(result.notifyMissing(RoutineTiming.COMPUTE, Notice.MISSING))
             assertEquals(AdviceState.NO_TIMETABLE, Routines.adviceState(saved, day, now.epochSecond))
             assertTrue(RoutineText.today(saved, day, now.epochSecond)!!.contains("12 gennaio"))
             assertTrue(RoutineText.assistant(saved, day, now.epochSecond)!!.contains("12 gennaio"))
@@ -64,6 +70,27 @@ class RoutineCalendarTest {
             val recovered = calculate(new, retry.day, Instant.ofEpochSecond(retry.atEpoch))
             assertNotNull(recovered.journey)
             assertNull(recovered.warning)
+            assertEquals(Alert.SOUND, RoutineTiming.adviceAlert(retry.phase, Notice.MISSING, onScreen = true))
+            assertEquals(Alert.SILENT, RoutineTiming.adviceAlert(RoutineTiming.REFINE, Notice.ADVICE, onScreen = true))
+            assertEquals(Alert.SKIP, RoutineTiming.adviceAlert(RoutineTiming.REFINE, Notice.ADVICE, onScreen = false))
+            assertEquals(Alert.SOUND, RoutineTiming.adviceAlert(RoutineTiming.REFINE, null, onScreen = false))
+        }
+    }
+
+    @Test
+    fun `il bus passato mentre la routine aspettava in coda non viene consigliato`() = runTest {
+        val day = LocalDate.of(2027, 1, 13)
+        var now = day.atTime(7, 55).atZone(Ftb.ROME).toInstant()
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        timetable(day.plusDays(1)).use { r ->
+            assertNotNull(calculate(r, day, now).journey)
+            val queued = async(start = CoroutineStart.UNDISPATCHED) {
+                RoutineTiming.calculateInQueue(dispatcher, { now }) { start -> calculate(r, day, start) }
+            }
+            now = day.atTime(8, 1).atZone(Ftb.ROME).toInstant()
+            val (started, result) = queued.await()
+            assertEquals(now, started)
+            assertNull(result.journey)
         }
     }
 

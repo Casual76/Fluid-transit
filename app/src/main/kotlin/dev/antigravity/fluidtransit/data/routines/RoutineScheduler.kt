@@ -12,6 +12,8 @@ import dev.antigravity.fluidengine.notify.FluidNotify
 import dev.antigravity.fluidtransit.FluidTransitApp
 import dev.antigravity.fluidtransit.data.bundle.BundleManager
 import dev.antigravity.fluidtransit.data.notify.TransitNotify
+import dev.antigravity.fluidtransit.data.routines.RoutineTiming.Alert
+import dev.antigravity.fluidtransit.data.routines.RoutineTiming.Notice
 import dev.antigravity.fluidtransit.routing.Ftb
 import dev.antigravity.fluidtransit.routing.Raptor
 import java.time.Instant
@@ -62,7 +64,7 @@ object RoutineScheduler {
         for (r in current) {
             // Col riavvio la tendina e' vuota: il "gia' avvisato" ricordato
             // sarebbe falso, e la prima rifinitura non ripubblicherebbe.
-            runCatching { alarmPrefs(context).edit().remove(notifiedKey(r.id)).apply() }
+            runCatching { alarmPrefs(context).edit().remove(notifiedKey(r.id)).remove(missingKey(r.id)).apply() }
             if (r.enabled) scheduleNextCompute(context, r) else cancel(context, r.id)
         }
     }
@@ -122,7 +124,7 @@ object RoutineScheduler {
 
     private fun knownAlarmIds(context: Context): Set<Long> = runCatching {
         alarmPrefs(context).all.keys.mapNotNull { key ->
-            key.removePrefix("notified:").toLongOrNull()
+            key.removePrefix("notified:").removePrefix("missing:").toLongOrNull()
         }.toSet()
     }.getOrDefault(emptySet())
 
@@ -180,13 +182,22 @@ object RoutineScheduler {
 
     private fun notifiedKey(id: Long) = "notified:$id"
 
-    /** L'avviso di questa occorrenza e' stato pubblicato (e da allora non riavviato il telefono)? */
-    private fun wasNotified(context: Context, id: Long, day: LocalDate): Boolean =
-        runCatching { alarmPrefs(context).getLong(notifiedKey(id), Long.MIN_VALUE) == day.toEpochDay() }
-            .getOrDefault(false)
+    private fun missingKey(id: Long) = "missing:$id"
 
-    private fun markNotified(context: Context, id: Long, day: LocalDate) {
-        runCatching { alarmPrefs(context).edit().putLong(notifiedKey(id), day.toEpochDay()).apply() }
+    private fun lastNotice(context: Context, id: Long, day: LocalDate): Notice? = runCatching {
+        val prefs = alarmPrefs(context)
+        when {
+            prefs.getLong(notifiedKey(id), Long.MIN_VALUE) != day.toEpochDay() -> null
+            prefs.getBoolean(missingKey(id), false) -> Notice.MISSING
+            else -> Notice.ADVICE
+        }
+    }.getOrNull()
+
+    private fun markNotified(context: Context, id: Long, day: LocalDate, notice: Notice) {
+        runCatching {
+            alarmPrefs(context).edit().putLong(notifiedKey(id), day.toEpochDay())
+                .putBoolean(missingKey(id), notice == Notice.MISSING).apply()
+        }
     }
 
     /**
@@ -256,7 +267,7 @@ object RoutineScheduler {
         am.cancel(pending(context, id, RoutineTiming.REFINE))
         runCatching {
             alarmPrefs(context).edit().remove(id.toString()).remove(notifiedKey(id))
-                .remove(signatureKey(id)).apply()
+                .remove(missingKey(id)).remove(signatureKey(id)).apply()
         }
         // Anche l'avviso gia' in tendina: una routine messa in pausa o
         // eliminata lasciava "Esci tra 25 min" sullo schermo, e toccarlo
@@ -382,22 +393,21 @@ object RoutineScheduler {
                 null
             }
         }.getOrNull()
-        val now = clock()
-        val live = Raptor.Realtime(
-            if (app.realtime.delaysFresh(now.epochSecond)) resolvedDelays?.delayByTrip.orEmpty() else emptyMap(),
-            resolvedDelays?.canceledTrips ?: app.canceledTrips.value,
-            now.epochSecond,
-            live = app.departureBoards.live(reader),
-        )
-
-        val result = kotlinx.coroutines.withContext(app.routingDispatcher) {
-            RoutineTiming.calculate(r, day, now, reader, app.raptorFor(reader), live)
+        val (now, result) = RoutineTiming.calculateInQueue(app.routingDispatcher, clock) { start ->
+            val live = Raptor.Realtime(
+                if (app.realtime.delaysFresh(start.epochSecond)) resolvedDelays?.delayByTrip.orEmpty() else emptyMap(),
+                resolvedDelays?.canceledTrips ?: app.canceledTrips.value,
+                start.epochSecond,
+                live = app.departureBoards.live(reader),
+            )
+            RoutineTiming.calculate(r, day, start, reader, app.raptorFor(reader), live)
         }
+        val previous = lastNotice(app, id, day)
         val journey = result.journey
         val nm = app.getSystemService(NotificationManager::class.java)
         // Se non sta per arrivare un consiglio a sostituirlo, l'avviso
         // degli orari mancanti resterebbe in tendina anche dopo il recupero.
-        if (r.waitingForTimetable && result.warning == null && wasNotified(app, id, day) &&
+        if (r.waitingForTimetable && result.warning == null && previous == Notice.MISSING &&
             (journey == null || phase == RoutineTiming.PLAN)
         ) {
             runCatching { FluidNotify.get(app).cancel(TransitNotify.routineMessageId(id)) }
@@ -413,10 +423,7 @@ object RoutineScheduler {
             if (result.missing) {
                 // PLAN resta silenziosa. Senza orari non si rifanno tre giri
                 // di rete ogni minuto: l'arrivo del bundle anticipa la sveglia.
-                val notified = wasNotified(app, id, day)
-                if (phase != RoutineTiming.PLAN &&
-                    result.notifyMissing(r, day, now.epochSecond, notified)
-                ) {
+                if (result.notifyMissing(phase, previous)) {
                     val posted = postAdvice(
                         app, nm, id, day,
                         title = RoutineText.missingTitle(r.label.ifEmpty { r.toName }),
@@ -424,9 +431,9 @@ object RoutineScheduler {
                         onlyAlertOnce = true,
                         active = activeNotifications(nm),
                     )
-                    if (posted) markNotified(app, id, day)
+                    if (posted) markNotified(app, id, day, Notice.MISSING)
                 }
-                val next = if (phase == RoutineTiming.PLAN && !notified) {
+                val next = if (phase == RoutineTiming.PLAN && previous == null) {
                     maxOf(anchorEpoch - RoutineTiming.COMPUTE_LEAD_SECONDS, now.epochSecond + RoutineTiming.NOW_DELAY_SECONDS)
                 } else anchorEpoch
                 if (now.epochSecond < anchorEpoch) {
@@ -527,15 +534,16 @@ object RoutineScheduler {
         // telefono si e' riavviato, o il processo e' morto fra il salvataggio
         // e la notifica, l'avviso di questa occorrenza non e' mai stato
         // pubblicato e la rifinitura e' l'unica che puo' farlo.
-        if (phase != RoutineTiming.REFINE || ancoraInTendina || !wasNotified(app, id, day)) {
+        val alert = RoutineTiming.adviceAlert(phase, previous, ancoraInTendina)
+        if (alert != Alert.SKIP) {
             val posted = postAdvice(
                 app, nm, id, day,
                 title = title,
                 text = result.warning?.let { "$advice · ${it.title}" } ?: advice,
-                onlyAlertOnce = phase == RoutineTiming.REFINE || wasNotified(app, id, day),
+                onlyAlertOnce = alert == Alert.SILENT,
                 active = active,
             )
-            if (posted) markNotified(app, id, day)
+            if (posted) markNotified(app, id, day, Notice.ADVICE)
         }
 
         // Le rifiniture: si ricalcola avvicinandosi all'uscita, coi ritardi

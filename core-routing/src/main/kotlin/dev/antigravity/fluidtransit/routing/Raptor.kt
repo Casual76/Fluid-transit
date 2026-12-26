@@ -745,6 +745,9 @@ class Raptor(private val reader: BundleReader) {
             for (kk in start until count) {
                 val trip = first + kk
                 val dep0 = reader.tripDeparture0(trip)
+                // Le corse sono ordinate per dep0. Nessuno scostamento
+                // di fermata o ritardo applicato puo' anticipare la salita.
+                if (notAfter != null && day.startEpoch + dep0 > notAfter) break
                 val bestSoFar = best
                 // Oltre questo dep0 nessuna corsa puo' battere la migliore.
                 if (bestSoFar != null && day.startEpoch + dep0 > bestSoFar.dep) break

@@ -7,6 +7,8 @@ import dev.antigravity.fluidtransit.routing.Raptor
 import dev.antigravity.fluidtransit.routing.ServiceDays
 import java.time.Instant
 import java.time.LocalDate
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.withContext
 
 /**
  * Quando suona la prossima sveglia di una routine, e per fare cosa.
@@ -60,9 +62,29 @@ object RoutineTiming {
             coverageNote = warning?.title.orEmpty(),
         )
 
-        fun notifyMissing(r: Routines.Routine, day: LocalDate, nowEpoch: Long, alreadyNotified: Boolean): Boolean =
-            missing && (!alreadyNotified ||
-                Routines.adviceState(r, day, nowEpoch) != Routines.Companion.AdviceState.NO_TIMETABLE)
+        fun notifyMissing(phase: String, previous: Notice?): Boolean =
+            missing && phase != PLAN && previous != Notice.MISSING
+    }
+
+    enum class Notice { MISSING, ADVICE }
+    enum class Alert { SKIP, SOUND, SILENT }
+
+    /** L'avviso degli orari mancanti non e' il primo "Esci tra". */
+    fun adviceAlert(phase: String, previous: Notice?, onScreen: Boolean): Alert = when {
+        phase == PLAN -> Alert.SKIP
+        previous != Notice.ADVICE -> Alert.SOUND
+        phase == REFINE && !onScreen -> Alert.SKIP
+        else -> Alert.SILENT
+    }
+
+    /** In coda dietro ad altre ricerche puo' passare proprio il bus che stavamo per consigliare. */
+    internal suspend fun calculateInQueue(
+        dispatcher: CoroutineDispatcher,
+        clock: () -> Instant,
+        calculate: (Instant) -> Calculation,
+    ): Pair<Instant, Calculation> = withContext(dispatcher) {
+        val now = clock()
+        now to calculate(now)
     }
 
     /** L'ancora resta quella della routine anche se la sveglia suona in ritardo. */

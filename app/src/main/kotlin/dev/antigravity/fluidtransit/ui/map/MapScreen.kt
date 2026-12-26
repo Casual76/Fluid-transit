@@ -213,7 +213,7 @@ fun MapScreen(
     // mappa — un gesto la butta a FREE e toglie l'attesa.
     var attendiPosizione by remember { mutableStateOf(false) }
     /** Cosa dire al ritorno dalle impostazioni di Android: vedi `avvisa`. */
-    var ritornoDaImpostazioni by remember { mutableStateOf<RitornoDaImpostazioni?>(null) }
+    var ritornoDaImpostazioni by rememberSaveable { mutableStateOf<RitornoDaImpostazioni?>(null) }
     // E si riguarda a ogni ritorno nell'app: chi va nelle Impostazioni di
     // Android e accende la posizione da li', tornando trovava l'app
     // convinta del contrario finche' non la chiudeva.
@@ -277,7 +277,7 @@ fun MapScreen(
 
     /**
      * Quando si porta la persona nelle impostazioni di Android, la parola si
-     * dice al ritorno, e solo se e' ancora vera ([ancoraVero]).
+     * dice al ritorno, e solo se e' ancora vera.
      *
      * Messa in coda prima di partire, la notizia non faceva in tempo a
      * comparire — il pannello aspetta che l'app sia davanti — e compariva al
@@ -290,7 +290,7 @@ fun MapScreen(
         titolo: String,
         messaggio: String,
         impostazioni: Intent? = null,
-        ancoraVero: () -> Boolean = { true },
+        motivo: NotifMotivo? = null,
     ) {
         if (impostazioni == null) {
             mostra(id, titolo, messaggio)
@@ -298,7 +298,7 @@ fun MapScreen(
         }
         val aperta = runCatching { activityCorrente()?.startActivity(impostazioni) }.isSuccess
         if (aperta) {
-            ritornoDaImpostazioni = RitornoDaImpostazioni(id, titolo, messaggio, ancoraVero)
+            ritornoDaImpostazioni = RitornoDaImpostazioni(id, titolo, messaggio, motivo)
         } else {
             mostra(id, titolo, messaggio)
         }
@@ -306,7 +306,14 @@ fun MapScreen(
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
         val r = ritornoDaImpostazioni ?: return@LifecycleEventEffect
         ritornoDaImpostazioni = null
-        if (r.ancoraVero()) mostra(r.id, r.titolo, r.messaggio)
+        // Si salva il motivo, non una lambda che trattiene la vecchia Activity.
+        val ancoraVero = when {
+            r.motivo != null -> !r.motivo.canPost(context)
+            r.id == "posizione-spenta" -> !posizioneDiSistemaAccesa(context)
+            r.id == "posizione-negata" -> !posizioneConcessa()
+            else -> true
+        }
+        if (ancoraVero) mostra(r.id, r.titolo, r.messaggio)
     }
 
     // La Posizione di Android spenta, col permesso dell'app gia' concesso.
@@ -323,7 +330,6 @@ fun MapScreen(
             } else {
                 null
             },
-            ancoraVero = { !posizioneDiSistemaAccesa(context) },
         )
     }
 
@@ -356,7 +362,6 @@ fun MapScreen(
                     android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     android.net.Uri.fromParts("package", context.packageName, null),
                 ),
-                ancoraVero = { !posizioneConcessa() },
             )
         }
     }
@@ -576,7 +581,7 @@ fun MapScreen(
                         "avviso quando scendere."
             },
             impostazioni = motivo.impostazioni(context, perSempre),
-            ancoraVero = { !motivo.canPost(context) },
+            motivo = motivo,
         )
     }
 
@@ -2907,5 +2912,5 @@ private class RitornoDaImpostazioni(
     val id: String,
     val titolo: String,
     val messaggio: String,
-    val ancoraVero: () -> Boolean,
-)
+    val motivo: NotifMotivo?,
+) : java.io.Serializable

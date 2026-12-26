@@ -106,7 +106,7 @@ class SavedPlaces(file: File) {
     }
 
     @Synchronized
-    fun clear(): Boolean = replaceAll(emptyList()) && archive.removeCopies()
+    fun clear(): Boolean = write(archive.nothing, emptyList()) && archive.removeCopies()
 
     /**
      * Come [clear], ma se il disco e' pieno e il file vuoto non si scrive toglie il file: cancellare

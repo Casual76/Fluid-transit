@@ -92,6 +92,9 @@ internal class JsonArchive<T : Any>(
 
     class Read<T>(val value: T, val original: ByteArray?)
 
+    /** Per chi vuole svuotare: non c'e' niente da leggere prima, ne' da mettere da parte. */
+    val nothing = Read(empty, null)
+
     class Rows {
         var damaged = false
             private set
@@ -129,10 +132,11 @@ internal class JsonArchive<T : Any>(
             try {
                 val json = JSONTokener(text)
                 val value = rows.decode(json)
-                if (json.nextClean() != '\u0000') throw JSONException("Testo dopo il JSON")
-                // Un byte rovinato dentro un nome costa un carattere, non l'elenco: si legge lo stesso,
-                // e lo si riconosce perche' riscritto il testo non torna uguale.
-                Read(value, bytes.takeIf { rows.damaged || !text.toByteArray().contentEquals(it) })
+                // L'elenco letto vale anche se in coda c'e' altro, o se un byte rovinato costa un
+                // carattere a un nome: lo si riconosce perche' riscritto il testo non torna uguale.
+                val ended = runCatching { json.nextClean() }.getOrNull() == '\u0000'
+                val whole = !rows.damaged && ended && text.toByteArray().contentEquals(bytes)
+                Read(value, bytes.takeUnless { whole })
             } catch (_: JSONException) {
                 Read(empty, bytes)
             }

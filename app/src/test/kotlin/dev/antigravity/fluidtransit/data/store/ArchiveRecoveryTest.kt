@@ -94,6 +94,34 @@ class ArchiveRecoveryTest {
     }
 
     @Test
+    fun `un carattere di troppo in fondo non porta via l'elenco`() {
+        for (coda in listOf("X", "}", "/*")) {
+            val bytes = "[$casa]$coda".toByteArray()
+            val f = tmp.newFile().apply { writeBytes(bytes) }
+            val s = SavedPlaces(f)
+            assertEquals("Casa", s.load().single().label)
+            assertFalse(s.readable)
+            s.add("Lavoro", 43.8, 11.3)
+            assertEquals(listOf("Casa", "Lavoro"), SavedPlaces(f).load().map { it.label })
+            assertArrayEquals(bytes, f.rotto.readBytes())
+        }
+    }
+
+    @Test
+    fun `svuotare non ha bisogno di leggere ne' di mettere da parte una copia`() {
+        val f = tmp.newFile().apply { writeText("non JSON") }
+        // Qui la copia non si puo' scrivere: come a disco quasi pieno, dove ci sta solo l'elenco vuoto.
+        assertTrue(f.rotto.part.mkdir())
+        File(f.rotto.part, "occupato").writeText("x")
+        val s = Favorites(f)
+        assertTrue(s.clear())
+        val dopo = Favorites(f)
+        assertTrue(dopo.stops().isEmpty())
+        assertTrue(dopo.readable)
+        assertFalse(f.rotto.exists() || f.rotto.part.exists())
+    }
+
+    @Test
     fun `senza copia integra non si ricomincia nemmeno con un file che non e' JSON`() {
         val bytes = "non JSON".toByteArray() + 0xff.toByte()
         val f = tmp.newFile().apply { writeBytes(bytes) }
@@ -174,8 +202,11 @@ class ArchiveRecoveryTest {
         percorso.errore = IOException()
         s.remove(1)
         assertFalse(s.readable)
+        // Il lavoro a meta' di un altro salvataggio dice se si e' provato a scrivere.
+        f.part.writeText("intatto")
         percorso.errore = IOException()
         assertFalse(s.replaceAll(emptyList()))
+        assertEquals("intatto", f.part.readText())
         assertArrayEquals("[$viaggio]".toByteArray(), f.readBytes())
         assertArrayEquals(copia, f.rotto.readBytes())
         assertEquals(0, modifiche)

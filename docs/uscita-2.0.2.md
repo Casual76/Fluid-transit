@@ -50,3 +50,5 @@ L'account non si nomina nelle note finché è chiuso al pubblico.
 - «Salva un punto sulla mappa» in verticale, in orizzontale e col testo al 200%: la punta del segno deve stare sul punto salvato, e il pannello non deve coprirla.
 - Il widget piccolo con un bus in ritardo.
 - Elenco delle partenze in finestra divisa col testo al 200%, e un viaggio in corso con l'app chiusa a forza.
+- **Rimasto dalla 2.0.1: il widget dopo l'uscita da remoto.** Con una fermata scelta nel widget sulla Home, dopo l'uscita deve tornare a «Tocca per configurare». Visto il 26/12, ma prima dell'ultima correzione.
+- **Rimasto dalla 2.0.1: lo zoom a due dita sulla mappa**, prima e dopo l'uscita da remoto, con e senza foto aerea. Mai visto dal vero.

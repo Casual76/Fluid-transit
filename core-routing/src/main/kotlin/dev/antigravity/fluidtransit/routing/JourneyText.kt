@@ -20,6 +20,14 @@ package dev.antigravity.fluidtransit.routing
  */
 object JourneyText {
 
+    fun alightAt(stop: String): String = "Scendi a $stop"
+
+    fun stepState(done: Boolean, current: Boolean): String? = when {
+        done -> "già fatta"
+        current -> "in corso"
+        else -> null
+    }
+
     /** Una tappa, in primitivi: la schermata la traduce dalle sue. */
     sealed class Step {
         /** Si cammina per [seconds] secondi. */

@@ -60,18 +60,22 @@ import dev.antigravity.fluidtransit.FluidTransitApp
 import dev.antigravity.fluidtransit.MainActivity
 import dev.antigravity.fluidtransit.widgetAppearanceKey
 import dev.antigravity.fluidtransit.data.bundle.BundleManager
+import dev.antigravity.fluidtransit.data.departures.DepartureBoards
+import dev.antigravity.fluidtransit.routing.BundleReader
 import dev.antigravity.fluidtransit.routing.Certainty
 import dev.antigravity.fluidtransit.routing.DelayModel
 import dev.antigravity.fluidtransit.routing.DepartureBoard
 import dev.antigravity.fluidtransit.routing.DepartureText
 import dev.antigravity.fluidtransit.routing.Ftb
 import dev.antigravity.fluidtransit.routing.NextDeparture
+import dev.antigravity.fluidtransit.routing.StopGroups
 import dev.antigravity.fluidtransit.routing.Times
 import dev.antigravity.fluidtransit.ui.nav.Deeplink
 import dev.antigravity.fluidtransit.ui.theme.TransitBrand
 import java.time.Instant
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
@@ -224,6 +228,12 @@ private fun RigaPartenza(
         null
     }
     val colore = colorePartenza(phrase.tone, palette)
+    // Il ritardo in cifre dove il sottotitolo non c'e': li' lo diceva solo il
+    // colore dei minuti.
+    val ritardo = ritardoSulWidget(row, layout.showSubtitle, layout.stacked, larghezza, fontScale)
+    val ritardoAccanto = ritardo != null && !layout.stacked && vecchio == null &&
+        ritardoAccantoAiMinuti(larghezza, fontScale)
+    val ritardoSotto = ritardo.takeUnless { ritardoAccanto }
     if (layout.stacked) {
         // Taglia piccola (< 170 dp, F8.25c): pastiglia + destinazione su tutta
         // la prima riga, e stato live + minuti (+ eventuale eta' "15 min fa")
@@ -269,6 +279,14 @@ private fun RigaPartenza(
                     ),
                     maxLines = 1,
                 )
+                if (ritardo != null) {
+                    Spacer(GlanceModifier.width(5.dp))
+                    Text(
+                        text = ritardo,
+                        style = engineWidgetTextStyle(color = colore, size = 11.sp, weight = FontWeight.Medium),
+                        maxLines = 1,
+                    )
+                }
                 if (vecchio != null) {
                     Spacer(GlanceModifier.width(5.dp))
                     Text(
@@ -317,12 +335,24 @@ private fun RigaPartenza(
                     style = engineWidgetTextStyle(color = palette.onSurfaceVariant, size = 12.sp),
                     maxLines = 1,
                 )
-            } else if (vecchioSottoDest != null) {
-                Text(
-                    text = vecchioSottoDest,
-                    style = engineWidgetTextStyle(color = palette.onSurfaceVariant, size = 11.sp),
-                    maxLines = 1,
-                )
+            } else if (ritardoSotto != null || vecchioSottoDest != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (ritardoSotto != null) {
+                        Text(
+                            text = ritardoSotto,
+                            style = engineWidgetTextStyle(color = colore, size = 11.sp, weight = FontWeight.Bold),
+                            maxLines = 1,
+                        )
+                    }
+                    if (ritardoSotto != null && vecchioSottoDest != null) Spacer(GlanceModifier.width(5.dp))
+                    if (vecchioSottoDest != null) {
+                        Text(
+                            text = vecchioSottoDest,
+                            style = engineWidgetTextStyle(color = palette.onSurfaceVariant, size = 11.sp),
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
         Spacer(GlanceModifier.width(8.dp))
@@ -352,6 +382,14 @@ private fun RigaPartenza(
                 maxLines = 1,
             )
             Spacer(GlanceModifier.width(6.dp))
+        }
+        if (ritardo != null && ritardoAccanto) {
+            Text(
+                text = ritardo,
+                style = engineWidgetTextStyle(color = colore, size = 12.sp, weight = FontWeight.Medium),
+                maxLines = 1,
+            )
+            Spacer(GlanceModifier.width(5.dp))
         }
         Text(
             text = phrase.headline,
@@ -401,6 +439,67 @@ internal fun notaEtaSulWidget(
 }
 
 /**
+ * Il ritardo in cifre per la riga di un widget, o null.
+ *
+ * Nel formato impilato segue i minuti, e c'e' solo se ci sta intero: "+15"
+ * tagliato a "+1" e' un altro ritardo. Con la nota dell'eta' accanto non ci sta
+ * mai, e vale piu' quella: il ritardo lo dice ancora il colore, che il dato sia
+ * vecchio non lo direbbe piu' niente.
+ */
+internal fun ritardoSulWidget(
+    row: NextDeparture,
+    mostraSottotitolo: Boolean,
+    stacked: Boolean,
+    larghezza: Dp,
+    fontScale: Float,
+): String? {
+    if (mostraSottotitolo) return null
+    val ritardo = DepartureText.shortDelay(row) ?: return null
+    if (!stacked) return ritardo
+    if (DepartureText.oldAgeNote(row) != null) return null
+    // Margini 44, pallino 10, spazio 5; minuti e ritardo a 11 sp, circa 62.
+    return ritardo.takeIf { larghezza >= (59 + 62 * maxOf(fontScale, 1f)).dp }
+}
+
+/**
+ * Se il ritardo sta accanto ai minuti, sulla stessa riga.
+ *
+ * Il conto: margini 44, pastiglia 34, spazi 16, pallino 11, piu' ritardo e
+ * minuti (67 a 12 sp), e almeno 60 dp per la destinazione. Sotto, va a capo.
+ */
+internal fun ritardoAccantoAiMinuti(larghezza: Dp, fontScale: Float): Boolean =
+    larghezza >= (165 + 67 * maxOf(fontScale, 1f)).dp
+
+/** Se una partenza porta una seconda riga sotto la destinazione. Le stesse regole di [RigaPartenza]. */
+private fun rigaDoppia(row: NextDeparture, layout: EngineWidgetLayout, larghezza: Dp, fontScale: Float): Boolean {
+    if (layout.showSubtitle || layout.stacked) return false
+    val notaInRiga = notaEtaSulWidget(row, layout.showSubtitle, larghezza) != null
+    if (!notaInRiga && DepartureText.oldAgeNote(row) != null) return true
+    return ritardoSulWidget(row, layout.showSubtitle, false, larghezza, fontScale) != null &&
+        (notaInRiga || !ritardoAccantoAiMinuti(larghezza, fontScale))
+}
+
+/**
+ * Quante partenze si disegnano per intero.
+ *
+ * [limite] e' quello del kit, che conta righe da una riga di testo: con una
+ * seconda riga sotto la destinazione l'ultima partenza usciva dal fondo, tagliata
+ * a meta' insieme ai suoi minuti. Meglio una partenza in meno che una a meta'.
+ */
+internal fun righeIntere(limite: Int, doppie: List<Boolean>, fontScale: Float): Int {
+    val riga = 34f * maxOf(fontScale, 1f)
+    val inPiu = 14f * maxOf(fontScale, 1f)
+    var resta = limite * riga
+    var n = 0
+    for (doppia in doppie.take(limite)) {
+        resta -= if (doppia) riga + inPiu else riga
+        if (resta < 0f) break
+        n++
+    }
+    return n.coerceAtLeast(minOf(1, doppie.size))
+}
+
+/**
  * Il tono della partenza, coi colori del widget.
  *
  * E' la stessa scelta che `toneColor` fa in app — verde entro i cinque
@@ -445,7 +544,17 @@ internal sealed interface StopBoard {
      *   ordine: si calcola qui perche' serve il lettore del bundle, che fuori
      *   di qui puo' gia' essere chiuso dallo scambio notturno.
      */
-    class Ready(val board: DepartureBoard, val lineLinks: List<String>) : StopBoard
+    class Ready(
+        val board: DepartureBoard,
+        val lineLinks: List<String>,
+        val partial: Boolean = false,
+    ) : StopBoard {
+        val warning = DepartureText.warning(board) ?: DepartureText.ONE_PLATFORM.takeIf { partial }
+        val subtitle: String get() {
+            val time = Times.hhmm(board.computedAtEpoch)
+            return warning?.let { "${it.short} · $time" } ?: "Aggiornato alle $time"
+        }
+    }
 }
 
 /**
@@ -499,6 +608,63 @@ private fun EtichettaOraDisegno(testo: String, palette: EngineWidgetPalette) {
  * sotto il nome della nuova.
  */
 private class Caricato(val hash: String?, val esito: StopBoard)
+
+private const val COLLECTORS_WAIT_MS = 1_000L
+
+/** Anche la sveglia deve conoscere le banchine che ha usato il disegno. */
+internal suspend fun widgetBoard(
+    app: FluidTransitApp,
+    hash: Long,
+    limit: Int,
+    horizonSeconds: Int = DepartureBoards.DEFAULT_HORIZON,
+): StopBoard = widgetBoard(
+    hash,
+    current = { (app.bundleManager.state.value as? BundleManager.BundleState.Ready)?.reader },
+    groups = app.stopGroups,
+    onPartial = { WidgetRefresher.waitingForGroups(app, it) },
+) { reader, stop, groups ->
+    app.departureBoards.snapshot(listOf(stop), limit, horizonSeconds, reader, groups)
+}
+
+// Il giro di rete puo' durare piu' dello scambio. Si risolve l'hash
+// dopo averlo finito e si ripete solo la lettura locale, una volta.
+internal suspend fun widgetBoard(
+    hash: Long,
+    current: () -> BundleReader?,
+    groups: StateFlow<StopGroups?>,
+    onPartial: (Long) -> Unit,
+    snapshot: suspend (BundleReader, Int, StopGroups?) -> DepartureBoard,
+): StopBoard {
+    var reader = current() ?: return StopBoard.NoTimetable
+    var waited = false
+    repeat(2) {
+        val stop = reader.findStopByIdHash(hash)
+        val result = if (stop < 0) {
+            StopBoard.UnknownStop
+        } else {
+            val id = reader.buildId
+            var matching = groups.value?.takeIf { it.buildId == id }
+            if (matching == null && !waited) {
+                waited = true
+                matching = withTimeoutOrNull(COLLECTORS_WAIT_MS) { groups.first { it?.buildId == id } }
+            }
+            if (matching == null) {
+                onPartial(id)
+                // Se sono arrivate fra la scadenza e la richiesta di ridisegno
+                // il collettore e' gia' passato: si usano subito.
+                matching = groups.value?.takeIf { it.buildId == id }
+            }
+            val board = snapshot(reader, stop, matching)
+            StopBoard.Ready(board, board.rows.map {
+                Deeplink.route(java.lang.Long.toHexString(reader.routeIdHash(it.routeIndex)))
+            }, partial = matching == null)
+        }
+        val latest = current() ?: return StopBoard.NoTimetable
+        if (reader.buildId == latest.buildId) return result
+        reader = latest
+    }
+    return StopBoard.NoTimetable
+}
 
 class StopWidget : GlanceAppWidget() {
 
@@ -629,12 +795,10 @@ class StopWidget : GlanceAppWidget() {
      */
     private suspend fun loadBoard(app: FluidTransitApp, stopHashHex: String?): StopBoard {
         if (stopHashHex == null) return StopBoard.NoStop
-        val ready = withTimeoutOrNull(BUNDLE_WAIT_MS) {
+        withTimeoutOrNull(BUNDLE_WAIT_MS) {
             app.bundleManager.state.filterIsInstance<BundleManager.BundleState.Ready>().first()
         } ?: return StopBoard.NoTimetable
         val hash = stopHashHex.toULongOrNull(16)?.toLong() ?: return StopBoard.UnknownStop
-        val stop = ready.reader.findStopByIdHash(hash)
-        if (stop < 0) return StopBoard.UnknownStop
 
         // I ritardi, che il widget prima non guardava affatto: mostrava gli
         // orari di tabella come se fossero certi, e per mezz'ora di fila.
@@ -683,14 +847,7 @@ class StopWidget : GlanceAppWidget() {
                 app.liveVersion.first { it >= versione0 + cambiate }
             }
         }
-        withTimeoutOrNull(COLLECTORS_WAIT_MS) { app.stopGroups.first { it != null } }
-        val board = app.departureBoards.snapshot(listOf(stop), limit = 5)
-        return StopBoard.Ready(
-            board = board,
-            lineLinks = board.rows.map {
-                Deeplink.route(java.lang.Long.toHexString(ready.reader.routeIdHash(it.routeIndex)))
-            },
-        )
+        return widgetBoard(app, hash, limit = 5)
     }
 
     private companion object {
@@ -706,9 +863,6 @@ class StopWidget : GlanceAppWidget() {
          * ritardi e uno di previsioni su una rete normale.
          */
         const val REALTIME_WAIT_MS = 5_000L
-
-        /** Quanto si aspetta che i collettori dell'app finiscano di digerire. */
-        const val COLLECTORS_WAIT_MS = 1_000L
     }
 }
 
@@ -826,8 +980,10 @@ internal fun StopWidgetBody(
     onSurfaceClick: Action?,
     onLineClickFor: (Int) -> Action?,
 ) {
-    val board = (esito as? StopBoard.Ready)?.board
+    val ready = esito as? StopBoard.Ready
+    val board = ready?.board
     val rows = board?.rows
+    val warning = ready?.warning
     val misura = LocalSize.current
     val fontScale = context.resources.configuration.fontScale
     val layout = resolveEngineWidgetLayout(misura, hasFooter = false, fontScale = fontScale)
@@ -842,7 +998,9 @@ internal fun StopWidgetBody(
         onClick = onSurfaceClick,
     ) {
         EngineWidgetHeader(
-            title = stopName.ifEmpty { "Fluid Transit" },
+            title = if (layout.compact && !rows.isNullOrEmpty() && warning != null) {
+                "${warning.short} · $stopName"
+            } else stopName.ifEmpty { "Fluid Transit" },
             palette = palette,
             layout = layout,
             subtitle = when {
@@ -851,7 +1009,7 @@ internal fun StopWidgetBody(
                 // e scritta due volte a meta' schermo non dice di piu'.
                 esito is StopBoard.UnknownStop ->
                     DepartureText.empty(DepartureText.Trouble.FERMATA_SCONOSCIUTA).short
-                board == null -> "Orari in arrivo…"
+                ready == null -> "Orari in arrivo…"
                 // Di quando sono questi numeri.
                 //
                 // Qui c'era la provenienza del tabellone — "Prossimi
@@ -863,7 +1021,7 @@ internal fun StopWidgetBody(
                 // piu': un widget disegnato alle sette resta li' a
                 // mostrare le sette fino a quando il sistema decide
                 // di ridisegnarlo, e niente lo dice.
-                else -> "Aggiornato alle " + Times.hhmm(board.computedAtEpoch)
+                else -> ready.subtitle
             },
             // Sul widget piccolo il kit nasconde il sottotitolo, e con
             // lui l'unica cosa che diceva di quando sono i numeri:
@@ -897,7 +1055,8 @@ internal fun StopWidgetBody(
                             else -> DepartureText.Trouble.ORARI_NON_PRONTI
                         }
                     }
-                    val parole = DepartureText.emptyOnWidget(guaio, canReconfigure = canReconfigure)
+                    val parole = warning
+                        ?: DepartureText.emptyOnWidget(guaio, canReconfigure = canReconfigure)
                     EngineWidgetRow(
                         title = parole.title,
                         subtitle = parole.short,
@@ -907,7 +1066,12 @@ internal fun StopWidgetBody(
                 }
 
                 else -> {
-                    rows.take(layout.rowLimit).forEachIndexed { i, r ->
+                    val visibili = righeIntere(
+                        limite = layout.rowLimit,
+                        doppie = rows.map { rigaDoppia(it, layout, misura.width, fontScale) },
+                        fontScale = fontScale,
+                    )
+                    rows.take(visibili).forEachIndexed { i, r ->
                         if (i > 0) EngineWidgetHairline(palette, layout)
                         RigaPartenza(
                             row = r,

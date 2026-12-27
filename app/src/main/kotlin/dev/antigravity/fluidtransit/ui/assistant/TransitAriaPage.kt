@@ -23,6 +23,7 @@ import dev.antigravity.fluidtransit.data.nav.NavPlan
 import dev.antigravity.fluidtransit.data.nav.NavState
 import dev.antigravity.fluidtransit.routing.Certainty
 import dev.antigravity.fluidtransit.routing.DepartureBoard
+import dev.antigravity.fluidtransit.routing.DepartureText
 import dev.antigravity.fluidtransit.routing.NextDeparture
 import dev.antigravity.fluidtransit.routing.Times
 import dev.antigravity.fluidtransit.ui.map.Panel
@@ -64,6 +65,7 @@ internal fun buildTransitAriaPage(
     navDestIsPersonal: Boolean = false,
     nearbyBoard: DepartureBoard? = null,
     savedPlaceLabels: Set<String> = emptySet(),
+    journeyWarning: DepartureText.Empty? = null,
 ): AiAssistPage? {
     val normalizedSaved = savedPlaceLabels
         .map { it.trim().lowercase(Locale.ITALY) }
@@ -107,16 +109,17 @@ internal fun buildTransitAriaPage(
     }
 
     return when (panel) {
-        null -> null
+        // Un punto non ancora scelto non e' una pagina da raccontare: ci sono solo coordinate.
+        null, Panel.PickPoint -> null
 
         is Panel.Stop -> {
             val stopName = scrubText(panel.tap.name.ifBlank { stopBoard?.stopName.orEmpty() })
                 .ifBlank { "Fermata" }
             val rows = stopBoard?.rows.orEmpty().filterNot { it.canceled || it.skipped }.take(6)
-            val lines = if (rows.isEmpty()) {
-                listOf("Nessuna partenza imminente nel tabellone")
-            } else {
-                rows.map { formatDepartureLine(it, stopBoard?.computedAtEpoch ?: 0L) }
+            val lines = buildList {
+                stopBoard?.let { DepartureText.warning(it) }?.let { add(it.title) }
+                if (rows.isEmpty() && isEmpty()) add("Nessuna partenza imminente nel tabellone")
+                rows.forEach { add(formatDepartureLine(it, stopBoard?.computedAtEpoch ?: 0L)) }
             }
             AiAssistPage(
                 title = "Fermata $stopName",
@@ -185,7 +188,7 @@ internal fun buildTransitAriaPage(
         }
 
         is Panel.JourneyDetail -> {
-            val selected = journeys?.getOrNull(panel.index)
+            val selected = panel.journey
             val safeFrom = sanitizePersonalPlace(
                 journeyFrom,
                 normalizedSaved,
@@ -198,6 +201,7 @@ internal fun buildTransitAriaPage(
             ).ifBlank { "destinazione" }
             val lines = buildList {
                 if (safeFrom.isNotBlank()) add("Partenza: $safeFrom")
+                journeyWarning?.let { add(it.title) }
                 add("Arrivo: $safeTo")
                 if (selected != null) {
                     add("${selected.depTime} → ${selected.arrTime} (${selected.durationLabel})")
@@ -231,6 +235,7 @@ internal fun buildTransitAriaPage(
             ).ifBlank { "destinazione" }
             val lines = buildList {
                 if (safeFrom.isNotBlank()) add("Partenza: $safeFrom")
+                journeyWarning?.let { add(it.title) }
                 journeys.orEmpty().take(4).forEachIndexed { idx, j ->
                     val pills = j.pills.map { scrubText(it.first) }.filter { it.isNotBlank() }.joinToString(", ")
                     val suffix = if (pills.isNotEmpty()) " · $pills" else " · a piedi"
@@ -268,12 +273,12 @@ internal fun buildTransitAriaPage(
 
         Panel.Nearby -> {
             val rows = nearbyBoard?.rows.orEmpty().filterNot { it.canceled || it.skipped }.take(6)
-            val lines = if (rows.isEmpty()) {
-                listOf("Nessuna partenza imminente qui intorno")
-            } else {
-                rows.map { row ->
+            val lines = buildList {
+                nearbyBoard?.let { DepartureText.warning(it) }?.let { add(it.title) }
+                if (rows.isEmpty() && isEmpty()) add("Nessuna partenza imminente qui intorno")
+                rows.forEach { row ->
                     val base = formatDepartureLine(row, nearbyBoard?.computedAtEpoch ?: 0L)
-                    if (row.stopName.isNotBlank()) "${scrubText(row.stopName)}: $base" else base
+                    add(if (row.stopName.isNotBlank()) "${scrubText(row.stopName)}: $base" else base)
                 }
             }
             AiAssistPage(

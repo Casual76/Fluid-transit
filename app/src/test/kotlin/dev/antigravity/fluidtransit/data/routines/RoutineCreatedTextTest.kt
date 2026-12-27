@@ -18,6 +18,8 @@ class RoutineCreatedTextTest {
     @Test
     fun `con le notifiche accese si promette l'avviso`() {
         assertTrue(RoutineText.created(alertsOn = true).contains("ti dirò io quando uscire"))
+        // Messa in pausa da Oggi, la sveglia non c'e' piu': la promessa nemmeno.
+        assertTrue(RoutineText.created(alertsOn = true, enabled = false).let { "in pausa" in it && "ti dirò" !in it })
     }
 
     @Test

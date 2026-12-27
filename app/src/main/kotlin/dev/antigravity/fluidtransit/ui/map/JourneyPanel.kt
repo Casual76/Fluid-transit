@@ -28,7 +28,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -45,6 +50,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleAction
@@ -63,6 +71,7 @@ import dev.antigravity.fluidengine.ui.fluid.icons.Check
 import dev.antigravity.fluidengine.ui.theme.FluidEmptyState
 import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
 import dev.antigravity.fluidengine.ui.theme.FluidTone
+import dev.antigravity.fluidtransit.data.routines.Routines
 import dev.antigravity.fluidtransit.routing.BundleReader
 import dev.antigravity.fluidtransit.routing.DepartureText
 import dev.antigravity.fluidtransit.routing.Ftb
@@ -94,6 +103,7 @@ class UiJourney(
     val pills: List<Pair<String, Int>>, // (nome linea, colore)
     val legs: List<UiLeg>,
     val raw: Raptor.Journey,
+    internal val routineKey: String = "$depTime/$arrTime/$pills",
 ) {
     /**
      * Il viaggio a voce, per un lettore di schermo: vedi [JourneyText].
@@ -173,6 +183,15 @@ class UiJourney(
                 },
                 legs = legs,
                 raw = j,
+                // Al ritorno dalla rotazione il viaggio e' ricalcolato. La stessa
+                // corsa puo' avere un ritardo nuovo o un altro indice nel bundle.
+                routineKey = j.legs.joinToString("/") { leg ->
+                    when (leg) {
+                        is Raptor.Leg.Walk -> "${leg.fromLat},${leg.fromLon},${leg.toLat},${leg.toLon}"
+                        is Raptor.Leg.Ride -> "${reader.tripIdHash(leg.trip)}:${leg.boardPosition}:" +
+                            "${leg.alightPosition}:${leg.departure.epochSecond - leg.delaySeconds}"
+                    }
+                },
             )
         }
 
@@ -267,6 +286,7 @@ fun JourneysContent(
      * altrimenti una lista di due righe sembra la risposta finita.
      */
     searching: Boolean = false,
+    warning: dev.antigravity.fluidtransit.routing.DepartureText.Empty? = null,
     /** Partenza e arrivo sono lo stesso posto: non c'e' niente da calcolare. */
     samePlace: Boolean = false,
     /**
@@ -286,7 +306,7 @@ fun JourneysContent(
     timeLabel: String,
     backdrop: GlassBackdropState,
     onTimeTap: () -> Unit,
-    onPick: (Int) -> Unit,
+    onPick: (UiJourney) -> Unit,
     onDismiss: () -> Unit,
 ) {
     Row(
@@ -304,7 +324,9 @@ fun JourneysContent(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = fromLabel,
+                text = if (!journeys.isNullOrEmpty() && !failed && !samePlace && warning != null) {
+                    "$fromLabel · ${warning.title}"
+                } else fromLabel,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -376,8 +398,8 @@ fun JourneysContent(
 
         journeys.isEmpty() -> {
             FluidEmptyState(
-                title = dev.antigravity.fluidtransit.routing.OriginText.NO_JOURNEY_TITLE,
-                detail = dev.antigravity.fluidtransit.routing.OriginText.noJourneyDetail(fromMapCenter),
+                title = warning?.title ?: dev.antigravity.fluidtransit.routing.OriginText.NO_JOURNEY_TITLE,
+                detail = dev.antigravity.fluidtransit.routing.OriginText.noJourneyDetail(fromMapCenter, warning),
                 modifier = Modifier.padding(horizontal = 20.dp),
             )
             UseLocationButton(onUseLocation, backdrop)
@@ -400,7 +422,7 @@ fun JourneysContent(
             ) {
                 items(journeys.size) { i ->
                     if (i > 0) FluidHairline()
-                    JourneyRow(journeys[i]) { onPick(i) }
+                    JourneyRow(journeys[i]) { onPick(journeys[i]) }
                 }
                 // Ne stanno ancora arrivando: senza questa riga una lista di
                 // due viaggi sembra la risposta finita, e chi la legge se ne
@@ -511,8 +533,8 @@ fun JourneyDetailContent(
     toName: String,
     onDismiss: () -> Unit,
     backdrop: GlassBackdropState? = null,
-    /** (giorni 1-7, "arrive"|"depart", minuti dalla mezzanotte). */
-    onCreateRoutine: ((Set<Int>, String, Int) -> Unit)? = null,
+    /** Giorni, ancoraggio e minuti dalla mezzanotte. Torna l'id salvato, o null se non si e' salvato. */
+    onCreateRoutine: ((Set<Int>, String, Int) -> Long?)? = null,
     onStart: (() -> Unit)? = null,
     /** Gli avvisi in corso sulle linee di QUESTO viaggio, gia' filtrati. */
     alerts: List<String>? = emptyList(),
@@ -592,6 +614,9 @@ fun JourneyDetailContent(
         alerts.isEmpty() -> 0
         else -> minOf(alerts.size, 3)
     }
+    // Quando la riga scorre fuori schermo la lista puo' dimenticarla,
+    // anche al momento di salvare lo stato per la rotazione.
+    val draft = rememberRoutineDraft(j, toName)
     LazyColumn(
         modifier = Modifier
             .fillMaxWidth()
@@ -793,7 +818,7 @@ fun JourneyDetailContent(
         // raggiungevano, perche' il pannello non scorre.
         if (backdrop != null && onCreateRoutine != null && !j.walkOnly) {
             item(key = "routine") {
-                RoutineForm(j = j, backdrop = backdrop, onCreateRoutine = onCreateRoutine, inset = 0.dp)
+                RoutineForm(j, backdrop, onCreateRoutine, inset = 0.dp, draft = draft)
             }
         }
     }
@@ -818,42 +843,85 @@ fun JourneyDetailContent(
     Spacer(Modifier.height(10.dp))
 }
 
+internal class RoutineDraft {
+    var open by mutableStateOf(false)
+    var createdId by mutableStateOf<Long?>(null)
+    var days by mutableStateOf(weekdays)
+    var anchor by mutableStateOf("arrive")
+
+    fun created(id: Long) {
+        open = false
+        days = weekdays
+        anchor = "arrive"
+        createdId = id
+    }
+
+    companion object {
+        private val weekdays = setOf(1, 2, 3, 4, 5)
+        val Saver = listSaver<RoutineDraft, Any>(
+            save = { draft ->
+                draft.createdId?.let { listOf(it) } ?: listOf(draft.open, draft.days.toIntArray(), draft.anchor)
+            },
+            restore = { values ->
+                RoutineDraft().apply {
+                    if (values.size == 1) {
+                        createdId = values[0] as Long
+                    } else {
+                        open = values[0] as Boolean
+                        days = (values[1] as IntArray).toSet()
+                        anchor = values[2] as String
+                    }
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun rememberRoutineDraft(j: UiJourney, toName: String = "") = key(toName, j.routineKey) {
+    rememberSaveable(saver = RoutineDraft.Saver) { RoutineDraft() }
+}
+
 @Composable
 internal fun RoutineForm(
     j: UiJourney,
     backdrop: GlassBackdropState,
-    onCreateRoutine: (Set<Int>, String, Int) -> Unit,
+    onCreateRoutine: (Set<Int>, String, Int) -> Long?,
     /** Il margine ai lati: zero dentro la lista, che ha gia' il suo. */
     inset: androidx.compose.ui.unit.Dp = 20.dp,
+    draft: RoutineDraft = rememberRoutineDraft(j),
 ) {
-    var open by remember { androidx.compose.runtime.mutableStateOf(false) }
-    var created by remember { androidx.compose.runtime.mutableStateOf(false) }
-    var days by remember {
-        androidx.compose.runtime.mutableStateOf(setOf(1, 2, 3, 4, 5))
-    }
-    var anchor by remember { androidx.compose.runtime.mutableStateOf("arrive") }
-
-    if (created) {
+    val createdId = draft.createdId
+    if (createdId != null) {
         // La promessa dipende da Android, non da noi: si fa solo se l'avviso
         // puo' arrivare. Si rilegge a ogni ritorno nell'app, perche' la
         // risposta alla richiesta delle notifiche arriva dopo che questa
         // frase e' gia' comparsa, e chi le accende dalle impostazioni torna
         // e trova la frase giusta invece di quella del rifiuto.
         val context = androidx.compose.ui.platform.LocalContext.current
+        // Oggi puo' eliminare la routine mentre la scheda Mappa e' ferma.
+        // Come il widget, rileggo anche dopo un cambio fatto da un'altra istanza.
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        var enabled by remember(createdId) { mutableStateOf(true) }
+        LaunchedEffect(lifecycle, draft, createdId) {
+            val store = Routines(context)
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                Routines.changes.collect {
+                    val created = store.list().firstOrNull { it.id == createdId }
+                    if (created != null) enabled = created.enabled else if (store.readable) draft.createdId = null
+                }
+            }
+        }
         var alertsOn by remember {
-            androidx.compose.runtime.mutableStateOf(
-                androidx.core.app.NotificationManagerCompat.from(context)
-                    .areNotificationsEnabled(),
-            )
+            mutableStateOf(NotifMotivo.ROUTINE.canPost(context))
         }
         androidx.lifecycle.compose.LifecycleEventEffect(
             androidx.lifecycle.Lifecycle.Event.ON_RESUME,
         ) {
-            alertsOn = androidx.core.app.NotificationManagerCompat.from(context)
-                .areNotificationsEnabled()
+            alertsOn = NotifMotivo.ROUTINE.canPost(context)
         }
         Text(
-            text = dev.antigravity.fluidtransit.data.routines.RoutineText.created(alertsOn),
+            text = dev.antigravity.fluidtransit.data.routines.RoutineText.created(alertsOn, enabled),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = inset, vertical = 10.dp),
@@ -861,13 +929,13 @@ internal fun RoutineForm(
         return
     }
 
-    if (!open) {
+    if (!draft.open) {
         Row(modifier = Modifier.padding(horizontal = inset, vertical = 10.dp)) {
             FluidButton(
                 text = "Fanne una routine",
                 style = FluidButtonStyle.Tinted,
                 leading = { Icon(FluidIcons.Schedule, contentDescription = null) },
-                onClick = { open = true },
+                onClick = { draft.open = true },
                 fillWidth = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -892,11 +960,11 @@ internal fun RoutineForm(
             "lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica",
         )
         for (d in 1..7) {
-            val on = d in days
+            val on = d in draft.days
             FluidCheckbox(
                 checked = on,
                 onCheckedChange = { checked ->
-                    days = if (checked) days + d else days - d
+                    draft.days = if (checked) draft.days + d else draft.days - d
                 },
                 label = shortLabels[d - 1],
                 contentDescription = nomi[d - 1],
@@ -906,15 +974,15 @@ internal fun RoutineForm(
 
     FluidGlassTabs(
         options = listOf("arrive", "depart"),
-        selected = anchor,
-        onSelect = { anchor = it },
+        selected = draft.anchor,
+        onSelect = { draft.anchor = it },
         size = FluidGlassTabsSize.Compact,
         label = { if (it == "arrive") "Arriva entro ${j.arrTime}" else "Parti alle ${j.depTime}" },
         modifier = Modifier
             .padding(horizontal = inset, vertical = 4.dp),
     )
 
-    if (days.isEmpty()) {
+    if (draft.days.isEmpty()) {
         // Messaggio tonale opaco (`glass = false`) dentro `BottomGlassPanel`:
         // evita di sovrapporre una seconda superficie AGSL rifrattiva al vetro
         // del pannello.
@@ -935,16 +1003,16 @@ internal fun RoutineForm(
             style = FluidGlassButtonStyle.Filled(fill = MaterialTheme.colorScheme.primary),
             backdrop = backdrop,
             onClick = {
-                if (days.isEmpty()) {
+                if (draft.days.isEmpty()) {
                     return@FluidDropletActionButton
                 }
+                val anchor = draft.anchor
                 val time = if (anchor == "arrive") j.arrTime else j.depTime
                 val minutes = time.split(':').let { it[0].toInt() * 60 + it[1].toInt() }
                 // "Arriva entro" si arrotonda in su ai 5 minuti: un margine
                 // onesto, non una promessa al secondo.
                 val anchorMinutes = if (anchor == "arrive") ((minutes + 4) / 5) * 5 else minutes
-                onCreateRoutine(days, anchor, anchorMinutes)
-                created = true
+                onCreateRoutine(draft.days, anchor, anchorMinutes)?.let(draft::created)
             },
             modifier = Modifier
                 .fillMaxWidth()

@@ -67,7 +67,8 @@ class Raptor(private val reader: BundleReader) {
     /** I ritardi live: tripIndex -> secondi. Vuota = solo orari programmati. */
     class Realtime(
         val delayByTrip: Map<Int, Int> = emptyMap(),
-        val canceledTrips: Set<Int> = emptySet(),
+        /** Indice di corsa -> origine del giorno di servizio osservato. */
+        val canceledTrips: CanceledTrips? = null,
         /**
          * Quando quei ritardi sono stati osservati. 0 = ignoto, e allora si
          * applicano senza guardare l'orologio (com'era prima).
@@ -183,8 +184,10 @@ class Raptor(private val reader: BundleReader) {
         to: Place,
         departAt: Instant,
         realtime: Realtime = Realtime.NONE,
-        windowSeconds: Int = 2 * 3600,
+        windowSeconds: Int = ServiceDays.DEPART_WINDOW_SECONDS,
         maxJourneys: Int = 5,
+        /** La routine limita la prima salita. A mano interessa anche il primo bus di domani. */
+        latestBoard: Instant? = null,
         /**
          * Chiamata dopo ogni scansione con i viaggi trovati FINORA, gia'
          * scremati e ordinati come il risultato finale.
@@ -237,7 +240,7 @@ class Raptor(private val reader: BundleReader) {
             ) {
                 runs++
                 checkStop(shouldStop)
-                val found = earliestArrival(from, to, access, egress, t, realtime, shouldStop)
+                val found = earliestArrival(from, to, access, egress, t, realtime, latestBoard, shouldStop)
                 if (found.isEmpty()) break
                 var minDep = Long.MAX_VALUE
                 for (j in found) {
@@ -290,7 +293,7 @@ class Raptor(private val reader: BundleReader) {
         to: Place,
         arriveBy: Instant,
         realtime: Realtime = Realtime.NONE,
-        windowSeconds: Int = 3 * 3600,
+        windowSeconds: Int = ServiceDays.ARRIVE_WINDOW_SECONDS,
         maxJourneys: Int = 5,
         notBefore: Instant? = null,
         /** Come in [plan]: il calcolo abbandonato esce con una `CancellationException`. */
@@ -514,6 +517,7 @@ class Raptor(private val reader: BundleReader) {
         egress: List<Reached>,
         departEpoch: Long,
         rt: Realtime,
+        latestBoard: Instant?,
         shouldStop: () -> Boolean = NEVER_STOP,
     ): List<Journey> {
         // Lo scratch si ripulisce dalle tracce della query precedente.
@@ -598,15 +602,33 @@ class Raptor(private val reader: BundleReader) {
                             curLastEff,
                         )
                         curLastEff = here
-                        if (here < bestArr[stop] && here < bestDest) {
+                        var arrival = here
+                        var trip = curTrip
+                        var dayStart = curDayStart
+                        if (rt.live?.skipped(curTrip, pos, curDayStart) == true) {
+                            // Si puo' restare a bordo. Per scendere qui, invece,
+                            // serve la prima corsa che ferma a entrambi i pali.
+                            val boardStop = reader.patternStop(pattern, curTripBoardPos)
+                            val next = earliestBoard(
+                                pattern, curTripBoardPos, roundArr[round - 1][boardStop] + slack, days, rt,
+                                if (round == 1) latestBoard?.epochSecond else null,
+                                alight = pos,
+                            )
+                            arrival = if (next == null) INF else {
+                                trip = next.trip
+                                dayStart = next.dayStart
+                                rideArrival(rt, trip, dayStart, count, curTripBoardPos, pos, next.dep)
+                            }
+                        }
+                        if (arrival < bestArr[stop] && arrival < bestDest) {
                             touched.add(stop)
-                            roundArr[round][stop] = here
-                            bestArr[stop] = here
+                            roundArr[round][stop] = arrival
+                            bestArr[stop] = arrival
                             parentKind[round][stop] = KIND_RIDE
-                            parentTrip[round][stop] = curTrip
+                            parentTrip[round][stop] = trip
                             parentBoardPos[round][stop] = curTripBoardPos
                             parentAlightPos[round][stop] = pos
-                            parentDayStart[round][stop] = curDayStart
+                            parentDayStart[round][stop] = dayStart
                             mark(stop)
                         }
                     }
@@ -615,7 +637,10 @@ class Raptor(private val reader: BundleReader) {
                     if (label < INF && pos < count - 1) {
                         val notBefore = label + slack
                         if (notBefore < here) {
-                            val found = earliestBoard(pattern, pos, notBefore, days, rt)
+                            val found = earliestBoard(
+                                pattern, pos, notBefore, days, rt,
+                                if (round == 1) latestBoard?.epochSecond else null,
+                            )
                             if (found != null && found.dep < here) {
                                 curTrip = found.trip
                                 curDayStart = found.dayStart
@@ -693,10 +718,13 @@ class Raptor(private val reader: BundleReader) {
         notBefore: Long,
         days: List<ServiceDay>,
         rt: Realtime,
+        notAfter: Long?,
+        alight: Int? = null,
     ): Board? {
         val first = reader.patternFirstTrip(pattern)
         val count = reader.patternTripCount(pattern)
         if (first < 0 || count == 0) return null
+        val canceled = rt.canceledTrips?.forBuild(reader.buildId)
         var best: Board? = null
         for (day in days) {
             val target = notBefore - day.startEpoch
@@ -717,22 +745,42 @@ class Raptor(private val reader: BundleReader) {
             for (kk in start until count) {
                 val trip = first + kk
                 val dep0 = reader.tripDeparture0(trip)
+                // Le corse sono ordinate per dep0. Nessuno scostamento
+                // di fermata o ritardo applicato puo' anticipare la salita.
+                if (notAfter != null && day.startEpoch + dep0 > notAfter) break
                 val bestSoFar = best
                 // Oltre questo dep0 nessuna corsa puo' battere la migliore.
                 if (bestSoFar != null && day.startEpoch + dep0 > bestSoFar.dep) break
-                if (trip in rt.canceledTrips) continue
                 if (!reader.serviceActive(reader.tripService(trip), day.dayIndex)) continue
+                if (canceled?.get(trip) == day.startEpoch ||
+                    rt.live?.canceled(trip, day.startEpoch) == true ||
+                    rt.live?.skipped(trip, pos, day.startEpoch) == true ||
+                    (alight != null && rt.live?.skipped(trip, alight, day.startEpoch) == true)
+                ) continue
                 val scheduled = day.startEpoch + dep0 +
                     reader.profileOffset(reader.tripProfile(trip), pos)
                 val delay = liveDelay(rt, trip, pos, count, scheduled)
                 val dep = scheduled + delay
-                if (dep < notBefore) continue
+                if (dep < notBefore || (notAfter != null && dep > notAfter)) continue
                 if (bestSoFar == null || dep < bestSoFar.dep) {
                     best = Board(trip, dep, day.startEpoch, delay)
                 }
             }
         }
         return best
+    }
+
+    private fun rideArrival(
+        rt: Realtime, trip: Int, dayStart: Long, stopCount: Int, boardPos: Int, alightPos: Int, boardEpoch: Long,
+    ): Long {
+        val start = dayStart + reader.tripDeparture0(trip)
+        val profile = reader.tripProfile(trip)
+        var eff = boardEpoch
+        for (p in (boardPos + 1)..alightPos) {
+            val sched = start + reader.profileOffset(profile, p)
+            eff = maxOf(sched + liveDelay(rt, trip, p, stopCount, sched), eff)
+        }
+        return eff
     }
 
     private fun reconstruct(
@@ -816,12 +864,7 @@ class Raptor(private val reader: BundleReader) {
                     // guardare solo la discesa avrebbe mostrato un arrivo
                     // piu' presto del vero, e una coincidenza stretta come
                     // comoda.
-                    var eff = schedBoard + delay
-                    for (p in (boardPos + 1)..alightPos) {
-                        val sched = dayStart + dep0 + reader.profileOffset(profile, p)
-                        eff = maxOf(sched + liveDelay(rt, trip, p, stopCount, sched), eff)
-                    }
-                    val arrivoEff = eff
+                    val arrivoEff = rideArrival(rt, trip, dayStart, stopCount, boardPos, alightPos, schedBoard + delay)
                     val boardStop = reader.patternStop(pattern, boardPos)
                     legs.add(
                         Leg.Ride(

@@ -1,6 +1,9 @@
 package dev.antigravity.fluidtransit
 
 import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,21 +14,28 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.foundation.ThemeMode
 import dev.antigravity.fluidengine.map.FluidGeoPoint
@@ -50,23 +60,34 @@ import dev.antigravity.fluidengine.ui.fluid.rememberGlassBackdrop
 import dev.antigravity.fluidtransit.data.nav.NavPlan
 import dev.antigravity.fluidtransit.data.nav.NavigationHolder
 import dev.antigravity.fluidtransit.data.nav.TravelMode
+import dev.antigravity.fluidtransit.data.notify.TransitNotify
+import dev.antigravity.fluidtransit.data.routines.RoutineText
+import dev.antigravity.fluidtransit.data.routines.Routines
+import dev.antigravity.fluidtransit.data.routines.saveAndSchedule
+import dev.antigravity.fluidtransit.data.store.SaveResult
 import dev.antigravity.fluidtransit.routing.Raptor
+import dev.antigravity.fluidtransit.ui.common.savedOrWarn
+import dev.antigravity.fluidtransit.ui.map.AccountSaveOption
 import dev.antigravity.fluidtransit.ui.map.BottomGlassPanel
 import dev.antigravity.fluidtransit.ui.map.CategoryChipsRow
 import dev.antigravity.fluidtransit.ui.map.CategoryFilter
 import dev.antigravity.fluidtransit.ui.map.FollowMode
+import dev.antigravity.fluidtransit.ui.map.JourneyDetailContent
 import dev.antigravity.fluidtransit.ui.map.MapCatalog
 import dev.antigravity.fluidtransit.ui.map.MapControlsGroup
 import dev.antigravity.fluidtransit.ui.map.MapTimeDialog
+import dev.antigravity.fluidtransit.ui.map.PickPointContent
 import dev.antigravity.fluidtransit.ui.map.PlacePanelContent
 import dev.antigravity.fluidtransit.ui.map.PlaceRef
 import dev.antigravity.fluidtransit.ui.map.RoutineForm
 import dev.antigravity.fluidtransit.ui.map.SearchGlass
 import dev.antigravity.fluidtransit.ui.map.Suggestion
 import dev.antigravity.fluidtransit.ui.map.UiJourney
+import dev.antigravity.fluidtransit.ui.map.UiLeg
 import dev.antigravity.fluidtransit.ui.map.UpdateCapsule
 import dev.antigravity.fluidtransit.ui.settings.TransitLicenses
 import dev.antigravity.fluidtransit.ui.theme.FluidTransitTheme
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -203,7 +224,10 @@ class Fase2MapAndR35Test {
                         backdrop = backdrop,
                         onDismiss = {},
                         onGo = {},
-                        onSave = { savedLabel = it },
+                        onSave = {
+                            savedLabel = it
+                            true
+                        },
                     )
                 }
             }
@@ -229,22 +253,262 @@ class Fase2MapAndR35Test {
     }
 
     @Test
+    fun `Salva qui apre subito il nome, e l'interruttore dell'account sta sopra`() {
+        var acceso by mutableStateOf(false)
+        val salvati = mutableListOf<Pair<String, Boolean>>()
+        compose.setContent {
+            FluidTransitTheme(settings = EngineSettings(themeMode = ThemeMode.LIGHT), systemBars = false) {
+                val backdrop = rememberGlassBackdrop()
+                Column(Modifier.fillMaxWidth()) {
+                    PlacePanelContent(
+                        ref = PlaceRef("Punto sulla mappa", "", 43.77310, 11.25560),
+                        backdrop = backdrop,
+                        onDismiss = {},
+                        onGo = {},
+                        startSaving = true,
+                        accountSave = AccountSaveOption(acceso, "Pampa Store ti chiede il permesso") { acceso = it },
+                        onSave = {
+                            salvati += it to acceso
+                            true
+                        },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Portami qui").assertDoesNotExist()
+        val interruttore = compose.onNodeWithContentDescription("Anche nell'Account Pampa", substring = true)
+        interruttore.assertIsOff()
+        val nomi = compose.onNodeWithText("Casa").fetchSemanticsNode().boundsInRoot
+        assertTrue(interruttore.fetchSemanticsNode().boundsInRoot.bottom <= nomi.top)
+        interruttore.performClick()
+        interruttore.assertIsOn()
+        compose.onNodeWithText("Casa").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("Casa" to true), salvati)
+        // Salvato, il modulo si chiude.
+        compose.onNodeWithText("Portami qui").assertIsDisplayed()
+    }
+
+    @Test
+    fun `col testo grande su una finestra bassa il modulo scorre fino a Salva`() {
+        // Visto disegnandolo: al campo del nome non restava un pixel e l'app si chiudeva
+        // (FluidTextField chiede un'altezza minima piu' grande della massima).
+        val salvati = mutableListOf<String>()
+        compose.setContent {
+            val base = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(base.density, fontScale = 2f)) {
+                FluidTransitTheme(settings = EngineSettings(themeMode = ThemeMode.LIGHT), systemBars = false) {
+                    val backdrop = rememberGlassBackdrop()
+                    Column(Modifier.fillMaxWidth().height(230.dp)) {
+                        PlacePanelContent(
+                            ref = PlaceRef("Punto sulla mappa", "", 43.77310, 11.25560),
+                            backdrop = backdrop,
+                            onDismiss = {},
+                            onGo = {},
+                            startSaving = true,
+                            accountSave = AccountSaveOption(false, "Pampa Store ti chiede il permesso") {},
+                            onSave = {
+                                salvati += it
+                                true
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("Oppure un nome tuo…").performScrollTo().performTextInput("Cancello")
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Salva").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("Cancello"), salvati)
+    }
+
+    @Test
+    fun `da lontano un punto non si salva, e il pannello dice perche'`() {
+        var vicino by mutableStateOf(false)
+        var salvato = 0
+        compose.setContent {
+            FluidTransitTheme(settings = EngineSettings(themeMode = ThemeMode.LIGHT), systemBars = false) {
+                PickPointContent(closeEnough = vicino, onSaveHere = { salvato++ }, onDismiss = {})
+            }
+        }
+        compose.onNodeWithText("Avvicina la mappa fino alle strade").assertIsDisplayed()
+        compose.onNodeWithText("Salva qui").performClick()
+        assertEquals(0, salvato)
+        compose.onNodeWithText("Dove sono").assertDoesNotExist()
+        compose.runOnIdle { vicino = true }
+        compose.onNodeWithText("Salva qui").performClick()
+        compose.runOnIdle { assertEquals(1, salvato) }
+    }
+
+    private fun viaggio(legs: List<UiLeg> = emptyList(), corsa: String = "17") = UiJourney(
+        depTime = "07:45",
+        arrTime = "08:13",
+        durationLabel = "28 min",
+        transfers = 0,
+        walkMin = 4,
+        walkOnly = false,
+        hasLive = true,
+        pills = listOf("17" to 0xE5484D),
+        legs = legs,
+        raw = Raptor.Journey(legs = emptyList(), transfers = 0, walkSeconds = 240),
+        routineKey = corsa,
+    )
+
+    @Test
+    fun `la bozza fuori schermo torna dopo la rotazione solo per lo stesso viaggio`() {
+        val restore = StateRestorationTester(compose)
+        val legs = List(30) { UiLeg.Walk(1, "Tappa $it", "07:45") }
+        var corsa by mutableStateOf("prima")
+        var saved: Triple<Set<Int>, String, Int>? = null
+        restore.setContent {
+            FluidTransitTheme(settings = EngineSettings(themeMode = ThemeMode.LIGHT), systemBars = false) {
+                Column(Modifier.fillMaxSize()) {
+                    JourneyDetailContent(
+                        j = viaggio(legs, corsa),
+                        toName = "Scuola",
+                        onDismiss = {},
+                        backdrop = rememberGlassBackdrop(),
+                        onCreateRoutine = { days, anchor, minutes ->
+                            saved = Triple(days, anchor, minutes)
+                            null
+                        },
+                    )
+                }
+            }
+        }
+        fun scorri(index: Int) = compose.onNode(hasScrollToIndexAction()).performScrollToIndex(index)
+        scorri(legs.size)
+        compose.onNodeWithText("Fanne una routine").performClick()
+        scorri(legs.size)
+        compose.onNodeWithContentDescription("venerdì").performClick()
+        compose.onNodeWithText("Parti alle 07:45").performClick()
+        scorri(0)
+        compose.onNodeWithContentDescription("Crea la routine").assertDoesNotExist()
+        restore.emulateSavedInstanceStateRestore()
+        scorri(legs.size)
+        compose.onNodeWithContentDescription("Crea la routine").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(Triple(setOf(1, 2, 3, 4), "depart", 465), saved)
+
+        // Stessi orari e stessa destinazione, ma un'altra corsa.
+        compose.runOnIdle { corsa = "seconda" }
+        scorri(legs.size)
+        compose.onNodeWithText("Fanne una routine").assertIsDisplayed()
+    }
+
+    @Test
+    fun `una scrittura fallita non conferma non arma la sveglia e lascia il modulo compilato`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val file = File(context.filesDir, "routines.json")
+        // Il file puo' nascere, ma la scrittura di Durable accanto e' impossibile.
+        assertTrue(File(file.path + ".part").mkdir())
+        val store = Routines(file)
+        val prefs = context.getSharedPreferences("routine_alarms", Context.MODE_PRIVATE)
+        val id = 742L
+        var confirmed = false
+        val attempts = mutableListOf<Triple<Set<Int>, String, Int>>()
+        compose.setContent {
+            FluidTransitTheme(settings = EngineSettings(themeMode = ThemeMode.LIGHT), systemBars = false) {
+                val scope = rememberCoroutineScope()
+                Column(Modifier.fillMaxWidth()) {
+                    RoutineForm(viaggio(), rememberGlassBackdrop(), onCreateRoutine = { days, anchor, minutes ->
+                        attempts += Triple(days, anchor, minutes)
+                        val r = Routines.Routine(id, "Casa", 43.7, 11.2, 43.8, 11.3, "Casa", days, anchor, minutes, true)
+                        val saved = store.saveAndSchedule(context, r).savedOrWarn(scope, null) { confirmed = true }
+                        if (saved) id else null
+                    })
+                }
+            }
+        }
+        compose.onNodeWithText("Fanne una routine").performClick()
+        compose.onNodeWithContentDescription("lunedì").performClick()
+        compose.onNodeWithText("Parti alle 07:45").performClick()
+        compose.onNodeWithContentDescription("Crea la routine").performClick()
+        compose.waitForIdle()
+        assertFalse(confirmed)
+        assertFalse(prefs.contains(id.toString()))
+        assertFalse(file.exists())
+        compose.onNodeWithText("Routine creata", substring = true).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Crea la routine").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        assertEquals(List(2) { Triple(setOf(2, 3, 4, 5), "depart", 465) }, attempts)
+        assertTrue(confirmed)
+        assertTrue(prefs.contains(id.toString()))
+    }
+
+    @Test
+    fun `la conferma resta se non si legge e sparisce quando Oggi elimina la routine`() {
+        val restore = StateRestorationTester(compose)
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = Routines(context)
+        val file = File(context.filesDir, "routines.json")
+        val backup = File(context.filesDir, "temporaneo.json")
+        val attempts = mutableListOf<Triple<Set<Int>, String, Int>>()
+        restore.setContent {
+            FluidTransitTheme(settings = EngineSettings(themeMode = ThemeMode.LIGHT), systemBars = false) {
+                Column(Modifier.fillMaxWidth()) {
+                    RoutineForm(viaggio(), rememberGlassBackdrop(), onCreateRoutine = { days, anchor, minutes ->
+                        attempts += Triple(days, anchor, minutes)
+                        val r = Routines.Routine(1, "Casa", 43.7, 11.2, 43.8, 11.3, "Casa", days, anchor, minutes, true)
+                        if (store.add(r) == SaveResult.SAVED) r.id else null
+                    })
+                }
+            }
+        }
+        compose.onNodeWithText("Fanne una routine").performClick()
+        compose.onNodeWithContentDescription("lunedì").performClick()
+        compose.onNodeWithText("Parti alle 07:45").performClick()
+        compose.onNodeWithContentDescription("Crea la routine").performClick()
+        compose.onNodeWithText("Routine creata", substring = true).assertIsDisplayed()
+
+        // La lettura al ripristino fallisce, ma il file non e' stato cancellato.
+        assertTrue(file.renameTo(backup))
+        assertTrue(file.mkdir())
+        restore.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("Routine creata", substring = true).assertIsDisplayed()
+        assertTrue(file.delete())
+        assertTrue(backup.renameTo(file))
+
+        compose.runOnIdle { assertEquals(SaveResult.SAVED, store.remove(1)) }
+        compose.onNodeWithText("Routine creata", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Fanne una routine").performClick()
+        compose.onNodeWithContentDescription("Crea la routine").performClick()
+        compose.waitForIdle()
+        assertEquals(Triple(setOf(2, 3, 4, 5), "depart", 465), attempts.first())
+        assertEquals(Triple(setOf(1, 2, 3, 4, 5), "arrive", 495), attempts.last())
+    }
+
+    @Test
+    fun `la routine non promette l'avviso se e' spento solo il suo canale`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val nm = context.getSystemService(NotificationManager::class.java)
+        val channel = TransitNotify.ChannelRoutine
+        nm.deleteNotificationChannel(channel.id)
+        nm.createNotificationChannel(NotificationChannel(channel.id, channel.name, NotificationManager.IMPORTANCE_NONE))
+        assertTrue(nm.areNotificationsEnabled())
+        compose.setContent {
+            FluidTransitTheme(settings = EngineSettings(themeMode = ThemeMode.LIGHT), systemBars = false) {
+                Column(Modifier.fillMaxWidth()) {
+                    RoutineForm(viaggio(), rememberGlassBackdrop(), onCreateRoutine = { days, anchor, minutes ->
+                        val r = Routines.Routine(1, "Casa", 43.7, 11.2, 43.8, 11.3, "Casa", days, anchor, minutes, true)
+                        if (Routines(context).add(r) == SaveResult.SAVED) r.id else null
+                    })
+                }
+            }
+        }
+        compose.onNodeWithText("Fanne una routine").performClick()
+        compose.onNodeWithContentDescription("Crea la routine").performClick()
+        compose.onNodeWithText(RoutineText.created(false)).assertIsDisplayed()
+        compose.onNodeWithText(RoutineText.created(true)).assertDoesNotExist()
+    }
+
+    @Test
     fun `RoutineForm con FluidCheckbox, FluidGlassTabs e FluidInputErrorPill blocca i giorni vuoti`() {
         var createdDays: Set<Int>? = null
         var createdAnchor: String? = null
         var createdMinutes: Int? = null
-        val journey = UiJourney(
-            depTime = "07:45",
-            arrTime = "08:13",
-            durationLabel = "28 min",
-            transfers = 0,
-            walkMin = 4,
-            walkOnly = false,
-            hasLive = true,
-            pills = listOf("17" to 0xE5484D),
-            legs = emptyList(),
-            raw = Raptor.Journey(legs = emptyList(), transfers = 0, walkSeconds = 240),
-        )
+        val journey = viaggio()
 
         compose.setContent {
             FluidTransitTheme(settings = EngineSettings(themeMode = ThemeMode.DARK), systemBars = false) {
@@ -257,6 +521,7 @@ class Fase2MapAndR35Test {
                             createdDays = days
                             createdAnchor = anchor
                             createdMinutes = minutes
+                            null
                         },
                     )
                 }
@@ -355,6 +620,32 @@ class Fase2MapAndR35Test {
         compose.onNodeWithText("Adesso").performClick()
         compose.waitForIdle()
         assertTrue(nowPicked)
+    }
+
+    @Test
+    fun `il giorno sotto le schede e' quello confermato da Fatto`() {
+        val wednesday = java.time.Instant.parse("2026-12-23T12:00:00Z").toEpochMilli()
+        val friday = java.time.Instant.parse("2026-12-25T07:30:00Z").epochSecond
+        var chosen: Pair<String, Long>? = null
+        compose.setContent {
+            FluidTransitTheme(settings = EngineSettings(themeMode = ThemeMode.LIGHT), systemBars = false) {
+                val host = rememberFluidGlassModalHostState()
+                CompositionLocalProvider(LocalFluidGlassModalHostState provides host) {
+                    Box(Modifier.fillMaxSize()) {
+                        MapTimeDialog(
+                            visible = true, journeyTimeMode = "arrive", journeyTimeEpoch = friday,
+                            onNow = {}, onChoose = { mode, epoch -> chosen = mode to epoch },
+                            onDismiss = {}, nowMillis = { wednesday },
+                        )
+                        FluidGlassModalHost(state = host, backdrop = rememberGlassBackdrop())
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("25 dicembre").assertIsDisplayed()
+        compose.onNodeWithText("Fatto").performClick()
+        compose.waitForIdle()
+        assertEquals("arrive" to friday, chosen)
     }
 
     @Test

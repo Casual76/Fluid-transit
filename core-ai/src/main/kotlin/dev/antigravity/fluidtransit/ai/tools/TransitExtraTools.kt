@@ -6,8 +6,8 @@ import dev.antigravity.fluidengine.ai.tools.Args.str
 import dev.antigravity.fluidengine.ai.tools.Schema
 import dev.antigravity.fluidengine.ai.tools.ToolText
 import dev.antigravity.fluidtransit.routing.BundleReader
-import dev.antigravity.fluidtransit.routing.Ftb
 import dev.antigravity.fluidtransit.routing.DepartureText
+import dev.antigravity.fluidtransit.routing.ServiceDays
 import dev.antigravity.fluidtransit.routing.Times
 import dev.antigravity.fluidtransit.routing.WhenText
 import java.time.LocalDate
@@ -147,19 +147,16 @@ class StopDayScheduleTool : TransitTool {
     val today = Resolve.today(ctx)
     val date = Resolve.parseDay(today, args.str("giorno"))
       ?: return "errore: giorno non capito (oggi, domani, un giorno della settimana, o aaaa-mm-gg)"
-    // Un giorno fuori dal bundle non e' un giorno senza corse: `nextDepartures` lo salta e
-    // tornerebbe una lista vuota, cioe' "non passa niente" detto come un fatto del mondo mentre
-    // e' un buco dei nostri dati.
-    Resolve.coverageError(reader, date, today)?.let { return it }
     // Una fascia non capita si dice, non si sostituisce con un'altra: rispondere su un'ora diversa
     // da quella chiesta e' peggio che chiedere di riprovare.
+    val invalid = "errore: fascia oraria non capita (es. dalle 07:00 alle 09:00, anche oltre mezzanotte: dalle 23:00 alle 02:00)"
     val window = DayWindow.parse(
       args.str("dalle"),
       args.str("alle"),
       DayWindow.serviceDayEndMinutes(reader.maxTripEndSeconds),
-    ) ?: return "errore: fascia oraria non capita (es. dalle 07:00 alle 09:00, anche oltre mezzanotte: dalle 23:00 alle 02:00)"
-    val dayStart = Ftb.serviceDayStart(date, ctx.zone)
-    val start = dayStart.plusSeconds(window.fromMinutes * 60L)
+    ) ?: return invalid
+    val interval = window.on(date, ctx.zone)
+    if (interval.end <= interval.start) return invalid
     val lineFilter = args.str("linea")?.let { q -> ctx.transit.findRoutes(q, 1).firstOrNull()?.routeIndex }
     // Senza tetto: `corse` deve essere il totale vero, e "prima" e "ultima" quelle vere. Con
     // `limit = 60` il numero si fermava a sessanta e l'ultimo bus della giornata non c'era.
@@ -170,7 +167,13 @@ class StopDayScheduleTool : TransitTool {
     // cadono dopo la mezzanotte di quel giorno. Con un "alle" esplicito oltre la mezzanotte, il
     // giorno dopo e' quello che si e' chiesto e resta.
     val mezzanotteDopo = date.plusDays(1).atStartOfDay(ctx.zone).toInstant()
-    val soloIlGiorno = args.str("alle") == null
+    val soloIlGiorno = window.throughLastTrip
+    // Senza "alle" la coda della notte e' del servizio chiesto: non
+    // stiamo promettendo anche gli orari del giorno dopo.
+    val end = if (soloIlGiorno) mezzanotteDopo.minusSeconds(1) else interval.end
+    val warning = DepartureText.warning(
+      ServiceDays.coverage(reader, minOf(interval.start, end), end, ctx.zone),
+    )
     // Tutte le banchine della fermata, come fa il tabellone: da un palo solo "il primo bus di
     // domani" e "l'ultimo" erano quelli di una direzione. La regola e' quella di
     // `Departures.oneRowPerBus`: di ogni corsa si tiene il palo preferito (il trovato per
@@ -179,7 +182,7 @@ class StopDayScheduleTool : TransitTool {
     // piu' tardi "l'ultimo bus di stasera" era sbagliato.
     val poli = (listOf(stop) + ctx.transit.siblings(stop).filter { it != stop }).distinct()
     val daiPoli = poli.map { palo ->
-      reader.nextDepartures(palo, start, limit = Int.MAX_VALUE, horizonSeconds = window.horizonSeconds, zone = ctx.zone)
+      reader.nextDepartures(palo, interval.start, limit = Int.MAX_VALUE, horizonSeconds = interval.horizonSeconds, zone = ctx.zone)
     }
     val departures = onePolePerTrip(daiPoli)
       .sortedBy { it.instant }
@@ -193,12 +196,14 @@ class StopDayScheduleTool : TransitTool {
     // scriverlo, "alle 06:10 di notte", sembrerebbe una fascia che nessuno ha chiesto.
     val fino = if (soloIlGiorno) "fino all'ultima corsa" else "alle ${label(window.toMinutes)}"
     if (departures.isEmpty()) {
+      if (warning != null) return warning.message
       return "da ${reader.stopName(stop)} non passa niente il $giornoEsteso dalle ${label(window.fromMinutes)} $fino"
     }
     return ToolText.build {
       line("fermata", reader.stopName(stop))
       val giorno = if (giornoRelativo == giornoEsteso) giornoEsteso else "$giornoRelativo, $giornoEsteso"
       line("giorno", "$giorno, dalle ${label(window.fromMinutes)} $fino")
+      warning?.let { line(it.title) }
       line("corse", departures.size)
       // Prima e ultima stanno sopra l'elenco: e' l'elenco che il tetto di caratteri taglia in
       // fondo, e "a che ora finisce il servizio" e' proprio la riga che non deve mancare.
@@ -268,18 +273,33 @@ class NextBusForTool : TransitTool {
     // SUA direzione, che e' quello trovato dalla ricerca solo una volta su due. Si cercano tutte
     // le banchine, o "non parte niente verso Piazza Dalmazia" era detto con il bus li'.
     val targetStops = target?.let { ctx.transit.siblings(it.stopIndex).toSet().ifEmpty { setOf(it.stopIndex) } }.orEmpty()
+    val live = ctx.transit.live(reader)
     val matching = board.rows.filter { d ->
-      d.destination.lowercase().contains(wanted) ||
-        targetStops.isNotEmpty() && passesThrough(reader, d.patternIndex, d.positionInPattern, targetStops)
+      val last = reader.patternStopCount(d.patternIndex) - 1
+      // Su un anello si puo' scendere al secondo passaggio. Se invece
+      // li salta tutti, la somiglianza col capolinea non basta.
+      var found = false
+      if (targetStops.isNotEmpty()) {
+        for (pos in (d.positionInPattern + 1)..last) {
+          if (reader.patternStop(d.patternIndex, pos) !in targetStops) continue
+          found = true
+          if (d.canAlight(pos, live)) return@filter true
+        }
+      }
+      !found && d.destination.lowercase().contains(wanted) && d.canAlight(last, live)
     }
     if (matching.isEmpty()) {
-      val destinations = board.rows.map { it.destination }.filter { it.isNotBlank() }.distinct()
+      DepartureText.warning(board)?.let { return it.message }
+      val destinations = board.rows
+        .filter { it.canAlight(reader.patternStopCount(it.patternIndex) - 1, live) }
+        .map { it.destination }.filter { it.isNotBlank() }.distinct()
       return "da ${reader.stopName(stop)} non parte niente verso \"$wanted\" nelle prossime tre ore" +
         (if (destinations.isEmpty()) "" else "; da qui si va verso: ${destinations.joinToString(", ")}")
     }
     return ToolText.build {
       line("da", board.stopName.ifEmpty { reader.stopName(stop) })
       line("verso", target?.name ?: wanted)
+      DepartureText.warning(board)?.let { line(it.title) }
       matching.take(5).forEach { d ->
         val phrase = DepartureText.phrase(d, board.computedAtEpoch)
         line(
@@ -289,10 +309,6 @@ class NextBusForTool : TransitTool {
       }
     }
   }
-
-  /** Vero se il percorso, dopo la fermata di salita, tocca una delle banchine della fermata cercata. */
-  private fun passesThrough(reader: BundleReader, pattern: Int, from: Int, stopIndexes: Set<Int>): Boolean =
-    ((from + 1) until reader.patternStopCount(pattern)).any { reader.patternStop(pattern, it) in stopIndexes }
 }
 
 /** Se i dati dal vivo stanno arrivando: la differenza fra "il bus è in ritardo" e "non lo so". */
@@ -304,7 +320,7 @@ class NetworkStatusTool : TransitTool {
 
   override suspend fun answer(args: JsonObject, ctx: ToolContext): String = ToolText.build {
     line("dati dal vivo", ctx.transit.realtimeStatus())
-    line("orario offline", ctx.transit.dataStatus())
+    line("orario offline", ctx.transit.dataStatus(ctx.nowEpoch))
   }
 }
 
@@ -335,12 +351,12 @@ class WhenToLeaveTool : TransitTool {
       ?: return "errore: giorno non capito (oggi, domani, un giorno della settimana, o aaaa-mm-gg)"
     val arriveBy = Resolve.timeOn(ctx, day, args.str("entro")) ?: return "errore: ora di arrivo non capita (es. 08:30)"
     if (Resolve.alreadyPassedToday(ctx, day, arriveBy)) return Resolve.PASSED_TODAY
-    if (day != null) {
-      ctx.transit.reader?.let { r -> Resolve.coverageError(r, day, today)?.let { return it } }
-    }
     if (day == null || day == today) ctx.transit.ensureLive(vehicles = false)
     val journeys = ctx.transit.plan(from.lat, from.lon, to.lat, to.lon, departAtEpoch = null, arriveByEpoch = arriveBy)
+    val warning = Resolve.journeyWarning(ctx, null, arriveBy)
     if (journeys.isEmpty()) {
+      if (warning != null) return warning.message
+      if (ctx.transit.reader == null) return NO_DATA
       val giorno = WhenText.dayWord(arriveBy, ctx.nowEpoch, ctx.zone)?.let { " ($it)" }.orEmpty()
       return "nessun itinerario per arrivare a ${to.name} entro le ${Times.hhmm(arriveBy, ctx.zone)}$giorno"
     }
@@ -351,6 +367,7 @@ class WhenToLeaveTool : TransitTool {
       // Ogni orario dice il suo giorno quando non e' oggi, e la partenza dice fra quanto con le
       // stesse parole delle altre superfici: alle 23:00 "parti alle 06:40 (461 min)" era la
       // partenza di domattina scritta come un numero da dividere per sessanta, senza il giorno.
+      warning?.let { line(it.title) }
       line("per arrivare entro", WhenText.clock(arriveBy, ctx.nowEpoch, ctx.zone))
       line("parti", WhenText.atClockWithWait(best.departure.epochSecond, ctx.nowEpoch, ctx.zone))
       line("arrivo previsto", WhenText.clock(best.arrival.epochSecond, ctx.nowEpoch, ctx.zone))

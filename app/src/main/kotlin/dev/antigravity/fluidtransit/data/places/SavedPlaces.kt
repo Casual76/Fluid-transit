@@ -2,6 +2,8 @@ package dev.antigravity.fluidtransit.data.places
 
 import android.content.Context
 import dev.antigravity.fluidtransit.data.store.JsonArchive
+import dev.antigravity.fluidtransit.data.store.SaveResult
+import dev.antigravity.fluidtransit.data.store.afterWrite
 import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
@@ -56,27 +58,27 @@ class SavedPlaces(file: File) {
 
     /** Un'etichetta esiste una volta sola: salvare "Casa" altrove la sposta. */
     @Synchronized
-    fun add(label: String, lat: Double, lon: Double) {
+    fun add(label: String, lat: Double, lon: Double): SaveResult {
         val cleaned = label.trim().ifEmpty { "Posto salvato" }
-        val before = archive.read() ?: return
+        val before = archive.read() ?: return SaveResult.READ_FAILED
         val current = before.value
         val replacedIds = current.filter { it.label.equals(cleaned, ignoreCase = true) }.map { it.id }
         val kept = current.filter { !it.label.equals(cleaned, ignoreCase = true) }
         var id = System.currentTimeMillis()
         while (current.any { it.id == id }) id++
         val entry = Entry(id, cleaned, lat, lon)
-        if (write(before, kept + entry)) {
+        return afterWrite(write(before, kept + entry)) {
             onMutation?.invoke(Mutation.Added(entry, replacedIds))
         }
     }
 
     @Synchronized
-    fun remove(id: Long) {
-        val before = archive.read() ?: return
+    fun remove(id: Long): SaveResult {
+        val before = archive.read() ?: return SaveResult.READ_FAILED
         val current = before.value
-        val removed = current.firstOrNull { it.id == id } ?: return
+        val removed = current.firstOrNull { it.id == id } ?: return SaveResult.UNCHANGED
         val next = current.filter { it.id != id }
-        if (write(before, next)) {
+        return afterWrite(write(before, next)) {
             onMutation?.invoke(Mutation.Removed(removed))
         }
     }
@@ -87,11 +89,11 @@ class SavedPlaces(file: File) {
      * stessa etichetta, preserva il salvataggio piu' recente senza sovrascriverlo.
      */
     @Synchronized
-    fun restore(entry: Entry) {
-        val before = archive.read() ?: return
+    fun restore(entry: Entry): SaveResult {
+        val before = archive.read() ?: return SaveResult.READ_FAILED
         val current = before.value
-        if (current.any { it.id == entry.id || it.label.equals(entry.label, ignoreCase = true) }) return
-        if (write(before, current + entry)) {
+        if (current.any { it.id == entry.id || it.label.equals(entry.label, ignoreCase = true) }) return SaveResult.UNCHANGED
+        return afterWrite(write(before, current + entry)) {
             onMutation?.invoke(Mutation.Restored(entry))
         }
     }

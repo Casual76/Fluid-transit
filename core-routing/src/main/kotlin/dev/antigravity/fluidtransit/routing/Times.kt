@@ -62,6 +62,16 @@ object Times {
     }
 
     /**
+     * Lo stesso ritardo di [delayLabel] in tre caratteri: "+15".
+     *
+     * Per il widget piccolo, dove "+15 min di ritardo" non ci sta e il ritardo
+     * si capiva solo dal colore: su una home vista di sfuggita, o da chi non
+     * distingue l'ambra dal verde, un bus con un quarto d'ora di ritardo era
+     * uguale a uno puntuale. Il numero e' arrotondato come in [delayLabel].
+     */
+    fun delayShort(delaySeconds: Int): String = "+${toMinutes(delaySeconds)}"
+
+    /**
      * Una durata detta come la direbbe una persona.
      *
      * "240 min" e' un numero che si deve convertire in testa prima di capirlo,

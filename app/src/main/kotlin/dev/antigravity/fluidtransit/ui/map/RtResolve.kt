@@ -2,7 +2,9 @@ package dev.antigravity.fluidtransit.ui.map
 
 import dev.antigravity.fluidtransit.data.rt.RtDelays
 import dev.antigravity.fluidtransit.data.rt.RtVehicles
+import dev.antigravity.fluidtransit.routing.CanceledTrips
 import dev.antigravity.fluidtransit.routing.BundleReader
+import dev.antigravity.fluidtransit.routing.ServiceDays
 
 /**
  * Lo snapshot realtime risolto contro il bundle: hash → indici, indici →
@@ -15,7 +17,7 @@ class ResolvedRt(
     val busMetaByKey: Map<Int, BusMeta>,
     /** tripIndex → ritardo in secondi, dal feed trip-updates. */
     val delayByTrip: Map<Int, Int>,
-    val canceledTrips: Set<Int>,
+    val canceledTrips: CanceledTrips,
     /** tripIndex → vehKey del bus vivo che sta facendo quella corsa. */
     val vehicleByTrip: Map<Int, Int>,
     /** Percentuale di trip_id del feed riconosciuti nel bundle: diagnostica. */
@@ -38,6 +40,27 @@ class BusMeta(
     val lon: Double,
     val fixAgeSec: Int,
 )
+
+// Al capolinea il veicolo conserva la chiave e cambia corsa. Se manca
+// l'hash, solo un indice risolto nello stesso bundle puo' confermarla.
+internal fun ResolvedRt.vehicleFor(ref: TripRef, currentBuild: Long?): BusMeta? {
+    if (buildId != currentBuild) return null
+    val meta = busMetaByKey[ref.vehKey] ?: return null
+    val sameTrip = if (ref.tripHash != 0L && meta.tripHash != 0L) {
+        ref.tripHash == meta.tripHash
+    } else {
+        ref.tripIndex >= 0 && ref.tripIndex == meta.tripIndex
+    }
+    return meta.takeIf { sameTrip }
+}
+
+// Il feed puo' nominare due corse dello stesso bus. Sulla mappa vince
+// il rilevamento piu' fresco: solo quella corsa offre il volo sul mezzo.
+internal fun ResolvedRt.vehicleForDeparture(trip: Int, currentBuild: Long, canceled: Boolean): BusMeta? {
+    if (canceled || trip < 0 || buildId != currentBuild) return null
+    val key = vehicleByTrip[trip] ?: return null
+    return busMetaByKey[key]?.takeIf { it.tripIndex == trip }
+}
 
 /** Il grigio dei bus di cui il bundle non sa niente. */
 private const val UNKNOWN_COLOR = 0x8A8A93
@@ -198,13 +221,14 @@ fun resolveRt(reader: BundleReader, vehicles: RtVehicles, delays: RtDelays?): Re
     }
 
     val delayByTrip = HashMap<Int, Int>()
-    val canceled = HashSet<Int>()
+    val canceled = HashMap<Int, Long>()
     if (delays != null) {
         for (d in delays.byTripHash.values) {
             val tripIndex = resolveTrip(d.tripHash, d.routeHash, d.direction, d.startTimeSec)
             if (tripIndex < 0) continue
             if (d.canceled) {
-                canceled.add(tripIndex)
+                val observed = delays.feedTimestamp.takeIf { it > 0 } ?: delays.generatedAt
+                canceled[tripIndex] = ServiceDays.observedStart(reader, tripIndex, observed)
             } else if (!d.noData) {
                 delayByTrip[tripIndex] = d.delaySec
             }
@@ -215,7 +239,7 @@ fun resolveRt(reader: BundleReader, vehicles: RtVehicles, delays: RtDelays?): Re
         buses = buses,
         busMetaByKey = metaByKey,
         delayByTrip = delayByTrip,
-        canceledTrips = canceled,
+        canceledTrips = CanceledTrips(reader.buildId, canceled),
         vehicleByTrip = vehicleByTrip,
         resolvedPercent = if (withTripId > 0) resolved * 100 / withTripId else null,
         buildId = reader.buildId,

@@ -193,7 +193,7 @@ fun NearbyCapsule(
                 text = if (guaio == DepartureText.Trouble.NIENTE_A_BREVE) {
                     "Qui intorno non passa niente a breve"
                 } else {
-                    DepartureText.empty(guaio).title
+                    DepartureText.empty(board).title
                 },
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -290,7 +290,7 @@ fun NearbyPanelContent(
             // ricerca a vuoto, e il pannello dava del servizio fermo a una
             // zona in cui non c'e' proprio una fermata da guardare.
             val guaio = DepartureText.trouble(board)
-            val parole = DepartureText.empty(guaio)
+            val parole = DepartureText.empty(board)
             val nienteABreve = guaio == DepartureText.Trouble.NIENTE_A_BREVE
             FluidEmptyState(
                 title = if (nienteABreve) "Niente a breve, qui intorno" else parole.title,

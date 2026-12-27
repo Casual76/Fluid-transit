@@ -6,6 +6,7 @@ import dev.antigravity.fluidtransit.data.rt.RtTripPrediction
 import dev.antigravity.fluidtransit.routing.BundleReader
 import dev.antigravity.fluidtransit.routing.Certainty
 import dev.antigravity.fluidtransit.routing.LiveTimes
+import dev.antigravity.fluidtransit.routing.ServiceDays
 import dev.antigravity.fluidtransit.routing.StopSequenceMapping
 
 /**
@@ -37,7 +38,6 @@ import dev.antigravity.fluidtransit.routing.StopSequenceMapping
 class LiveFromPredictions(
     private val byTrip: Map<Int, Resolved>,
     private val fallback: LiveTimes,
-    private val canceledTrips: Set<Int>,
     private val withVehicle: Set<Int>,
     private val feedTimestamp: Long,
     /**
@@ -76,6 +76,8 @@ class LiveFromPredictions(
         val trip: RtTripPrediction,
         /** `seq - posizione`. Null se non si e' potuto verificare. */
         val offset: Int?,
+        /** Solo se il feed dichiara una cancellazione o una fermata saltata. */
+        val dayStartEpoch: Long?,
     )
 
     /** Quante corse del feed si sono agganciate a una corsa del bundle. */
@@ -138,8 +140,11 @@ class LiveFromPredictions(
     override fun covers(tripIndex: Int): Boolean =
         byTrip.containsKey(tripIndex) || fallback.covers(tripIndex)
 
-    override fun canceled(tripIndex: Int): Boolean =
-        tripIndex in canceledTrips || byTrip[tripIndex]?.trip?.canceled == true
+    override fun canceled(tripIndex: Int, dayStartEpoch: Long): Boolean {
+        val r = byTrip[tripIndex]
+        if (r != null && r.dayStartEpoch == dayStartEpoch && r.trip.canceled) return true
+        return fallback.canceled(tripIndex, dayStartEpoch)
+    }
 
     /**
      * Il feed dichiara che il mezzo salta questa fermata.
@@ -147,8 +152,9 @@ class LiveFromPredictions(
      * E' il fatto nuovo che prima non avevamo: la corsa c'e' ma non passa di
      * qui. Mostrarla in ritardo sarebbe peggio che non mostrarla.
      */
-    override fun skipped(tripIndex: Int, position: Int): Boolean {
+    override fun skipped(tripIndex: Int, position: Int, dayStartEpoch: Long): Boolean {
         val r = byTrip[tripIndex] ?: return false
+        if (r.dayStartEpoch != dayStartEpoch) return false
         val offset = r.offset ?: return false
         val targetSeq = position + offset
         return r.trip.points.any { it.stopSeq == targetSeq && it.skipped }
@@ -207,7 +213,6 @@ class LiveFromPredictions(
             reader: BundleReader,
             set: RtPredictionSet,
             fallback: LiveTimes,
-            canceledTrips: Set<Int>,
             withVehicle: Set<Int>,
         ): LiveFromPredictions {
             val byTrip = HashMap<Int, Resolved>(set.byTripHash.size * 2)
@@ -237,12 +242,15 @@ class LiveFromPredictions(
                         reader.stopIdHash(reader.patternStop(pattern, position)).toInt()
                     }
                 }
-                byTrip[tripIndex] = Resolved(t, offset)
+                val dayStart = if (t.canceled || t.points.any { it.skipped }) {
+                    val observed = set.feedTimestamp.takeIf { it > 0 } ?: set.generatedAt
+                    ServiceDays.observedStart(reader, tripIndex, observed)
+                } else null
+                byTrip[tripIndex] = Resolved(t, offset, dayStart)
             }
             return LiveFromPredictions(
                 byTrip = byTrip,
                 fallback = fallback,
-                canceledTrips = canceledTrips,
                 withVehicle = withVehicle,
                 feedTimestamp = set.feedTimestamp,
                 set = set,

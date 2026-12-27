@@ -45,6 +45,11 @@ enum class Certainty {
     ESTIMATED,
 }
 
+/** Lo stesso indice puo' essere un'altra corsa anche nello stesso giorno, dopo lo scambio. */
+class CanceledTrips(val buildId: Long, private val starts: Map<Int, Long>) {
+    fun forBuild(id: Long): Map<Int, Long> = if (id == buildId) starts else emptyMap()
+}
+
 /** Cosa il tempo reale sa di una corsa. L'implementazione sta nell'app. */
 interface LiveTimes {
 
@@ -79,11 +84,11 @@ interface LiveTimes {
      */
     fun covers(tripIndex: Int): Boolean = true
 
-    /** Il feed dichiara questa corsa cancellata. */
-    fun canceled(tripIndex: Int): Boolean = false
+    /** L'indice da solo e' anche la corsa di domani: serve l'origine del giorno GTFS. */
+    fun canceled(tripIndex: Int, dayStartEpoch: Long): Boolean = false
 
     /** Il feed dichiara che questa fermata viene saltata. */
-    fun skipped(tripIndex: Int, position: Int): Boolean = false
+    fun skipped(tripIndex: Int, position: Int, dayStartEpoch: Long): Boolean = false
 
     /**
      * Il feed sta seguendo questa corsa.
@@ -121,7 +126,13 @@ class NextDeparture(
     val destination: String,
     val colorRgb: Int,
     val stopName: String,
+    private val dayStartEpoch: Long? = null,
 ) {
+    /** Due passaggi sullo stesso percorso possono saltare fermate diverse. */
+    fun canAlight(position: Int, live: LiveTimes?): Boolean =
+        position > positionInPattern &&
+            (dayStartEpoch == null || live?.skipped(tripIndex, position, dayStartEpoch) != true)
+
     /** L'orario a cui il mezzo passa davvero, per quanto ne sappiamo. */
     val effectiveEpoch: Long get() = scheduledEpoch + (delaySeconds ?: 0)
 
@@ -145,21 +156,12 @@ class DepartureBoard(
     val stopName: String,
     val computedAtEpoch: Long,
     val rows: List<NextDeparture>,
-    /**
-     * Oggi non e' dentro la validita' degli orari che abbiamo.
-     *
-     * Succede quando il bundle e' scaduto: il job notturno non pubblica da
-     * troppo tempo, e gli orari in tasca non coprono piu' questo giorno.
-     * Senza questo campo il tabellone e' semplicemente vuoto, e "nessun
-     * passaggio nelle prossime due ore" e' la spiegazione sbagliata di un
-     * problema che non ha niente a che fare con gli autobus: lo stesso
-     * messaggio che si vede alle tre di notte, quando invece e' vero.
-     *
-     * A settembre 2026 il cancello del job notturno ha bloccato sette notti
-     * di fila un feed sano: venti giorni non sono impensabili.
-     */
-    val outsideValidity: Boolean = false,
+    outsideValidity: Boolean = false,
+    val coverage: ServiceDays.Coverage? = null,
 ) {
+    /** Anche solo una parte della fascia sconosciuta impedisce di dire che non passa niente. */
+    val outsideValidity: Boolean = coverage?.let { it.extent != ServiceDays.Extent.FULL } ?: outsideValidity
+
     companion object {
         fun empty(stopIndex: Int, stopName: String, nowEpoch: Long) =
             DepartureBoard(stopIndex, stopName, nowEpoch, emptyList())
@@ -186,8 +188,6 @@ object Departures {
     ): DepartureBoard {
         val nowEpoch = now.epochSecond
         val name = reader.stopName(stopIndex)
-        val oggi = now.atZone(Ftb.ROME).toLocalDate()
-        val fuoriValidita = oggi.isBefore(reader.feedStart) || oggi.isAfter(reader.feedEnd)
         // Si interroga il lettore [LOOKBACK_SECONDS] indietro, e senza limite.
         //
         // Il lettore taglia sull'orario di TABELLA, prima che i ritardi
@@ -219,9 +219,10 @@ object Departures {
             // non dice niente su quando passera' QUI: si mostra l'orario di
             // tabella, che e' l'unica cosa onesta che resta.
             val usable = at?.takeIf { it.certainty != Certainty.SERVED }
-            val skipped = live?.skipped(d.tripIndex, d.positionInPattern) ?: false
-            if (skipped) continue
-            val canceled = live?.canceled(d.tripIndex) ?: false
+            val dayStart = scheduled - reader.tripDeparture0(d.tripIndex) -
+                reader.profileOffset(reader.tripProfile(d.tripIndex), d.positionInPattern)
+            if (live?.skipped(d.tripIndex, d.positionInPattern, dayStart) == true) continue
+            val canceled = live?.canceled(d.tripIndex, dayStart) ?: false
             val effective = scheduled + (usable?.delaySeconds ?: 0)
 
             // Il taglio, prima di costruire la riga: con la finestra larga le
@@ -262,6 +263,7 @@ object Departures {
                 destination = reader.patternDestination(d.patternIndex),
                 colorRgb = reader.routeDisplayColor(d.routeIndex),
                 stopName = name,
+                dayStartEpoch = dayStart,
             )
             rows.add(row)
         }
@@ -274,7 +276,7 @@ object Departures {
             stopName = name,
             computedAtEpoch = nowEpoch,
             rows = if (rows.size > limit) rows.subList(0, limit).toList() else rows,
-            outsideValidity = fuoriValidita,
+            coverage = ServiceDays.coverage(reader, now, now.plusSeconds(horizonSeconds.toLong())),
         )
     }
 
@@ -301,11 +303,9 @@ object Departures {
     ): DepartureBoard {
         val nowEpoch = now.epochSecond
         val all = ArrayList<NextDeparture>()
-        var fuoriValidita = false
         for (s in stops) {
             val uno = build(reader, s, now, limit, horizonSeconds, live)
             all.addAll(uno.rows)
-            if (uno.outsideValidity) fuoriValidita = true
         }
         val rank = HashMap<Int, Int>(stops.size * 2)
         stops.forEachIndexed { i, s -> rank.putIfAbsent(s, i) }
@@ -316,7 +316,7 @@ object Departures {
             stopName = "",
             computedAtEpoch = nowEpoch,
             rows = if (rows.size > limit) rows.subList(0, limit).toList() else rows,
-            outsideValidity = fuoriValidita,
+            coverage = ServiceDays.coverage(reader, now, now.plusSeconds(horizonSeconds.toLong())),
         )
     }
 

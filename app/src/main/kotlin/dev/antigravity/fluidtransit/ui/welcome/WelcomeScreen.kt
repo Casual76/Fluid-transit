@@ -43,7 +43,7 @@ fun WelcomeScreen(manager: BundleManager, state: BundleState) {
         state = state,
         onDownloadOnMetered = manager::downloadOnMetered,
         onWaitForWifi = manager::waitForWifi,
-        onRetry = manager::retry,
+        onRetry = { manager.retryFirstDownload() },
     )
 }
 

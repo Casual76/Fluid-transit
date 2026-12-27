@@ -1,5 +1,7 @@
 package dev.antigravity.fluidtransit.ai.tools
 
+import dev.antigravity.fluidtransit.routing.SaveText
+
 /**
  * Le azioni che l'assistente puo' fare nell'app.
  *
@@ -151,6 +153,9 @@ enum class ActionOutcome {
 
     /** L'oggetto dell'azione non c'e' piu' (una routine tolta nel frattempo). */
     NOT_FOUND,
+
+    READ_FAILED,
+    WRITE_FAILED,
 }
 
 interface ActionSink {
@@ -181,6 +186,8 @@ internal fun outcomeText(outcome: ActionOutcome, done: String): String = when (o
         "non fatto: non so da dove parti, la posizione non è disponibile: " +
             "chiedi all'utente da dove parte o di accendere la posizione"
     ActionOutcome.NO_DATA -> "non fatto: gli orari non sono ancora scaricati"
+    ActionOutcome.READ_FAILED -> "${SaveText.TITLE}. ${SaveText.READ_FAILED}"
+    ActionOutcome.WRITE_FAILED -> "${SaveText.TITLE}. ${SaveText.WRITE_FAILED}"
     ActionOutcome.NOT_FOUND -> "non fatto: non c'è più, è stato tolto nel frattempo"
 }
 

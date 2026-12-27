@@ -1,12 +1,31 @@
 package dev.antigravity.fluidtransit.ai.tools
 
+import dev.antigravity.fluidtransit.routing.Ftb
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+
 /**
- * La fascia oraria di `orari_fermata_giorno`, in minuti dall'inizio del giorno di servizio
+ * La fascia oraria di `orari_fermata_giorno`, in minuti dall'inizio del giorno civile
  * (oltre 24 ore per le corse dopo la mezzanotte, come nel feed).
  */
-internal class DayWindow(val fromMinutes: Int, val toMinutes: Int) {
+internal class DayWindow(val fromMinutes: Int, val toMinutes: Int, val throughLastTrip: Boolean) {
 
-    val horizonSeconds: Int get() = (toMinutes - fromMinutes) * 60
+    class Interval(val start: Instant, val end: Instant) {
+        val horizonSeconds: Int get() = (end.epochSecond - start.epochSecond).toInt()
+    }
+
+    fun on(date: LocalDate, zone: ZoneId): Interval {
+        // Le due ore dette sono sul quadrante. Solo la fine ricavata
+        // dall'header e' uno scostamento dal mezzogiorno meno dodici ore.
+        fun clock(minutes: Int) = date.atStartOfDay().plusMinutes(minutes.toLong()).atZone(zone).toInstant()
+        val end = if (throughLastTrip) {
+            Ftb.serviceDayStart(date, zone).plusSeconds(toMinutes * 60L)
+        } else {
+            clock(toMinutes)
+        }
+        return Interval(clock(fromMinutes), end)
+    }
 
     companion object {
         private val CLOCK = Regex("(\\d{1,2})[:.]?(\\d{2})?")
@@ -50,7 +69,7 @@ internal class DayWindow(val fromMinutes: Int, val toMinutes: Int) {
                 while (e <= start) e += 24 * 60
                 e
             }
-            return DayWindow(start, end)
+            return DayWindow(start, end, throughLastTrip = to == null)
         }
     }
 }

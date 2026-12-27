@@ -229,12 +229,12 @@ class TransitAriaController(
     fun stop() {
         activeJob?.cancel()
         activeJob = null
+        // Tutto insieme: fra leggere e riscrivere, un'uscita da remoto poteva averla gia' dimenticata.
         synchronized(consentLock) {
             _pendingConsent.value = null
             launchedConsentId = null
-        }
-        val current = _turn.value ?: return
-        if (!current.finished) {
+            val current = _turn.value ?: return
+            if (current.finished) return
             _turn.value = if (current.answer.isNotBlank()) {
                 current.copy(
                     state = FluidAriaState.Done,

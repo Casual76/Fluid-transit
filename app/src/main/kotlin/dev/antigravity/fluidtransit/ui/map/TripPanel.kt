@@ -46,6 +46,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
 import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleAction
 import dev.antigravity.fluidengine.ui.fluid.FluidHairline
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingTabBarDefaults
+import dev.antigravity.fluidtransit.data.rt.RtDelay
 import dev.antigravity.fluidtransit.routing.BundleReader
 import dev.antigravity.fluidtransit.routing.Certainty
 import dev.antigravity.fluidtransit.routing.DepartureText
@@ -120,8 +121,7 @@ class TripInfo(
             reader: BundleReader,
             ref: TripRef,
             now: Instant,
-            delaySec: Int?,
-            canceled: Boolean,
+            freshUpdate: RtDelay?,
             live: LiveTimes? = null,
         ): TripInfo {
             val shortName = if (ref.routeIndex >= 0) {
@@ -131,8 +131,11 @@ class TripInfo(
             }
             val color = if (ref.routeIndex >= 0) reader.routeDisplayColor(ref.routeIndex) else 0x8A8A93
 
+            // Lo zero di una cancellazione non significa "in orario".
+            val delaySec = freshUpdate?.takeUnless { it.canceled || it.noData }?.delaySec
             if (ref.tripIndex < 0) {
-                return TripInfo(ref, shortName, color, "", delaySec, canceled, emptyList(), 0)
+                // Senza indice resta il dato fresco trovato per hash del mezzo.
+                return TripInfo(ref, shortName, color, "", delaySec, freshUpdate?.canceled == true, emptyList(), 0)
             }
 
             val pattern = reader.tripPattern(ref.tripIndex)
@@ -173,7 +176,7 @@ class TripInfo(
                 // copre, non una previsione che ha dichiarato.
                 val certainty = at?.certainty
                     ?: if (delaySec != null) Certainty.ESTIMATED else null
-                val skipped = live?.skipped(ref.tripIndex, i) == true
+                val skipped = live?.skipped(ref.tripIndex, i, dayStartSec) == true
                 val s = reader.patternStop(pattern, i)
                 stops.add(
                     NextStop(
@@ -196,7 +199,7 @@ class TripInfo(
                 colorRgb = color,
                 headsign = reader.patternDestination(pattern),
                 delaySec = delaySec,
-                canceled = canceled,
+                canceled = live?.canceled(ref.tripIndex, dayStartSec) == true,
                 stops = stops,
                 stopsTotal = n,
                 spreadStops = ripartite,

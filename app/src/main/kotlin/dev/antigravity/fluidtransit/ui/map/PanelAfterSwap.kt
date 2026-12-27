@@ -32,8 +32,8 @@ internal sealed interface PanelFate {
  *   si apre un bus di cui il bundle non sa niente: la scheda lo regge);
  * - linea: il pannello ha solo l'indice, non l'hash, quindi non c'e' da cosa
  *   ritrovarla e si butta;
- * - dettaglio di un viaggio: il suo indice punta a un elenco che si ricalcola
- *   col bundle, quindi si torna all'elenco.
+ * - dettaglio di un viaggio: gli indici delle corse valgono solo nel
+ *   bundle di partenza, quindi si torna all'elenco.
  */
 internal fun panelAfterSwap(
     panel: Panel?,
@@ -41,7 +41,7 @@ internal fun panelAfterSwap(
     findRoute: (Long) -> Int,
 ): PanelFate = when (panel) {
     null -> PanelFate.Keep
-    is Panel.Stop, is Panel.Place, Panel.Nearby, is Panel.Journeys -> PanelFate.Keep
+    is Panel.Stop, is Panel.Place, Panel.Nearby, Panel.PickPoint, is Panel.Journeys -> PanelFate.Keep
     is Panel.TripMini -> PanelFate.Replace(Panel.TripMini(reresolve(panel.ref, findTrip, findRoute)))
     is Panel.TripFull -> PanelFate.Replace(Panel.TripFull(reresolve(panel.ref, findTrip, findRoute)))
     is Panel.RouteMini, is Panel.RouteFull -> PanelFate.Drop

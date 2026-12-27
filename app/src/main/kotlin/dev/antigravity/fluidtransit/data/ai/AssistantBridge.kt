@@ -13,10 +13,17 @@ import dev.antigravity.fluidtransit.ai.tools.StarredStop
 import dev.antigravity.fluidtransit.ai.tools.StopHit
 import dev.antigravity.fluidtransit.ai.tools.TransitBridge
 import dev.antigravity.fluidtransit.data.bundle.BundleManager.BundleState
+import dev.antigravity.fluidtransit.data.favorites.Favorites
 import dev.antigravity.fluidtransit.data.places.PlacesManager
 import dev.antigravity.fluidtransit.data.routines.Routines
+import dev.antigravity.fluidtransit.data.routines.removeAndCancel
+import dev.antigravity.fluidtransit.data.routines.saveAndSchedule
+import dev.antigravity.fluidtransit.data.routines.setEnabledAndSchedule
+import dev.antigravity.fluidtransit.data.store.SaveResult
 import dev.antigravity.fluidtransit.routing.BundleReader
 import dev.antigravity.fluidtransit.routing.DelayModel
+import dev.antigravity.fluidtransit.routing.DepartureText
+import dev.antigravity.fluidtransit.routing.ServiceDays
 import dev.antigravity.fluidtransit.routing.LiveAge
 import dev.antigravity.fluidtransit.routing.PlacesSearch
 import dev.antigravity.fluidtransit.routing.Raptor
@@ -34,6 +41,18 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+
+/** Ready dice che il file si apre. La data dice se risponde ancora per oggi. */
+internal fun timetableStatus(reader: BundleReader, nowEpoch: Long, refreshed: Boolean? = null): String {
+    val now = Instant.ofEpochSecond(nowEpoch)
+    val warning = DepartureText.warning(ServiceDays.coverage(reader, now, now))
+    if (warning != null) return if (refreshed == null) warning.message else "non aggiornati: ${warning.message}"
+    return when (refreshed) {
+        null -> "pronto (versione ${reader.buildId})"
+        true -> "aggiornati: versione ${reader.buildId}"
+        false -> "già aggiornati (versione ${reader.buildId})"
+    }
+}
 
 /**
  * Il ponte fra l'assistente e l'app.
@@ -148,6 +167,7 @@ class AssistantBridge(private val app: FluidTransitApp) : TransitBridge {
         get() = (app.placesManager.state.value as? PlacesManager.State.Ready)?.search
 
     override val delays: DelayModel get() = app.delayModel
+    override fun live(reader: BundleReader) = app.departureBoards.live(reader)
 
     /**
      * La stessa fonte delle quattro schermate e del widget, niente di meno.
@@ -178,19 +198,13 @@ class AssistantBridge(private val app: FluidTransitApp) : TransitBridge {
         val rt = resolved
         // Il numero unico per corsa solo se e' ancora buono: vedi delaysFresh.
         val fresco = app.realtime.delaysFresh()
-        val live = if (rt != null) {
-            Raptor.Realtime(
-                if (fresco) rt.delayByTrip else emptyMap(),
-                if (fresco) rt.canceledTrips else emptySet(),
-                java.time.Instant.now().epochSecond,
-                // Le stesse previsioni del tabellone e della mappa: se
-                // l'assistente calcolasse su un altro numero, direbbe a voce
-                // un orario diverso da quello scritto due centimetri sopra.
-                live = app.departureBoards.live(),
-            )
-        } else {
-            Raptor.Realtime.NONE
-        }
+        // Cancellazioni e previsioni valgono anche senza posizioni dei mezzi.
+        val live = Raptor.Realtime(
+            if (fresco) rt?.delayByTrip.orEmpty() else emptyMap(),
+            rt?.canceledTrips ?: app.canceledTrips.value,
+            Instant.now().epochSecond,
+            live = app.departureBoards.live(r),
+        )
         // RAPTOR e' single-thread per costruzione (lo scratch e' riusato):
         // gli strumenti girano in parallelo, il motore no.
         return withContext(app.routingDispatcher) {
@@ -325,7 +339,7 @@ class AssistantBridge(private val app: FluidTransitApp) : TransitBridge {
         // che e' diverso da "non ce ne sono". La mappa a queste condizioni li
         // toglie dallo schermo.
         if (LiveAge.snapshotStale(generatedAt, resolvedAtEpoch, now)) return null
-        val live = app.departureBoards.live()
+        val live = app.departureBoards.live(r)
         // Il numero unico per corsa solo se e' ancora buono, come in plan().
         val fresco = app.realtime.delaysFresh()
         return rt.busMetaByKey.values
@@ -373,17 +387,12 @@ class AssistantBridge(private val app: FluidTransitApp) : TransitBridge {
     }
 
     override fun savedPlaces(): List<NamedPoint> =
-        dev.antigravity.fluidtransit.data.account.mergePlacesWithShared(
-            app.savedPlaces.load(),
-            app.sharedPlaces.allowedPlaces(),
-        ).map { place ->
-            NamedPoint(
-                name = place.label,
-                context = if (place.fromAccount) "Da Account Pampa" else "Il tuo posto",
-                lat = place.lat,
-                lon = place.lon,
-            )
-        }
+        assistantPlaces(
+            dev.antigravity.fluidtransit.data.account.mergePlacesWithShared(
+                app.savedPlaces.load(),
+                app.sharedPlaces.allowedPlaces(),
+            ),
+        )
 
     override fun favouriteStops(): List<NamedPoint> {
         val r = reader ?: return emptyList()
@@ -445,8 +454,8 @@ class AssistantBridge(private val app: FluidTransitApp) : TransitBridge {
         return "$source · $age · $counts$error"
     }
 
-    override fun dataStatus(): String = when (val state = app.bundleManager.state.value) {
-        is BundleState.Ready -> "pronto (versione ${state.buildId})"
+    override fun dataStatus(nowEpoch: Long): String = when (val state = app.bundleManager.state.value) {
+        is BundleState.Ready -> timetableStatus(state.reader, nowEpoch)
         is BundleState.Downloading -> "in scaricamento (${(state.progress * 100).toInt()}%)"
         is BundleState.AskMetered -> "in attesa: servono ${state.bytes / 1_000_000} MB su rete a consumo"
         BundleState.WaitingForWifi -> "in attesa del Wi-Fi"
@@ -467,7 +476,7 @@ class AssistantBridge(private val app: FluidTransitApp) : TransitBridge {
      * "pronto (versione vecchia)" mentre il controllo doveva ancora partire,
      * e l'assistente lo riferiva come "fatto".
      */
-    override suspend fun refreshData(): String {
+    override suspend fun refreshData(nowEpoch: Long): String {
         val prima = (app.bundleManager.state.value as? BundleState.Ready)?.buildId
         val finito = app.bundleManager.awaitRetry(REFRESH_WAIT_MS)
         val dopo = app.bundleManager.state.value
@@ -479,12 +488,15 @@ class AssistantBridge(private val app: FluidTransitApp) : TransitBridge {
             offerta is dev.antigravity.fluidtransit.data.bundle.BundleManager.UpdateOffer.Downloading ->
                 "in scaricamento (${(offerta.progress * 100).toInt()}%)"
             !finito -> "controllo avviato, ancora in corso"
-            dopo is BundleState.Ready && prima != null && dopo.buildId != prima ->
-                "aggiornati: versione ${dopo.buildId}"
-            dopo is BundleState.Ready -> "già aggiornati (versione ${dopo.buildId})"
-            else -> dataStatus()
+            dopo is BundleState.Ready ->
+                timetableStatus(dopo.reader, nowEpoch, refreshed = prima != null && dopo.buildId != prima)
+            else -> dataStatus(nowEpoch)
         }
     }
+
+    override val savedPlacesReadable: Boolean get() = app.savedPlaces.readable
+    override val routinesReadable: Boolean get() = app.routines.readable
+    override val favoritesReadable: Boolean get() = app.favorites.readable
 
     override fun routines(): List<RoutineInfo> = app.routines.list().map { r ->
         RoutineInfo(
@@ -520,63 +532,32 @@ class AssistantBridge(private val app: FluidTransitApp) : TransitBridge {
      * un messaggio verso chi la mappa ce l'ha in mano.
      */
     suspend fun execute(action: AssistantAction): ActionOutcome = when (action) {
-        is AssistantAction.UnstarStop -> {
-            if (app.favorites.isStopFavorite(action.idHashHex)) app.favorites.toggleStop(action.idHashHex, action.name)
-            dataChangedFlow.tryEmit(Unit)
-            ActionOutcome.DONE
-        }
-        is AssistantAction.UnstarRoute -> {
-            if (app.favorites.isRouteFavorite(action.idHashHex)) app.favorites.toggleRoute(action.idHashHex, action.shortName, 0)
-            dataChangedFlow.tryEmit(Unit)
-            ActionOutcome.DONE
-        }
-        is AssistantAction.RemoveSavedPlace -> {
-            app.savedPlaces.remove(action.id)
-            dataChangedFlow.tryEmit(Unit)
-            ActionOutcome.DONE
-        }
-        // Salvare un posto e mettere una stella sono scritture di dati: stavano nella
-        // mappa, e da un assistente esterno (PampAI) l'azione si perdeva senza una parola
-        // mentre la risposta diceva "salvato". Si fanno qui, e la mappa ne riceve solo la
-        // notizia per rileggere i suoi suggerimenti.
-        is AssistantAction.SavePlace -> {
-            app.savedPlaces.add(action.label, action.point.lat, action.point.lon)
-            dataChangedFlow.tryEmit(Unit)
-            ActionOutcome.DONE
-        }
-        is AssistantAction.StarStop -> {
-            // `toggleStop` inverte: una fermata che la stella ce l'ha gia' se la
-            // vedrebbe togliere da un "mettila fra i preferiti".
-            if (!app.favorites.isStopFavorite(action.idHashHex)) {
-                app.favorites.toggleStop(action.idHashHex, action.name)
-            }
-            dataChangedFlow.tryEmit(Unit)
-            ActionOutcome.DONE
-        }
+        is AssistantAction.UnstarStop -> app.favorites.removeStop(action.idHashHex).mapChange()
+        is AssistantAction.UnstarRoute -> app.favorites.removeRoute(action.idHashHex).mapChange()
+        is AssistantAction.RemoveSavedPlace -> app.savedPlaces.remove(action.id).mapChange()
+        is AssistantAction.SavePlace ->
+            app.savedPlaces.add(action.label, action.point.lat, action.point.lon).mapChange()
+        // Una richiesta di mettere la stella non deve toglierla se c'e' gia'.
+        is AssistantAction.StarStop ->
+            app.favorites.addStop(Favorites.Stop(action.idHashHex, action.name)).mapChange(adding = true)
         is AssistantAction.StarRoute -> {
             val r = reader
             if (r == null) {
                 ActionOutcome.NO_DATA
             } else {
                 val hash = java.lang.Long.toHexString(r.routeIdHash(action.routeIndex))
-                if (!app.favorites.isRouteFavorite(hash)) {
-                    app.favorites.toggleRoute(hash, action.shortName, r.routeDisplayColor(action.routeIndex))
-                }
-                dataChangedFlow.tryEmit(Unit)
-                ActionOutcome.DONE
+                val route = Favorites.Route(hash, action.shortName, r.routeDisplayColor(action.routeIndex))
+                app.favorites.addRoute(route).mapChange(adding = true)
             }
         }
         AssistantAction.StopNavigation -> {
             app.navigation.stop(app)
             ActionOutcome.DONE
         }
-        is AssistantAction.SetRoutineEnabled -> setRoutineEnabled(action)
+        is AssistantAction.SetRoutineEnabled ->
+            app.routines.setEnabledAndSchedule(app, action.id, action.enabled).outcome()
         is AssistantAction.CreateRoutine -> createRoutine(action)
-        is AssistantAction.RemoveRoutine -> {
-            app.routines.remove(action.id)
-            dev.antigravity.fluidtransit.data.routines.RoutineScheduler.cancel(app, action.id)
-            ActionOutcome.DONE
-        }
+        is AssistantAction.RemoveRoutine -> app.routines.removeAndCancel(app, action.id).outcome()
         AssistantAction.RefreshData -> {
             app.bundleManager.retry()
             ActionOutcome.DONE
@@ -584,24 +565,17 @@ class AssistantBridge(private val app: FluidTransitApp) : TransitBridge {
         else -> onMap(action)
     }
 
-    /**
-     * Accende o spegne una routine, e arma o toglie la sveglia.
-     *
-     * Cambiava solo il flag: dopo "metti in pausa" la sveglia gia' armata
-     * scattava, trovava la routine spenta e non ne armava un'altra; il
-     * "riattivala" detto dopo lasciava la routine "attiva" in Oggi e nessuna
-     * sveglia in nessun posto, fino al prossimo avvio a freddo. La scheda
-     * Oggi fa gia' cosi' (aggiorna, poi arma o cancella): qui lo stesso.
-     * Ricostruita a mano perche' `Routine` non e' una data class, con
-     * `lastComputeEpoch` incluso — senza, un "oggi nessun bus utile" tornava
-     * "il consiglio arriva da solo".
-     */
-    private fun setRoutineEnabled(action: AssistantAction.SetRoutineEnabled): ActionOutcome {
-        if (app.routines.list().none { it.id == action.id }) return ActionOutcome.NOT_FOUND
-        // La stessa strada di Oggi: spegnere toglie avviso e sveglia,
-        // riaccendere ne arma una. Due copie si erano gia' staccate una volta.
-        dev.antigravity.fluidtransit.data.routines.RoutineScheduler.setEnabled(app, action.id, action.enabled)
-        return ActionOutcome.DONE
+    private fun SaveResult.outcome(): ActionOutcome = when (this) {
+        SaveResult.SAVED -> ActionOutcome.DONE
+        SaveResult.UNCHANGED -> ActionOutcome.NOT_FOUND
+        SaveResult.READ_FAILED -> ActionOutcome.READ_FAILED
+        SaveResult.WRITE_FAILED -> ActionOutcome.WRITE_FAILED
+    }
+
+    private fun SaveResult.mapChange(adding: Boolean = false): ActionOutcome {
+        if (this == SaveResult.SAVED) dataChangedFlow.tryEmit(Unit)
+        if (adding && this == SaveResult.UNCHANGED) return ActionOutcome.DONE
+        return outcome()
     }
 
     /**
@@ -629,8 +603,8 @@ class AssistantBridge(private val app: FluidTransitApp) : TransitBridge {
             anchorMinutes = action.anchorMinutes,
             enabled = true,
         )
-        app.routines.add(routine)
-        dev.antigravity.fluidtransit.data.routines.RoutineScheduler.scheduleNextCompute(app, routine)
+        val result = app.routines.saveAndSchedule(app, routine)
+        if (result != SaveResult.SAVED) return result.outcome()
         // Il permesso delle notifiche lo chiede la mappa, se c'e': la strada manuale lo chiedeva,
         // e senza una routine "attiva" in Oggi non avverte mai.
         routineCreatedFlow.tryEmit(Unit)
@@ -681,3 +655,25 @@ private const val MAP_LISTEN_WAIT_MS = 8_000L
 
 /** Quanto si aspetta che la mappa risponda a un'azione. */
 private const val MAP_ANSWER_WAIT_MS = 15_000L
+
+/**
+ * I posti salvati come li vede l'assistente.
+ *
+ * Un luogo dell'account con lo stesso nome di uno salvato qui porta la sua
+ * provenienza nel nome: con due "Casa" uguali l'elenco sarebbe ambiguo e, fra
+ * le due, `Resolve.target` prenderebbe sempre la prima senza dirlo.
+ */
+internal fun assistantPlaces(
+    merged: List<dev.antigravity.fluidtransit.data.account.MergedSavedPlace>,
+): List<NamedPoint> {
+    val here = merged.filterNot { it.fromAccount }.map { it.label.trim().lowercase(java.util.Locale.ITALY) }.toSet()
+    return merged.map { place ->
+        val twin = place.fromAccount && place.label.trim().lowercase(java.util.Locale.ITALY) in here
+        NamedPoint(
+            name = if (twin) "${place.label} (Account Pampa)" else place.label,
+            context = if (place.fromAccount) "Da Account Pampa" else "Il tuo posto",
+            lat = place.lat,
+            lon = place.lon,
+        )
+    }
+}

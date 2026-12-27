@@ -98,6 +98,20 @@ class TransitMapController(private val context: Context) {
     fun cameraCenter(): Pair<Double, Double>? =
         map?.cameraPosition?.target?.let { it.latitude to it.longitude }
 
+    /** Lo zoom di adesso, anche a meta' di un volo. Null senza mappa. */
+    fun cameraZoom(): Double? = map?.cameraPosition?.zoom
+
+    /** Ferma un volo o uno scivolo dove si trova. */
+    fun stopCamera() {
+        pendingCamera = null
+        map?.cancelTransitions()
+    }
+
+    /** Che punto della mappa c'e' sotto un pixel. Null senza mappa. */
+    fun pointAt(xPx: Int, yPx: Int): Pair<Double, Double>? =
+        map?.projection?.fromScreenLocation(android.graphics.PointF(xPx.toFloat(), yPx.toFloat()))
+            ?.let { it.latitude to it.longitude }
+
     /**
      * Quanto logo e attribuzione MapLibre devono alzarsi da fondo schermo
      * per non finire sotto la tab bar. In pixel, dalla UI che conosce i dp.
@@ -1153,12 +1167,14 @@ class TransitMapController(private val context: Context) {
 
     /** L'ultima posizione nota del GPS, se il componente e' attivo. */
     @SuppressLint("MissingPermission")
-    fun lastLocation(): Pair<Double, Double>? {
+    fun lastLocation(afterElapsedNanos: Long? = null): Pair<Double, Double>? {
         val m = map ?: return null
         if (!locationEnabled) return null
         val c = m.locationComponent
         if (!c.isLocationComponentActivated) return null
-        return c.lastKnownLocation?.let { it.latitude to it.longitude }
+        return c.lastKnownLocation?.let {
+            locationIfNewer(it.latitude to it.longitude, it.elapsedRealtimeNanos, afterElapsedNanos)
+        }
     }
 
     private fun pushBusFeatures(style: Style) {

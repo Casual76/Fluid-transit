@@ -192,6 +192,7 @@ object TransitSyncSchema {
             lastAdviceEpoch = if (keepAdvice) existing.lastAdviceEpoch else 0L,
             lastAdviceText = if (keepAdvice) existing.lastAdviceText else "",
             lastComputeEpoch = if (keepAdvice) existing.lastComputeEpoch else 0L,
+            coverageNote = if (keepAdvice) existing.coverageNote else "",
         )
     }
 }

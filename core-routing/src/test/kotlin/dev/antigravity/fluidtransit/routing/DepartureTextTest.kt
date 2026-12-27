@@ -605,6 +605,23 @@ class DepartureTextTest {
     }
 
     @Test
+    fun `il ritardo in cifre compare insieme al colore, mai prima`() {
+        fun breve(delay: Int?) = DepartureText.shortDelay(row(300, delay = delay, certainty = Certainty.DECLARED))
+        // Sotto la soglia il bus e' "in orario" anche per il colore.
+        assertEquals(null, breve(DepartureText.LATE_SECONDS - 1))
+        assertEquals("+5", breve(DepartureText.LATE_SECONDS))
+        assertEquals("+15", breve(DepartureText.VERY_LATE_SECONDS))
+        assertEquals(null, breve(-600))
+        assertEquals(null, DepartureText.shortDelay(row(300)))
+        assertEquals(
+            null,
+            DepartureText.shortDelay(row(300, delay = 900, certainty = Certainty.DECLARED, canceled = true)),
+        )
+        // Lo stesso numero della frase intera, con lo stesso arrotondamento.
+        assertTrue(Times.delayLabel(929).startsWith("${breve(929)} min"), Times.delayLabel(929))
+    }
+
+    @Test
     fun `il pallino si spegne per un numero vecchio, in ogni superficie`() {
         // La regola sta nella frase e non nel widget: la scheda fermata, il
         // pannello vicino e quello della corsa leggono la stessa `pulse`.

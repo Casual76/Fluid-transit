@@ -5,6 +5,7 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
 import android.os.Looper
+import android.provider.Settings
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
@@ -16,6 +17,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
@@ -58,15 +61,24 @@ import dev.antigravity.fluidtransit.data.nav.NavigationHolder
 import dev.antigravity.fluidtransit.data.nav.NavigationService
 import dev.antigravity.fluidtransit.data.notify.TransitNotify
 import dev.antigravity.fluidtransit.data.routines.RoutineScheduler
+import dev.antigravity.fluidtransit.data.routines.RoutineTiming
 import dev.antigravity.fluidtransit.data.routines.Routines
+import dev.antigravity.fluidtransit.routing.DepartureText
+import dev.antigravity.fluidtransit.routing.Ftb
 import dev.antigravity.fluidtransit.ui.RouteNotificationHealth
 import dev.antigravity.fluidtransit.ui.RouteNotifications
+import dev.antigravity.fluidtransit.ui.map.NotifMotivo
+import dev.antigravity.fluidtransit.ui.nav.NavCardAnnouncements
 import dev.antigravity.fluidtransit.ui.pageHostStack
 import dev.antigravity.fluidtransit.ui.theme.FluidTransitTheme
+import java.io.File
+import java.time.Instant
+import java.time.LocalDate
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -115,6 +127,46 @@ class Fase3NotifyAndActivityTest {
     }
 
     @Test
+    fun `la regione viva della carta riceve solo il testo dell'avviso bloccato`() {
+        val holder = NavigationHolder()
+        val state = NavState(
+            kind = "journey", destName = "SMN", phase = "ride",
+            headline = "Scendi a SMN", detail = "1 fermata",
+            stopsRemaining = 1, totalStops = 5, etaEpoch = 0L, legIndex = 0,
+        )
+        val alert = NavAlerts().next(state, 1_000L)!!
+        val text = "Scendi alla prossima. Scendi a SMN"
+        var current by mutableStateOf<NavState?>(state)
+        compose.setContent { NavCardAnnouncements(holder, current, mapVisible = true) }
+        compose.runOnIdle { holder.announceIfBlocked(state, alert, canPost = true) }
+        compose.onNodeWithContentDescription(text).assertDoesNotExist()
+        compose.runOnIdle { holder.announceIfBlocked(state, alert, canPost = false) }
+        val node = compose.onNodeWithContentDescription(text).fetchSemanticsNode()
+        assertEquals(LiveRegionMode.Assertive, node.config[SemanticsProperties.LiveRegion])
+        compose.runOnIdle { current = null }
+        compose.onNodeWithContentDescription(text).assertDoesNotExist()
+    }
+
+    @Test
+    fun `la carta lascia l'arrivo alla conferma solo quando la mappa e' davanti`() {
+        val holder = NavigationHolder()
+        val state = NavState(
+            kind = "journey", destName = "SMN", phase = "arrived",
+            headline = "Arrivato", detail = "SMN", arrivedOnFoot = true,
+            stopsRemaining = 0, totalStops = 0, etaEpoch = 0L,
+        )
+        val alert = NavAlerts().next(state, 1_000L)!!
+        var mapVisible by mutableStateOf(true)
+        compose.setContent { NavCardAnnouncements(holder, state, mapVisible) }
+        compose.runOnIdle { holder.announceIfBlocked(state, alert, canPost = false) }
+        compose.onNodeWithContentDescription("Sei arrivato. SMN").assertDoesNotExist()
+        compose.runOnIdle { mapVisible = false }
+        compose.onNodeWithContentDescription("Sei arrivato. SMN").assertDoesNotExist()
+        compose.runOnIdle { holder.announceIfBlocked(state, alert, canPost = false) }
+        compose.onNodeWithContentDescription("Sei arrivato. SMN").assertExists()
+    }
+
+    @Test
     fun `FluidNotify crea tutti i canali storici dell app e quelli dell engine`() {
         val nm = context.getSystemService(NotificationManager::class.java)
         val ids = nm.notificationChannels.map { it.id }.toSet()
@@ -131,6 +183,42 @@ class Fase3NotifyAndActivityTest {
             "Su installazione pulita nav-alert deve avere la vibrazione abilitata",
             nm.getNotificationChannel(TransitNotify.ChannelNavAlert.id)?.shouldVibrate() == true,
         )
+    }
+
+    @Test
+    fun `un canale spento apre le sue impostazioni e non spegne gli altri avvisi`() {
+        val nm = context.getSystemService(NotificationManager::class.java)
+        Shadows.shadowOf(nm).setNotificationsEnabled(true)
+        for ((motivo, channel) in listOf(
+            NotifMotivo.ROUTINE to TransitNotify.ChannelRoutine,
+            NotifMotivo.VIAGGIO to TransitNotify.ChannelNavAlert,
+        )) {
+            // Robolectric 4.17 recupera il canale cancellato e alla ricreazione
+            // accetta solo un'importanza piu' bassa. Qui e' l'utente a cambiarla.
+            val systemChannel = requireNotNull(nm.getNotificationChannel(channel.id))
+            val original = systemChannel.importance
+            systemChannel.importance = NotificationManager.IMPORTANCE_NONE
+            assertTrue(nm.areNotificationsEnabled())
+            assertFalse(motivo.canPost(context))
+            assertTrue(NotifMotivo.entries.single { it != motivo }.canPost(context))
+            val intent = requireNotNull(motivo.impostazioni(context, perSempre = false))
+            assertEquals(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS, intent.action)
+            assertEquals(context.packageName, intent.getStringExtra(Settings.EXTRA_APP_PACKAGE))
+            assertEquals(channel.id, intent.getStringExtra(Settings.EXTRA_CHANNEL_ID))
+
+            systemChannel.importance = original
+            assertTrue(motivo.canPost(context))
+            assertNull(motivo.impostazioni(context, perSempre = true))
+        }
+
+        Shadows.shadowOf(nm).setNotificationsEnabled(false)
+        assertFalse(NotifMotivo.ROUTINE.canPost(context))
+        assertEquals(
+            Settings.ACTION_APP_NOTIFICATION_SETTINGS,
+            NotifMotivo.ROUTINE.impostazioni(context, perSempre = true)?.action,
+        )
+        assertNull(NotifMotivo.ROUTINE.impostazioni(context, perSempre = false))
+        assertNull(NotifMotivo.VIAGGIO.impostazioni(context, perSempre = true))
     }
 
     @Test
@@ -478,6 +566,155 @@ class Fase3NotifyAndActivityTest {
         compose.waitForIdle()
         assertEquals("", detailPath)
         compose.onNodeWithText("Radice schede").assertIsDisplayed()
+    }
+
+    private fun morning(minutes: Int = 480) = Routines.Routine(
+        id = 707L, label = "Scuola", fromLat = 43.7, fromLon = 11.2, toLat = 43.8, toLon = 11.3,
+        toName = "Careggi", days = (1..7).toSet(), anchor = "depart", anchorMinutes = minutes, enabled = true,
+    )
+
+    private val missing = RoutineTiming.Calculation(null, DepartureText.Empty("Orari incompleti", "Riprova.", "Incompleti"))
+
+    @Test
+    fun `il calcolo in volo non ricrea avvisi sveglie e coordinate dopo lo svuotamento`() {
+        val store = Routines(context)
+        val r = morning()
+        val day = LocalDate.now(Ftb.ROME).plusDays(1)
+        store.add(r)
+        RoutineScheduler.rescheduleAll(context)
+        val prefs = context.getSharedPreferences("routine_alarms", Context.MODE_PRIVATE)
+        assertTrue(prefs.contains("signature:707"))
+        assertTrue(store.wipe())
+        RoutineScheduler.cancelAll(context)
+        RoutineScheduler.finishCalculation(context, store, r, RoutineTiming.COMPUTE, day, Instant.now(), missing)
+        RoutineScheduler.markFired(context, r.id, RoutineTiming.COMPUTE, day)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(prefs.all.isEmpty())
+        assertTrue(store.list().isEmpty())
+        assertFalse(FluidNotify.get(context).isShowing(TransitNotify.routineMessageId(r.id)))
+    }
+
+    @Test
+    fun `la risposta in ritardo non vale per una routine rimossa in pausa o con un altro orario`() {
+        val store = Routines(context)
+        val r = morning()
+        val day = LocalDate.now(Ftb.ROME).plusDays(1)
+        val prefs = context.getSharedPreferences("routine_alarms", Context.MODE_PRIVATE)
+        for (replacement in listOf(null, r.withEnabled(false), morning(540))) {
+            store.add(r)
+            if (replacement == null) store.remove(r.id) else store.add(replacement)
+            RoutineScheduler.rescheduleChanged(context)
+            val before = prefs.all.toMap()
+            RoutineScheduler.finishCalculation(context, store, r, RoutineTiming.COMPUTE, day, Instant.now(), missing)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(before, prefs.all)
+            assertFalse(FluidNotify.get(context).isShowing(TransitNotify.routineMessageId(r.id)))
+            assertTrue(store.list().none { it.lastComputeEpoch != 0L })
+        }
+    }
+
+    @Test
+    fun `orari mancanti a disco pieno si riprovano prima della partenza senza ridare l'avviso`() {
+        val store = Routines(context)
+        val r = morning()
+        val day = LocalDate.now(Ftb.ROME).plusDays(1)
+        val now = Instant.now()
+        store.add(r)
+        val prefs = context.getSharedPreferences("routine_alarms", Context.MODE_PRIVATE)
+        val part = File(context.filesDir, "routines.json.part").apply { mkdir() }
+        File(part, "occupato").writeText("x")
+        val notify = FluidNotify.get(context)
+        val id = TransitNotify.routineMessageId(r.id)
+        try {
+            RoutineScheduler.finishCalculation(context, store, r, RoutineTiming.COMPUTE, day, now, missing)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(notify.isShowing(id))
+            assertFalse(store.list().single().waitingForTimetable)
+            RoutineScheduler.onNewTimetable(context, now.epochSecond)
+            val retry = requireNotNull(RoutineTiming.Armed.parse(prefs.getString("707", null)))
+            assertEquals(day, retry.day)
+            assertTrue(retry.atEpoch in (now.epochSecond + 60)..(Instant.now().epochSecond + 60))
+            notify.cancel(id)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+        } finally {
+            part.deleteRecursively()
+        }
+        RoutineScheduler.finishCalculation(context, store, r, RoutineTiming.COMPUTE, day, now.plusSeconds(60), missing)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(store.list().single().waitingForTimetable)
+        assertFalse(notify.isShowing(id))
+    }
+
+    @Test
+    fun `a disco pieno la pianificazione arriva lo stesso all'avviso`() {
+        val store = Routines(context)
+        val r = morning()
+        val day = LocalDate.now(Ftb.ROME).plusDays(1)
+        store.add(r)
+        val part = File(context.filesDir, "routines.json.part").apply { mkdir() }
+        File(part, "occupato").writeText("x")
+        try {
+            RoutineScheduler.finishCalculation(context, store, r, RoutineTiming.PLAN, day, Instant.now(), missing)
+        } finally {
+            part.deleteRecursively()
+        }
+        val prefs = context.getSharedPreferences("routine_alarms", Context.MODE_PRIVATE)
+        val armed = requireNotNull(RoutineTiming.Armed.parse(prefs.getString("707", null)))
+        assertEquals(RoutineTiming.COMPUTE, armed.phase)
+        assertEquals(Routines.anchorEpoch(day, r.anchorMinutes) - RoutineTiming.COMPUTE_LEAD_SECONDS, armed.atEpoch)
+    }
+
+    @Test
+    fun `una routine rovinata nel file non sveglia il telefono ogni minuto`() {
+        val store = Routines(context)
+        store.add(morning())
+        RoutineScheduler.rescheduleAll(context)
+        val prefs = context.getSharedPreferences("routine_alarms", Context.MODE_PRIVATE)
+        val first = requireNotNull(RoutineTiming.Armed.parse(prefs.getString("707", null)))
+        val day = requireNotNull(first.day)
+        for (broken in listOf("non JSON", """[{"id":707}]""")) {
+            File(context.filesDir, "routines.json").writeText(broken)
+            RoutineScheduler.markFired(context, 707L, first.phase, day)
+            val fired = prefs.getString("707", null)
+            assertNull(RoutineScheduler.readForAlarm(context, store, 707L, first.phase, day))
+            assertEquals("Nessun nuovo tentativo", fired, prefs.getString("707", null))
+        }
+    }
+
+    @Test
+    fun `la lettura fallita o parziale non disarma le routine e lo scatto si riprova`() {
+        val store = Routines(context)
+        val r = morning()
+        store.add(r)
+        RoutineScheduler.rescheduleAll(context)
+        val file = File(context.filesDir, "routines.json")
+        val bytes = file.readBytes()
+        val prefs = context.getSharedPreferences("routine_alarms", Context.MODE_PRIVATE)
+        val first = requireNotNull(RoutineTiming.Armed.parse(prefs.getString("707", null)))
+        file.writeText("[{}]")
+        RoutineScheduler.rescheduleChanged(context)
+        assertEquals(first.format(), prefs.getString("707", null))
+        assertTrue(file.delete())
+        assertTrue(file.mkdir())
+        try {
+            RoutineScheduler.rescheduleAll(context)
+            assertEquals(first.format(), prefs.getString("707", null))
+            val day = requireNotNull(first.day)
+            val now = Instant.now().epochSecond
+            RoutineScheduler.markFired(context, r.id, first.phase, day)
+            assertNull(RoutineScheduler.readForAlarm(context, store, r.id, first.phase, day))
+            val retry = requireNotNull(RoutineTiming.Armed.parse(prefs.getString("707", null)))
+            assertEquals(0L, retry.firedEpoch)
+            assertEquals(first.phase, retry.phase)
+            assertTrue(retry.atEpoch in (now + 60)..(Instant.now().epochSecond + 60))
+        } finally {
+            file.delete()
+            file.writeBytes(bytes)
+        }
+        assertNotNull(RoutineScheduler.readForAlarm(context, store, r.id, first.phase, requireNotNull(first.day)))
+        store.remove(r.id)
+        RoutineScheduler.rescheduleChanged(context)
+        assertFalse(prefs.contains("707"))
     }
 
     @Test

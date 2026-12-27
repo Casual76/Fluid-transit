@@ -14,6 +14,14 @@ import kotlin.test.assertTrue
 class WordsTest {
 
     @Test
+    fun `le linee di una fermata si dicono una volta sola`() {
+        assertNull(Words.linesAtStop(listOf("", " ")))
+        assertEquals("Linea 14", Words.linesAtStop(listOf("14", "14")))
+        assertEquals("Linee 14 e 23", Words.linesAtStop(listOf("14", "23")))
+        assertEquals("Linee 14, 23 e C1", Words.linesAtStop(listOf("14", "23", "14", "C1")))
+    }
+
+    @Test
     fun `uno e' singolare`() {
         assertEquals("1 fermata", Words.count(1, "fermata", "fermate"))
     }

@@ -2,6 +2,8 @@ package dev.antigravity.fluidtransit.data.favorites
 
 import android.content.Context
 import dev.antigravity.fluidtransit.data.store.JsonArchive
+import dev.antigravity.fluidtransit.data.store.SaveResult
+import dev.antigravity.fluidtransit.data.store.afterWrite
 import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
@@ -63,15 +65,21 @@ class Favorites(file: File) {
     fun isStopFavorite(idHashHex: String): Boolean = stops().any { it.idHashHex == idHashHex }
     fun isRouteFavorite(idHashHex: String): Boolean = routes().any { it.idHashHex == idHashHex }
 
+    fun toggleStop(idHashHex: String, name: String): SaveResult =
+        changeStop(idHashHex, Stop(idHashHex, name))
+
+    fun removeStop(idHashHex: String): SaveResult = changeStop(idHashHex, null)
+
     @Synchronized
-    fun toggleStop(idHashHex: String, name: String) {
-        val before = readFromDisk() ?: return
+    private fun changeStop(idHashHex: String, candidate: Stop?): SaveResult {
+        val before = readFromDisk() ?: return SaveResult.READ_FAILED
         val (s, r) = before.value
         val without = s.filter { it.idHashHex != idHashHex }
         val adding = without.size == s.size
-        val stop = Stop(idHashHex, name)
-        if (write(before, if (adding) s + stop else without, r)) {
-            onMutation?.invoke(if (adding) Mutation.StopAdded(stop) else Mutation.StopRemoved(idHashHex))
+        // Se la voce e' gia' sparita, "Rimuovi" non deve rimetterla.
+        val next = if (adding) s + (candidate ?: return SaveResult.UNCHANGED) else without
+        return afterWrite(write(before, next, r)) {
+            onMutation?.invoke(if (adding) Mutation.StopAdded(next.last()) else Mutation.StopRemoved(idHashHex))
         }
     }
 
@@ -80,26 +88,31 @@ class Favorites(file: File) {
      * gia' presente: idempotente per l'Undo in-app (F8.106).
      */
     @Synchronized
-    fun addStop(stop: Stop, index: Int = Int.MAX_VALUE) {
-        val before = readFromDisk() ?: return
+    fun addStop(stop: Stop, index: Int = Int.MAX_VALUE): SaveResult {
+        val before = readFromDisk() ?: return SaveResult.READ_FAILED
         val (s, r) = before.value
-        if (s.any { it.idHashHex == stop.idHashHex }) return
+        if (s.any { it.idHashHex == stop.idHashHex }) return SaveResult.UNCHANGED
         val at = index.coerceIn(0, s.size)
         val updated = s.toMutableList().apply { add(at, stop) }
-        if (write(before, updated, r)) {
+        return afterWrite(write(before, updated, r)) {
             onMutation?.invoke(Mutation.StopAdded(stop))
         }
     }
 
+    fun toggleRoute(idHashHex: String, shortName: String, colorRgb: Int): SaveResult =
+        changeRoute(idHashHex, Route(idHashHex, shortName, colorRgb))
+
+    fun removeRoute(idHashHex: String): SaveResult = changeRoute(idHashHex, null)
+
     @Synchronized
-    fun toggleRoute(idHashHex: String, shortName: String, colorRgb: Int) {
-        val before = readFromDisk() ?: return
+    private fun changeRoute(idHashHex: String, candidate: Route?): SaveResult {
+        val before = readFromDisk() ?: return SaveResult.READ_FAILED
         val (s, r) = before.value
         val without = r.filter { it.idHashHex != idHashHex }
         val adding = without.size == r.size
-        val route = Route(idHashHex, shortName, colorRgb)
-        if (write(before, s, if (adding) r + route else without)) {
-            onMutation?.invoke(if (adding) Mutation.RouteAdded(route) else Mutation.RouteRemoved(idHashHex))
+        val next = if (adding) r + (candidate ?: return SaveResult.UNCHANGED) else without
+        return afterWrite(write(before, s, next)) {
+            onMutation?.invoke(if (adding) Mutation.RouteAdded(next.last()) else Mutation.RouteRemoved(idHashHex))
         }
     }
 
@@ -108,13 +121,13 @@ class Favorites(file: File) {
      * gia' presente: idempotente per l'Undo in-app (F8.106).
      */
     @Synchronized
-    fun addRoute(route: Route, index: Int = Int.MAX_VALUE) {
-        val before = readFromDisk() ?: return
+    fun addRoute(route: Route, index: Int = Int.MAX_VALUE): SaveResult {
+        val before = readFromDisk() ?: return SaveResult.READ_FAILED
         val (s, r) = before.value
-        if (r.any { it.idHashHex == route.idHashHex }) return
+        if (r.any { it.idHashHex == route.idHashHex }) return SaveResult.UNCHANGED
         val at = index.coerceIn(0, r.size)
         val updated = r.toMutableList().apply { add(at, route) }
-        if (write(before, s, updated)) {
+        return afterWrite(write(before, s, updated)) {
             onMutation?.invoke(Mutation.RouteAdded(route))
         }
     }

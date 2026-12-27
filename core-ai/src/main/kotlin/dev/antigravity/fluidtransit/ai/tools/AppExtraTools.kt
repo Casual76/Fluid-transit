@@ -7,6 +7,7 @@ import dev.antigravity.fluidengine.ai.tools.Args.str
 import dev.antigravity.fluidengine.ai.tools.Schema
 import dev.antigravity.fluidengine.ai.tools.ToolText
 import dev.antigravity.fluidtransit.routing.DaysText
+import dev.antigravity.fluidtransit.routing.SaveText
 import dev.antigravity.fluidtransit.routing.Times
 import kotlinx.serialization.json.JsonObject
 
@@ -20,14 +21,16 @@ class DataStatusTool : TransitTool {
   override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
     if (args.bool("aggiorna") != true) {
       return ToolText.build {
-        line("orario offline", ctx.transit.dataStatus())
+        line("orario offline", ctx.transit.dataStatus(ctx.nowEpoch))
         line("dati dal vivo", ctx.transit.realtimeStatus())
       }
     }
     if (!ctx.actionsEnabled) return ACTIONS_OFF
     val outcome = ctx.actions.perform(AssistantAction.RefreshData)
     if (outcome != ActionOutcome.DONE) return outcomeText(outcome, "")
-    return "fatto: " + ctx.transit.refreshData()
+    // DONE conferma l'avvio del controllo. Il risultato arriva solo qui.
+    val result = ctx.transit.refreshData(ctx.nowEpoch)
+    return if (result.startsWith("aggiornati:") || result.startsWith("già aggiornati")) "fatto: $result" else result
   }
 }
 
@@ -40,10 +43,16 @@ class FavouritesTool : TransitTool {
 
   override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
     val stops = ctx.transit.starredStops()
+    val stopsRead = ctx.transit.favoritesReadable
     val routes = ctx.transit.starredRoutes()
+    val starsRead = stopsRead && ctx.transit.favoritesReadable
     val places = ctx.transit.savedPlacesWithId()
-    if (stops.isEmpty() && routes.isEmpty() && places.isEmpty()) return "non ci sono preferiti: niente stelle e nessun posto salvato"
+    val complete = starsRead && ctx.transit.savedPlacesReadable
+    if (stops.isEmpty() && routes.isEmpty() && places.isEmpty()) {
+      return if (complete) "non ci sono preferiti: niente stelle e nessun posto salvato" else SaveText.READ_FAILED
+    }
     return ToolText.build {
+      if (!complete) line(SaveText.READ_PARTIAL)
       if (stops.isNotEmpty()) line("fermate con la stella", stops.joinToString(", ") { it.name })
       if (routes.isNotEmpty()) line("linee con la stella", routes.joinToString(", ") { it.shortName })
       if (places.isNotEmpty()) line("posti salvati", places.joinToString(", ") { it.label })
@@ -62,7 +71,11 @@ class UnstarTool : TransitTool {
     if (!ctx.actionsEnabled) return ACTIONS_OFF
     val query = args.str("cosa")?.lowercase()?.trim() ?: return "errore: dimmi cosa"
     val stops = ctx.transit.starredStops()
+    // Dopo un errore le linee riprovano a leggere lo stesso file: quel
+    // secondo tentativo non deve far passare per completo il primo.
+    val stopsRead = ctx.transit.favoritesReadable
     val routes = ctx.transit.starredRoutes()
+    val complete = stopsRead && ctx.transit.favoritesReadable
     // Prima il nome esatto, poi la sottostringa, e se la sottostringa ne prende piu' di una si
     // chiede quale: "togli la stella a Stazione" toglieva la prima fermata che conteneva la
     // parola, e sulla scheda di conferma c'era solo quel nome da leggere.
@@ -84,7 +97,8 @@ class UnstarTool : TransitTool {
     routeCandidates.firstOrNull()?.let { route ->
       return outcomeText(ctx.actions.perform(AssistantAction.UnstarRoute(route.idHashHex, route.shortName)), "fatto: stella tolta alla linea ${route.shortName}")
     }
-    val have = (ctx.transit.starredStops().map { it.name } + ctx.transit.starredRoutes().map { it.shortName })
+    if (!complete) return SaveText.READ_FAILED
+    val have = stops.map { it.name } + routes.map { it.shortName }
     return if (have.isEmpty()) "non c'è nessuna stella da togliere" else "\"$query\" non ha la stella; ce l'hanno: ${have.joinToString(", ")}"
   }
 }
@@ -100,10 +114,12 @@ class RemoveSavedPlaceTool : TransitTool {
     if (!ctx.actionsEnabled) return ACTIONS_OFF
     val query = args.str("nome")?.lowercase()?.trim() ?: return "errore: dimmi quale posto"
     val places = ctx.transit.savedPlacesWithId()
-    if (places.isEmpty()) return "non ci sono posti salvati"
+    val complete = ctx.transit.savedPlacesReadable
     val byId = query.removePrefix("#").toLongOrNull()?.let { id -> places.filter { it.id == id } }.orEmpty()
     val exact = places.filter { it.label.lowercase() == query }
     val candidates = byId.ifEmpty { exact.ifEmpty { places.filter { it.label.lowercase().contains(query) } } }
+    if (candidates.isEmpty() && !complete) return SaveText.READ_FAILED
+    if (places.isEmpty()) return "non ci sono posti salvati"
     if (candidates.size > 1) {
       val sameLabels = candidates.map { it.label.lowercase() }.distinct().size < candidates.size
       val list = candidates.joinToString(", ") { if (sameLabels) "#${it.id} ${it.label}" else it.label }
@@ -138,8 +154,10 @@ class RoutineListTool : TransitTool {
 
   override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
     val routines = ctx.transit.routines()
-    if (routines.isEmpty()) return "non ci sono routine: si creano con crea_routine"
+    val complete = ctx.transit.routinesReadable
+    if (routines.isEmpty()) return if (complete) "non ci sono routine: si creano con crea_routine" else SaveText.READ_FAILED
     return ToolText.build {
+      if (!complete) line(SaveText.READ_PARTIAL)
       line("routine", routines.size)
       routines.forEach { r ->
         line(
@@ -172,6 +190,7 @@ class RoutineUpdateTool : TransitTool {
       is RoutineMatch.Ambiguous -> return "\"$query\" può essere più di una routine: " +
         match.matches.joinToString(", ") { "#${it.id} ${it.label}" } +
         ". Chiedi all'utente quale (o usa l'id #...)"
+      RoutineMatch.Unreadable -> return SaveText.READ_FAILED
       RoutineMatch.NotFound -> return "routine non trovata: guarda routine_elenco"
     }
     val enabled = args.bool("attiva") ?: return "errore: dimmi se accenderla o spegnerla"
@@ -198,6 +217,7 @@ class RoutineRemoveTool : TransitTool {
       is RoutineMatch.Ambiguous -> return "\"$query\" può essere più di una routine: " +
         match.matches.joinToString(", ") { "#${it.id} ${it.label}" } +
         ". Chiedi all'utente quale (o usa l'id #...)"
+      RoutineMatch.Unreadable -> return SaveText.READ_FAILED
       RoutineMatch.NotFound -> return "routine non trovata: guarda routine_elenco"
     }
     return outcomeText(ctx.actions.perform(AssistantAction.RemoveRoutine(routine.id, routine.label)), "fatto: routine \"${routine.label}\" tolta")
@@ -208,6 +228,7 @@ private sealed interface RoutineMatch {
   class Found(val routine: RoutineInfo) : RoutineMatch
   class Ambiguous(val matches: List<RoutineInfo>) : RoutineMatch
   data object NotFound : RoutineMatch
+  data object Unreadable : RoutineMatch
 }
 
 /**
@@ -218,6 +239,7 @@ private sealed interface RoutineMatch {
 private fun findRoutine(raw: String?, ctx: ToolContext): RoutineMatch {
   val key = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return RoutineMatch.NotFound
   val routines = ctx.transit.routines()
+  val complete = ctx.transit.routinesReadable
   key.removePrefix("#").toLongOrNull()?.let { id ->
     routines.firstOrNull { it.id == id }?.let { return RoutineMatch.Found(it) }
   }
@@ -227,7 +249,7 @@ private fun findRoutine(raw: String?, ctx: ToolContext): RoutineMatch {
     routines.filter { it.label.lowercase().contains(lower) || it.destination.lowercase().contains(lower) }
   }
   return when (candidates.size) {
-    0 -> RoutineMatch.NotFound
+    0 -> if (complete) RoutineMatch.NotFound else RoutineMatch.Unreadable
     1 -> RoutineMatch.Found(candidates[0])
     else -> RoutineMatch.Ambiguous(candidates)
   }

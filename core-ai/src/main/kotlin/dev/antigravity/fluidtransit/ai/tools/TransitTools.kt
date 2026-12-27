@@ -10,6 +10,7 @@ import dev.antigravity.fluidengine.ai.tools.ToolText
 import dev.antigravity.fluidtransit.routing.BundleReader
 import dev.antigravity.fluidtransit.routing.DepartureText
 import dev.antigravity.fluidtransit.routing.Raptor
+import dev.antigravity.fluidtransit.routing.SaveText
 import dev.antigravity.fluidtransit.routing.ServiceDays
 import dev.antigravity.fluidtransit.routing.Times
 import dev.antigravity.fluidtransit.routing.WhenText
@@ -18,7 +19,6 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZonedDateTime
-import java.time.temporal.ChronoUnit
 import kotlinx.serialization.json.JsonObject
 
 /**
@@ -194,16 +194,16 @@ internal object Resolve {
         "venerdi" to 5, "sabato" to 6, "domenica" to 7,
     )
 
-    /**
-     * Un giorno fuori dal bundle non e' un giorno senza corse: e' un buco dei
-     * nostri dati, e si dice. Null se il giorno e' coperto.
-     */
-    fun coverageError(reader: BundleReader, date: LocalDate, today: LocalDate): String? {
-        val dayIndex = ChronoUnit.DAYS.between(reader.feedStart, date)
-        if (dayIndex >= 0 && dayIndex < reader.dayCount) return null
-        val ultimo = reader.feedStart.plusDays(reader.dayCount - 1L)
-        return "errore: gli orari scaricati coprono dal ${Times.dateLabel(reader.feedStart, today, relative = false)} " +
-            "al ${Times.dateLabel(ultimo, today, relative = false)}, per quel giorno non so cosa passa"
+    fun journeyWarning(ctx: ToolContext, departAt: Long?, arriveBy: Long?): DepartureText.Empty? {
+        val reader = ctx.transit.reader ?: return null
+        return DepartureText.warning(
+            ServiceDays.journeyCoverage(
+                reader,
+                Instant.ofEpochSecond(ctx.nowEpoch),
+                departAt?.let { Instant.ofEpochSecond(it) },
+                arriveBy?.let { Instant.ofEpochSecond(it) },
+            ),
+        )
     }
 
     /**
@@ -281,8 +281,12 @@ class SavedPlacesTool : TransitTool {
 
     override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
         val places = ctx.transit.savedPlaces()
-        if (places.isEmpty()) return "l'utente non ha salvato nessun posto"
-        return ToolText.build { for (p in places) line(p.name, Resolve.distanceLabel(ctx, p.lat, p.lon)) }
+        val complete = ctx.transit.savedPlacesReadable
+        if (places.isEmpty()) return if (complete) "l'utente non ha salvato nessun posto" else SaveText.READ_FAILED
+        return ToolText.build {
+            if (!complete) line(SaveText.READ_PARTIAL)
+            for (p in places) line(p.name, Resolve.distanceLabel(ctx, p.lat, p.lon))
+        }
     }
 }
 
@@ -327,16 +331,14 @@ class NextDeparturesTool : TransitTool {
             // orari scaduti il guasto e' nostro, e il modello la riferirebbe a
             // chi domanda se c'e' ancora un bus come un fatto. Le parole sono
             // quelle del tabellone della fermata.
-            if (board.outsideValidity) {
-                val scaduti = DepartureText.empty(DepartureText.Trouble.ORARI_SCADUTI)
-                return ToolOutput("${scaduti.title}. ${scaduti.detail}")
-            }
+            DepartureText.warning(board)?.let { return ToolOutput(it.message) }
             return ToolOutput("da ${reader.stopName(stopIndex)} non passa più niente nelle prossime tre ore")
         }
 
         val stopName = board.stopName.ifEmpty { reader.stopName(stopIndex) }
         val text = ToolText.build {
             line("fermata", stopName)
+            DepartureText.warning(board)?.let { line(it.title) }
             for (d in board.rows) {
                 val phrase = DepartureText.phrase(d, board.computedAtEpoch)
                 line(
@@ -374,7 +376,6 @@ class RouteScheduleTool : TransitTool {
         val hit = ctx.transit.findRoutes(q, 1).firstOrNull()
             ?: return Resolve.notFound(ctx, "non trovo una linea che si chiami \"$q\"")
         val now = Instant.ofEpochMilli(ctx.nowMillis)
-        val today = now.atZone(ctx.zone).toLocalDate()
 
         // Ieri e oggi, non solo oggi: alle 00:30 la corsa che sta per passare
         // e' quasi sempre una "24:40" del giorno di servizio di ieri. Con la
@@ -403,15 +404,13 @@ class RouteScheduleTool : TransitTool {
             }
         }
         val tail = ServiceDays.tail(trips, ctx.nowEpoch)
+        val warning = DepartureText.warning(ServiceDays.coverage(reader, now, now, ctx.zone))
         if (count == 0 && tail == null) {
             // "Nessuna corsa" non e' una sola cosa: con gli orari scaduti non
             // e' la linea a non averne, siamo noi a non sapere quali siano. Il
             // modello riferirebbe "oggi non c'e' servizio" a chi domanda se
             // puo' contare su un bus.
-            if (!ServiceDays.covers(reader, today)) {
-                val scaduti = DepartureText.empty(DepartureText.Trouble.ORARI_SCADUTI)
-                return "${scaduti.title}. ${scaduti.detail}"
-            }
+            if (warning != null) return warning.message
             return "la linea ${hit.shortName} oggi non ha corse"
         }
         // Non un modulo 24 in casa: l'ultima corsa di una linea urbana parte
@@ -428,11 +427,8 @@ class RouteScheduleTool : TransitTool {
                 line("corse oggi", count)
                 line("prima (oggi)", hm(first))
                 line("ultima (oggi)", hm(last))
-            } else if (!ServiceDays.covers(reader, today)) {
-                // Rimane la coda di ieri, ma per oggi gli orari non ci sono:
-                // non e' "nessuna corsa".
-                val scaduti = DepartureText.empty(DepartureText.Trouble.ORARI_SCADUTI)
-                line("oggi", "${scaduti.title}. ${scaduti.detail}")
+            } else if (warning != null) {
+                line("oggi", warning.message)
             } else {
                 line("corse oggi", "nessuna")
             }
@@ -571,11 +567,6 @@ class JourneyTool : TransitTool {
         if (day != null && day != today && departAt == null && arriveBy == null) {
             return "errore: per un altro giorno serve anche l'ora (parti_alle o arriva_entro)"
         }
-        if (day != null) {
-            ctx.transit.reader?.let { r ->
-                Resolve.coverageError(r, day, today)?.let { return it }
-            }
-        }
 
         // Il tempo reale conta solo per un viaggio di oggi.
         if (day == null || day == today) ctx.transit.ensureLive(vehicles = false)
@@ -584,7 +575,10 @@ class JourneyTool : TransitTool {
             to.point.lat, to.point.lon,
             departAt, arriveBy,
         )
+        val warning = Resolve.journeyWarning(ctx, departAt, arriveBy)
         if (journeys.isEmpty()) {
+            if (warning != null) return warning.message
+            if (ctx.transit.reader == null) return "errore: gli orari non sono ancora scaricati"
             return "nessun collegamento con i mezzi da ${from.point.name} a ${to.point.name}" +
                 (if (arriveBy != null || departAt != null) " a quell'ora" else " adesso")
         }
@@ -602,6 +596,7 @@ class JourneyTool : TransitTool {
         return ToolText.build {
             line("da", from.point.name)
             line("a", to.point.name)
+            warning?.let { line(it.title) }
             if (day != null && day != today) {
                 line("per il giorno", Times.dateLabel(day, today))
             }

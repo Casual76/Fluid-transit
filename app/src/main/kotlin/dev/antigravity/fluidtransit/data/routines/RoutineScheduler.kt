@@ -12,6 +12,9 @@ import dev.antigravity.fluidengine.notify.FluidNotify
 import dev.antigravity.fluidtransit.FluidTransitApp
 import dev.antigravity.fluidtransit.data.bundle.BundleManager
 import dev.antigravity.fluidtransit.data.notify.TransitNotify
+import dev.antigravity.fluidtransit.data.routines.RoutineTiming.Alert
+import dev.antigravity.fluidtransit.data.routines.RoutineTiming.Notice
+import dev.antigravity.fluidtransit.data.store.SaveResult
 import dev.antigravity.fluidtransit.routing.Ftb
 import dev.antigravity.fluidtransit.routing.Raptor
 import java.time.Instant
@@ -56,13 +59,11 @@ object RoutineScheduler {
      * Riarma TUTTO, senza chiedersi se c'e' gia': per il riavvio del
      * telefono, quando di sveglie non ne esiste piu' nessuna.
      */
-    fun rescheduleAll(context: Context) {
-        val current = storeOf(context).list()
-        cancelGone(context, current)
+    fun rescheduleAll(context: Context) = reschedule(context) { current ->
         for (r in current) {
             // Col riavvio la tendina e' vuota: il "gia' avvisato" ricordato
             // sarebbe falso, e la prima rifinitura non ripubblicherebbe.
-            runCatching { alarmPrefs(context).edit().remove(notifiedKey(r.id)).apply() }
+            runCatching { alarmPrefs(context).edit().remove(notifiedKey(r.id)).remove(missingKey(r.id)).apply() }
             if (r.enabled) scheduleNextCompute(context, r) else cancel(context, r.id)
         }
     }
@@ -75,9 +76,7 @@ object RoutineScheduler {
      * dati. Bastava che cambiasse UNA routine su un altro telefono e l'avviso tolto a mano di tutte
      * le altre tornava in tendina cinque secondi dopo.
      */
-    fun rescheduleChanged(context: Context) {
-        val current = storeOf(context).list()
-        cancelGone(context, current)
+    fun rescheduleChanged(context: Context) = reschedule(context) { current ->
         for (r in current) {
             val armedFor = runCatching { alarmPrefs(context).getString(signatureKey(r.id), null) }.getOrNull()
             if (r.enabled && armedFor != null && armedFor != signature(r)) {
@@ -87,6 +86,16 @@ object RoutineScheduler {
             } else {
                 rescheduleIfMissing(context, r)
             }
+        }
+    }
+
+    /** Una lettura parziale permette di riarmare le routine sane. Non dice quali sono sparite. */
+    private fun reschedule(context: Context, arm: (List<Routines.Routine>) -> Unit) {
+        val store = storeOf(context)
+        synchronized(store) {
+            val read = store.readForAlarms() ?: return
+            if (read.original == null) cancelGone(context, read.value)
+            arm(read.value)
         }
     }
 
@@ -123,7 +132,7 @@ object RoutineScheduler {
 
     private fun knownAlarmIds(context: Context): Set<Long> = runCatching {
         alarmPrefs(context).all.keys.mapNotNull { key ->
-            key.removePrefix("notified:").toLongOrNull()
+            key.removePrefix("notified:").removePrefix("missing:").toLongOrNull()
         }.toSet()
     }.getOrDefault(emptySet())
 
@@ -140,7 +149,14 @@ object RoutineScheduler {
      * dopo che l'avevi tolta. Vedi [RoutineTiming.atStart].
      */
     fun rescheduleMissing(context: Context) {
-        for (r in storeOf(context).list()) rescheduleIfMissing(context, r)
+        val store = storeOf(context)
+        // Una alla volta: la sveglia che ha fatto nascere il processo aspetta qui per segnare il suo scatto,
+        // e tenerla ferma per tutto l'elenco farebbe riarmare anche la sua.
+        for (id in store.list().map { it.id }) {
+            synchronized(store) {
+                store.list().firstOrNull { it.id == id }?.let { rescheduleIfMissing(context, it) }
+            }
+        }
     }
 
     private fun rescheduleIfMissing(context: Context, r: Routines.Routine) {
@@ -170,24 +186,40 @@ object RoutineScheduler {
      * permesso) nasce quando quell'ora e' gia' lontana.
      */
     internal fun markFired(context: Context, id: Long, phase: String, day: LocalDate) {
-        val now = Instant.now().epochSecond
-        runCatching {
-            val at = armedOf(context, id)?.takeIf { it.phase == phase }?.atEpoch ?: now
-            alarmPrefs(context).edit()
-                .putString(id.toString(), RoutineTiming.Armed(phase, at, day, now).format())
-                .apply()
+        val store = storeOf(context)
+        synchronized(store) {
+            // Una consegna gia' in viaggio quando si disarma non deve ricreare la voce.
+            val now = Instant.now().epochSecond
+            runCatching {
+                val armed = armedOf(context, id)
+                val whole = store.readForAlarms()?.takeIf { it.original == null }?.value
+                if (armed == null && whole?.none { it.id == id && it.enabled } == true) return
+                val at = armed?.takeIf { it.phase == phase }?.atEpoch ?: now
+                alarmPrefs(context).edit()
+                    .putString(id.toString(), RoutineTiming.Armed(phase, at, day, now).format())
+                    .apply()
+            }
         }
     }
 
     private fun notifiedKey(id: Long) = "notified:$id"
 
-    /** L'avviso di questa occorrenza e' stato pubblicato (e da allora non riavviato il telefono)? */
-    private fun wasNotified(context: Context, id: Long, day: LocalDate): Boolean =
-        runCatching { alarmPrefs(context).getLong(notifiedKey(id), Long.MIN_VALUE) == day.toEpochDay() }
-            .getOrDefault(false)
+    private fun missingKey(id: Long) = "missing:$id"
 
-    private fun markNotified(context: Context, id: Long, day: LocalDate) {
-        runCatching { alarmPrefs(context).edit().putLong(notifiedKey(id), day.toEpochDay()).apply() }
+    private fun lastNotice(context: Context, id: Long, day: LocalDate): Notice? = runCatching {
+        val prefs = alarmPrefs(context)
+        when {
+            prefs.getLong(notifiedKey(id), Long.MIN_VALUE) != day.toEpochDay() -> null
+            prefs.getBoolean(missingKey(id), false) -> Notice.MISSING
+            else -> Notice.ADVICE
+        }
+    }.getOrNull()
+
+    private fun markNotified(context: Context, id: Long, day: LocalDate, notice: Notice) {
+        runCatching {
+            alarmPrefs(context).edit().putLong(notifiedKey(id), day.toEpochDay())
+                .putBoolean(missingKey(id), notice == Notice.MISSING).apply()
+        }
     }
 
     /**
@@ -201,6 +233,16 @@ object RoutineScheduler {
         store.update(id) { it.withEnabled(enabled) }
         val updated = store.list().firstOrNull { it.id == id } ?: return
         if (updated.enabled) scheduleNextCompute(context, updated) else cancel(context, id)
+    }
+
+    fun onNewTimetable(context: Context, nowEpoch: Long) {
+        val store = storeOf(context)
+        synchronized(store) {
+            for (r in store.list()) {
+                val alarm = RoutineTiming.onNewTimetable(r, nowEpoch) ?: continue
+                setAlarm(context, r.id, alarm.phase, alarm.atEpoch * 1000, alarm.day)
+            }
+        }
     }
 
     private fun alarmPrefs(context: Context) =
@@ -250,7 +292,7 @@ object RoutineScheduler {
         am.cancel(pending(context, id, RoutineTiming.REFINE))
         runCatching {
             alarmPrefs(context).edit().remove(id.toString()).remove(notifiedKey(id))
-                .remove(signatureKey(id)).apply()
+                .remove(missingKey(id)).remove(signatureKey(id)).apply()
         }
         // Anche l'avviso gia' in tendina: una routine messa in pausa o
         // eliminata lasciava "Esci tra 25 min" sullo schermo, e toccarlo
@@ -315,18 +357,20 @@ object RoutineScheduler {
     fun runComputation(context: Context, id: Long, phase: String, day: LocalDate, whenDone: () -> Unit) {
         val app = context.applicationContext as FluidTransitApp
         app.applicationScope.launch(Dispatchers.IO) {
+            val store = storeOf(app)
+            var started: Routines.Routine? = null
             try {
-                computeAndNotify(app, id, phase, day)
-            } catch (e: Exception) {
-                // C'era solo try/finally. Un'eccezione qui dentro — il
-                // lettore del bundle chiuso sotto i piedi dallo scambio
-                // notturno, la rete che salta — non fermava la routine:
-                // saliva su uno scope senza gestore e portava giu' il
-                // processo. E la sveglia successiva non veniva armata da
-                // nessuno, quindi la routine moriva li'.
+                val r = readForAlarm(app, store, id, phase, day) ?: return@launch
+                started = r
+                computeAndNotify(app, r, phase, day, Instant::now)
+            } catch (_: Exception) {
+                // Il lettore degli orari puo' essere cambiato durante il calcolo.
+                // Anche il nuovo tentativo appartiene solo alla routine di partenza.
                 runCatching {
-                    storeOf(app).list().firstOrNull { it.id == id && it.enabled }
-                        ?.let { retryLater(app, it, phase, day) }
+                    val r = started ?: return@runCatching
+                    synchronized(store) {
+                        if (stillCurrent(app, store, r, phase, day)) retryLater(app, r, phase, day)
+                    }
                 }
             } finally {
                 whenDone()
@@ -334,10 +378,42 @@ object RoutineScheduler {
         }
     }
 
-    private suspend fun computeAndNotify(app: FluidTransitApp, id: Long, phase: String, day: LocalDate) {
+    /**
+     * La routine da calcolare. Se il file non si legge lo scatto si ripete, ma solo per il suo giorno. Una
+     * voce rovinata invece resta rovinata: riprovarci vorrebbe dire svegliare il telefono ogni minuto, per
+     * sempre. Dopo la pulizia non c'e' piu' uno scatto da ripetere.
+     */
+    internal fun readForAlarm(
+        context: Context, store: Routines, id: Long, phase: String, day: LocalDate,
+    ): Routines.Routine? = synchronized(store) {
+        val read = store.readForAlarms()
+        if (read == null && !day.isBefore(LocalDate.now(Ftb.ROME))) {
+            val armed = armedOf(context, id)
+            if (armed != null && armed.phase == phase && (armed.day == null || armed.day == day)) {
+                setAlarm(context, id, phase, (Instant.now().epochSecond + RETRY_SECONDS) * 1000, day)
+            }
+        }
+        read?.value?.firstOrNull { it.id == id }?.takeIf { it.enabled }
+    }
+
+    /** Il nome non conta: chi lo cambia non riarma la sveglia, e fermarsi qui la spegnerebbe. */
+    private fun stillCurrent(
+        context: Context, store: Routines, r: Routines.Routine, phase: String, day: LocalDate,
+    ): Boolean = readForAlarm(context, store, r.id, phase, day)?.let { signature(it) == signature(r) } == true
+
+    private suspend fun computeAndNotify(
+        app: FluidTransitApp, r: Routines.Routine, phase: String, day: LocalDate, clock: () -> Instant,
+    ) {
         val store = storeOf(app)
-        val r = store.list().firstOrNull { it.id == id } ?: return
-        if (!r.enabled) return
+        val anchorEpoch = Routines.anchorEpoch(day, r.anchorMinutes)
+        if (r.waitingForTimetable && RoutineTiming.adviceBelongsTo(r.lastComputeEpoch, anchorEpoch) &&
+            clock().epochSecond >= anchorEpoch
+        ) {
+            synchronized(store) {
+                if (stillCurrent(app, store, r, phase, day)) scheduleNextCompute(app, r, doneDay = day)
+            }
+            return
+        }
 
         // L'attesa e' corta di proposito: questo giro nasce da un
         // BroadcastReceiver, che il sistema non lascia lavorare a lungo.
@@ -348,7 +424,9 @@ object RoutineScheduler {
             // E soprattutto: si RIARMA. Prima si usciva e basta, e quella
             // routine non si sarebbe piu' fatta viva — nessun errore, nessun
             // avviso, semplicemente non suonava mai piu'.
-            retryLater(app, r, phase, day)
+            synchronized(store) {
+                if (stillCurrent(app, store, r, phase, day)) retryLater(app, r, phase, day)
+            }
             return
         }
         val reader = ready.reader
@@ -367,65 +445,94 @@ object RoutineScheduler {
                 null
             }
         }.getOrNull()
-        val live = if (resolvedDelays != null) {
-            Raptor.Realtime(
-                // Il numero unico per corsa solo se e' ancora buono: vedi delaysFresh.
-                if (app.realtime.delaysFresh()) resolvedDelays.delayByTrip else emptyMap(),
-                if (app.realtime.delaysFresh()) resolvedDelays.canceledTrips else emptySet(),
-                java.time.Instant.now().epochSecond,
-                // Le previsioni fermata per fermata, come il tabellone, il
-                // pianificatore e l'assistente. Senza, "Esci alle" si
-                // calcolava su un ritardo solo per tutta la corsa, e poteva
-                // dire un minuto diverso dalla scheda dello stesso bus.
-                live = app.departureBoards.live(),
+        val (now, result) = RoutineTiming.calculateInQueue(app.routingDispatcher, clock) { start ->
+            val live = Raptor.Realtime(
+                if (app.realtime.delaysFresh(start.epochSecond)) resolvedDelays?.delayByTrip.orEmpty() else emptyMap(),
+                resolvedDelays?.canceledTrips ?: app.canceledTrips.value,
+                start.epochSecond,
+                live = app.departureBoards.live(reader),
             )
-        } else {
-            Raptor.Realtime.NONE
+            RoutineTiming.calculate(r, day, start, reader, app.raptorFor(reader), live)
         }
-
-        val anchor = java.time.Instant.ofEpochSecond(Routines.anchorEpoch(day, r.anchorMinutes))
-        val from = Raptor.Place(r.fromLat, r.fromLon)
-        val to = Raptor.Place(r.toLat, r.toLon)
-
-        val journey = kotlinx.coroutines.withContext(app.routingDispatcher) {
-            val raptor = app.raptorFor(reader)
-            if (r.anchor == "depart") {
-                // Mai dal passato: una sveglia in ritardo (Android 12 senza
-                // sveglie esatte, il telefono in Doze) pianificava dall'ora
-                // della routine e riproponeva il bus gia' partito, con
-                // "Esci ora" a bus andato. L'arrivo ha gia' il suo
-                // `notBefore`.
-                raptor.plan(from, to, maxOf(anchor, Instant.now()), live).firstOrNull { !it.isWalkOnly }
-            } else {
-                raptor.planArriveBy(from, to, anchor, live, notBefore = Instant.now())
-                    .filter { !it.isWalkOnly }
-                    .maxByOrNull { it.departure }
-            }
+        val advice = result.journey?.let { journey ->
+            val firstRide = journey.legs.filterIsInstance<Raptor.Leg.Ride>().firstOrNull()
+            RoutineText.advice(
+                leaveHm = hm(journey.departure),
+                line = firstRide?.let { reader.routeShortName(it.route).ifEmpty { reader.routeLongName(it.route) } },
+                busHm = firstRide?.let { hm(it.departure) },
+                boardStop = firstRide?.let { reader.stopName(it.boardStop) },
+            )
         }
+        finishCalculation(app, store, r, phase, day, now, result, advice, clock) { app.ancoraCorrente(reader) }
+        runCatching { dev.antigravity.fluidtransit.ui.widget.RoutineWidget().updateAll(app) }
+    }
 
+    /** Fra l'ultima lettura, la scrittura, l'avviso e la sveglia non deve passare
+     * una pausa o una cancellazione. Rete, ricerca e widget restano fuori dal monitor. */
+    internal fun finishCalculation(
+        app: Context, store: Routines, r: Routines.Routine, phase: String, day: LocalDate,
+        now: Instant, result: RoutineTiming.Calculation, advice: String? = null,
+        clock: () -> Instant = Instant::now, sameTimetable: () -> Boolean = { true },
+    ): Unit = synchronized(store) {
+        if (!stillCurrent(app, store, r, phase, day)) return@synchronized
+        val id = r.id
+        val anchorEpoch = Routines.anchorEpoch(day, r.anchorMinutes)
+        val previous = lastNotice(app, id, day)
+        val journey = result.journey
         val nm = app.getSystemService(NotificationManager::class.java)
+        // Se non sta per arrivare un consiglio a sostituirlo, l'avviso
+        // degli orari mancanti resterebbe in tendina anche dopo il recupero.
+        if (result.warning == null && previous == Notice.MISSING &&
+            (journey == null || phase == RoutineTiming.PLAN)
+        ) {
+            runCatching { FluidNotify.get(app).cancel(TransitNotify.routineMessageId(id)) }
+        }
         if (journey == null) {
             // Il consiglio che c'era, se c'era: lo si legge PRIMA di
             // azzerarlo. Appartiene a questa occorrenza e non e' gia' quello
             // di ieri (l'uscita cade nelle ore attorno all'ancora).
-            val anchorEpoch = Routines.anchorEpoch(day, r.anchorMinutes)
             val consigliatoPrima = r.lastAdviceEpoch.takeIf {
                 RoutineTiming.adviceBelongsTo(it, anchorEpoch)
             }
-            store.update(id) {
-                Routines.Routine(
-                    it.id, it.label, it.fromLat, it.fromLon, it.toLat, it.toLon, it.toName,
-                    it.days, it.anchor, it.anchorMinutes, it.enabled,
-                    lastAdviceEpoch = 0,
-                    lastAdviceText = RoutineText.NESSUN_BUS,
-                    lastComputeEpoch = Instant.now().epochSecond,
-                )
+            val saved = store.update(id) { result.withoutBus(it, now.epochSecond) }
+            if (saved == SaveResult.UNCHANGED) return@synchronized
+            if (saved == SaveResult.READ_FAILED) {
+                retryLater(app, r, phase, day)
+                return@synchronized
             }
-            // Il widget si ridisegna anche qui: in mattinata di sciopero
-            // diceva "Il consiglio arriva da solo" a chi il consiglio l'aveva
-            // gia' avuto, e cioe' che non c'e'. (Ora scatta anche dal
-            // `version` condiviso, ma non c'e' motivo di dipenderne.)
-            runCatching { dev.antigravity.fluidtransit.ui.widget.RoutineWidget().updateAll(app) }
+            if (result.missing) {
+                // PLAN resta silenziosa. Senza orari non si rifanno tre giri
+                // di rete ogni minuto: l'arrivo del bundle anticipa la sveglia.
+                if (result.notifyMissing(phase, previous)) {
+                    val posted = postAdvice(
+                        app, nm, id, day,
+                        title = RoutineText.missingTitle(r.label.ifEmpty { r.toName }),
+                        text = requireNotNull(result.warning).message,
+                        onlyAlertOnce = true,
+                        active = activeNotifications(nm),
+                    )
+                    if (posted) markNotified(app, id, day, Notice.MISSING)
+                }
+                // Senza il consiglio sul disco onNewTimetable non sa di doverci
+                // richiamare. L'avviso gia' dato resta segnato a parte. La pianificazione
+                // invece passa comunque all'avviso: ripeterla vorrebbe dire tacere fino in fondo.
+                if (saved == SaveResult.WRITE_FAILED && phase != RoutineTiming.PLAN) {
+                    retryLater(app, r, phase, day)
+                    return@synchronized
+                }
+                val next = if (phase == RoutineTiming.PLAN && previous == null) {
+                    maxOf(anchorEpoch - RoutineTiming.COMPUTE_LEAD_SECONDS, now.epochSecond + RoutineTiming.NOW_DELAY_SECONDS)
+                } else anchorEpoch
+                if (now.epochSecond < anchorEpoch) {
+                    setAlarm(app, id, RoutineTiming.COMPUTE, next * 1000, day)
+                    // Se lo scambio e' avvenuto durante il calcolo, il
+                    // collettore puo' aver letto ancora il consiglio vecchio.
+                    if (!sameTimetable()) onNewTimetable(app, now.epochSecond)
+                } else {
+                    scheduleNextCompute(app, r, doneDay = day)
+                }
+                return@synchronized
+            }
             // Il bus di cui la notifica parlava non c'e' piu': lo si DICE.
             // Prima il giro finiva in silenzio e l'"Esci tra 25 min" restava
             // in tendina per un bus cancellato. Dalla PLAN niente: non
@@ -442,50 +549,40 @@ object RoutineScheduler {
                 )
             }
             scheduleNextCompute(app, r, doneDay = day)
-            return
+            return@synchronized
         }
 
         val leave = journey.departure
-        val firstRide = journey.legs.filterIsInstance<Raptor.Leg.Ride>().firstOrNull()
-        // La frase la costruisce RoutineText.advice, la stessa funzione che il
-        // widget usa (con parseAdvice) per rileggerla: scritta qui a mano
-        // divergeva in silenzio dal suo lettore.
-        val line = firstRide?.let {
-            reader.routeShortName(it.route).ifEmpty { reader.routeLongName(it.route) }
-        }
-        // Arrotondato come ovunque nell'app, non troncato: la stessa uscita
-        // diceva "tra 12 min" qui e "13 min" nella scheda del viaggio,
-        // perche' questa riga buttava via i secondi invece di arrotondarli.
-        val secondsToLeave = (leave.epochSecond - Instant.now().epochSecond).toInt()
+        val secondsToLeave = (leave.epochSecond - clock().epochSecond).toInt()
         val minutes = dev.antigravity.fluidtransit.routing.Times.toMinutes(secondsToLeave)
-        val advice = RoutineText.advice(
-            leaveHm = hm(leave),
-            line = line,
-            busHm = firstRide?.let { hm(it.departure) },
-            boardStop = firstRide?.let { reader.stopName(it.boardStop) },
-        )
-
-        store.update(id) {
+        requireNotNull(advice)
+        val saved = store.update(id) {
             Routines.Routine(
                 it.id, it.label, it.fromLat, it.fromLon, it.toLat, it.toLon, it.toName,
                 it.days, it.anchor, it.anchorMinutes, it.enabled,
                 lastAdviceEpoch = leave.epochSecond,
                 lastAdviceText = advice,
-                lastComputeEpoch = Instant.now().epochSecond,
+                lastComputeEpoch = now.epochSecond,
+                coverageNote = result.warning?.title.orEmpty(),
             )
+        }
+
+        if (saved == SaveResult.UNCHANGED) return@synchronized
+        if (saved == SaveResult.READ_FAILED) {
+            retryLater(app, r, phase, day)
+            return@synchronized
         }
 
         // La pianificazione di un "arriva entro": l'ora di uscita adesso si
         // sa, e l'avviso si arma tre quarti d'ora prima. Niente notifica: e'
         // presto, e il consiglio lo mostrano gia' Oggi e il widget.
         if (phase == RoutineTiming.PLAN) {
-            runCatching { dev.antigravity.fluidtransit.ui.widget.RoutineWidget().updateAll(app) }
             val alertAt = maxOf(
                 leave.epochSecond - RoutineTiming.COMPUTE_LEAD_SECONDS,
-                Instant.now().epochSecond + RoutineTiming.NOW_DELAY_SECONDS,
+                clock().epochSecond + RoutineTiming.NOW_DELAY_SECONDS,
             )
             setAlarm(app, id, RoutineTiming.COMPUTE, alertAt * 1000, day)
-            return
+            return@synchronized
         }
 
         val title = when {
@@ -507,23 +604,21 @@ object RoutineScheduler {
         // telefono si e' riavviato, o il processo e' morto fra il salvataggio
         // e la notifica, l'avviso di questa occorrenza non e' mai stato
         // pubblicato e la rifinitura e' l'unica che puo' farlo.
-        if (phase != RoutineTiming.REFINE || ancoraInTendina || !wasNotified(app, id, day)) {
+        val alert = RoutineTiming.adviceAlert(phase, previous, ancoraInTendina)
+        if (alert != Alert.SKIP) {
             val posted = postAdvice(
                 app, nm, id, day,
                 title = title,
-                text = advice,
-                onlyAlertOnce = phase == RoutineTiming.REFINE,
+                text = result.warning?.let { "$advice · ${it.title}" } ?: advice,
+                onlyAlertOnce = alert == Alert.SILENT,
                 active = active,
             )
-            if (posted) markNotified(app, id, day)
+            if (posted) markNotified(app, id, day, Notice.ADVICE)
         }
 
         // Le rifiniture: si ricalcola avvicinandosi all'uscita, coi ritardi
         // freschi. Dopo l'ultima, si arma il prossimo giorno buono.
-        runCatching {
-            dev.antigravity.fluidtransit.ui.widget.RoutineWidget().updateAll(app)
-        }
-        val nowMs = System.currentTimeMillis()
+        val nowMs = clock().toEpochMilli()
         val refineAt = listOf(
             leave.toEpochMilli() - 12 * 60_000,
             leave.toEpochMilli() - 2 * 60_000,
@@ -549,7 +644,7 @@ object RoutineScheduler {
      * riprova.
      */
     private fun postAdvice(
-        app: FluidTransitApp,
+        app: Context,
         nm: NotificationManager,
         id: Long,
         day: LocalDate,

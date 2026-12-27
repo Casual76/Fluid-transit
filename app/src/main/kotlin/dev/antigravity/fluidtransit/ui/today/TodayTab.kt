@@ -38,7 +38,6 @@ import dev.antigravity.fluidengine.ui.fluid.FluidColumnsDefaults
 import dev.antigravity.fluidengine.ui.fluid.FluidContextAction
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidLoadingBlock
-import dev.antigravity.fluidengine.ui.fluid.FluidNotification
 import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
 import dev.antigravity.fluidengine.ui.fluid.FluidRadius
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
@@ -58,8 +57,10 @@ import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.antigravity.fluidengine.ui.theme.FluidSectionTitle
 import dev.antigravity.fluidtransit.FluidTransitApp
 import dev.antigravity.fluidtransit.data.bundle.BundleManager.BundleState
-import dev.antigravity.fluidtransit.data.routines.RoutineScheduler
 import dev.antigravity.fluidtransit.data.routines.Routines
+import dev.antigravity.fluidtransit.data.routines.removeAndCancel
+import dev.antigravity.fluidtransit.data.routines.saveAndSchedule
+import dev.antigravity.fluidtransit.data.routines.setEnabledAndSchedule
 import dev.antigravity.fluidtransit.data.rt.GtfsRtLite
 import dev.antigravity.fluidtransit.routing.AlertText
 import dev.antigravity.fluidtransit.routing.DepartureText
@@ -67,6 +68,8 @@ import dev.antigravity.fluidtransit.routing.Ftb
 import dev.antigravity.fluidtransit.routing.Times
 import dev.antigravity.fluidtransit.ui.common.DepartureRowUi
 import dev.antigravity.fluidtransit.ui.common.WhyThisNumberPortal
+import dev.antigravity.fluidtransit.ui.common.offerUndo
+import dev.antigravity.fluidtransit.ui.common.savedOrWarn
 import dev.antigravity.fluidtransit.ui.common.titoloDiSezione
 import dev.antigravity.fluidtransit.ui.map.MapIntent
 import java.time.Instant
@@ -368,7 +371,9 @@ fun TodayTab(
                                 // "Poi" in maiuscolo diventa "POI", che in mezzo a
                                 // un'app di mappe si legge come l'acronimo inglese dei
                                 // punti di interesse.
-                                eyebrow = if (prossimo != null) "Dopo" else "Adesso",
+                                eyebrow = if (prossimo != null) {
+                                    DepartureText.warning(board)?.title ?: "Dopo"
+                                } else "Adesso",
                                 title = unicaFermata ?: "Dalle tue fermate",
                                 modifier = Modifier.titoloDiSezione(),
                             )
@@ -396,7 +401,7 @@ fun TodayTab(
                                     // e' il modo in cui due schermate finiscono per
                                     // spiegare la stessa cosa in due modi.
                                     val parole = DepartureText.empty(
-                                        DepartureText.trouble(board),
+                                        board,
                                         oneStop = unicaFermata != null,
                                     )
                                     FluidListRow(title = parole.title, subtitle = parole.detail)
@@ -519,32 +524,20 @@ fun TodayTab(
                                                 FluidContextAction(
                                                     label = if (r.enabled) "Metti in pausa" else "Riattiva",
                                                     onClick = {
-                                                        RoutineScheduler.setEnabled(app, r.id, !r.enabled)
+                                                        app.routines.setEnabledAndSchedule(app, r.id, !r.enabled)
+                                                            .savedOrWarn(scope, notifications)
                                                     },
                                                 ),
                                                 FluidContextAction(
                                                     label = "Elimina la routine",
                                                     destructive = true,
                                                     onClick = {
-                                                        RoutineScheduler.cancel(app, r.id)
-                                                        app.routines.remove(r.id)
-                                                        scope.launch {
-                                                            notifications?.show(
-                                                                FluidNotification.undo(
-                                                                    title = "Routine eliminata",
-                                                                    message = routineLabel,
-                                                                    seconds = 5,
-                                                                    undoLabel = "Annulla",
-                                                                    group = "routine-undo",
-                                                                    onUndo = {
-                                                                        app.routines.add(r)
-                                                                        if (r.enabled) {
-                                                                            RoutineScheduler.scheduleNextCompute(app, r)
-                                                                        }
-                                                                    },
-                                                                ),
-                                                            )
-                                                        }
+                                                        app.routines.removeAndCancel(app, r.id).offerUndo(
+                                                            scope, notifications,
+                                                            title = "Routine eliminata",
+                                                            message = routineLabel,
+                                                            group = "routine-undo",
+                                                        ) { app.routines.saveAndSchedule(app, r) }
                                                     },
                                                 ),
                                             )
@@ -749,7 +742,7 @@ fun TodayTab(
             } else {
                 withContext(Dispatchers.Default) {
                     dev.antigravity.fluidtransit.routing.Coverage
-                        .now(r, Instant.now(), app.departureBoards.live())
+                        .now(r, Instant.now(), app.departureBoards.live(r))
                 }
             }
         },

@@ -260,6 +260,19 @@ object DepartureText {
         }
 
     /**
+     * Il ritardo in cifre, per chi non ha spazio per la riga di provenienza.
+     *
+     * Solo quando il ritardo conta, cioe' con la stessa soglia che cambia il
+     * colore: sotto, "+2" accanto ai minuti sarebbe un numero in piu' da capire
+     * per un bus che e' puntuale. Null anche per una corsa cancellata o saltata.
+     */
+    fun shortDelay(row: NextDeparture): String? {
+        val delay = row.delaySeconds ?: return null
+        if (row.canceled || row.skipped || delay < LATE_SECONDS) return null
+        return Times.delayShort(delay)
+    }
+
+    /**
      * La stessa partenza in una riga sola.
      *
      * Serve dove non c'e' spazio per due righe: il widget, l'elenco dei
@@ -579,7 +592,8 @@ object DepartureText {
      * "Prossimi passaggi · dal bus" ha senso solo se almeno una riga viene dal
      * feed; altrimenti promette una cosa che non c'e'.
      */
-    fun boardSource(board: DepartureBoard): String = boardSource(board.rows)
+    fun boardSource(board: DepartureBoard): String =
+        listOfNotNull(boardSource(board.rows), warning(board)?.title).joinToString(" · ")
 
     /**
      * La stessa cosa, sulle righe che si vedono davvero.
@@ -715,7 +729,44 @@ object DepartureText {
      * [detail] e' la frase intera, per una schermata; [short] e' la riga
      * corta del widget, che ha lo spazio di un sottotitolo.
      */
-    class Empty(val title: String, val detail: String, val short: String)
+    class Empty(val title: String, val detail: String, val short: String) {
+        val message: String get() = "$title. $detail"
+    }
+
+    const val INCOMPLETE_TIMETABLE = "Orari incompleti"
+
+    val ONE_PLATFORM = Empty(
+        "Fermata incompleta",
+        "Per ora sono disponibili solo i passaggi della banchina scelta.",
+        "solo una banchina",
+    )
+
+    /** La stessa avvertenza vale anche quando abbiamo trovato qualche corsa. */
+    fun warning(coverage: ServiceDays.Coverage): Empty? {
+        if (coverage.extent == ServiceDays.Extent.FULL) return null
+        val first = Times.dateLabel(coverage.feedStart, coverage.from, relative = false)
+        val last = Times.dateLabel(coverage.feedEnd, coverage.from, relative = false)
+        val limit = when {
+            coverage.from >= coverage.feedStart -> "fino al $last"
+            coverage.to <= coverage.feedEnd -> "dal $first"
+            else -> "dal $first al $last"
+        }
+        return Empty(
+            "Orari disponibili $limit",
+            if (coverage.extent == ServiceDays.Extent.PARTIAL) {
+                "Gli orari coprono solo una parte della fascia richiesta."
+            } else {
+                "Mancano gli orari per il giorno richiesto."
+            },
+            INCOMPLETE_TIMETABLE.lowercase(),
+        )
+    }
+
+    fun warning(board: DepartureBoard): Empty? =
+        board.coverage?.let { warning(it) } ?: if (board.outsideValidity) empty(Trouble.ORARI_SCADUTI) else null
+
+    fun empty(board: DepartureBoard, oneStop: Boolean = true): Empty =
+        warning(board) ?: empty(trouble(board), oneStop)
 
     /**
      * @param oneStop se il tabellone e' di una fermata sola. Cambia solo il

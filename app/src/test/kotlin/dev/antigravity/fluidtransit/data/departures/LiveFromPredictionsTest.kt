@@ -3,7 +3,14 @@ package dev.antigravity.fluidtransit.data.departures
 import dev.antigravity.fluidtransit.data.rt.RtPrediction
 import dev.antigravity.fluidtransit.data.rt.RtPredictionSet
 import dev.antigravity.fluidtransit.data.rt.RtTripPrediction
+import dev.antigravity.fluidtransit.routing.BundleReader
 import dev.antigravity.fluidtransit.routing.Certainty
+import dev.antigravity.fluidtransit.routing.Departures
+import dev.antigravity.fluidtransit.routing.Ftb
+import dev.antigravity.fluidtransit.routing.Raptor
+import dev.antigravity.fluidtransit.routing.TestBundle
+import java.io.File
+import java.time.LocalDate
 import dev.antigravity.fluidtransit.routing.LiveTimes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -25,6 +32,7 @@ import org.junit.Test
 class LiveFromPredictionsTest {
 
     private val now = 1_700_000_000L
+    private val dayStart = Ftb.serviceDayStart(TestBundle.feedStart).epochSecond
 
     /** Il ripiego: risponde sempre, cosi' si vede quando viene interrogato. */
     private object Stima : LiveTimes {
@@ -69,9 +77,8 @@ class LiveFromPredictionsTest {
         feedTs: Long = now - 60,
         buildId: Long = 0L,
     ) = LiveFromPredictions(
-        byTrip = mapOf(7 to LiveFromPredictions.Resolved(trip, offset)),
+        byTrip = mapOf(7 to LiveFromPredictions.Resolved(trip, offset, dayStart)),
         fallback = fallback,
-        canceledTrips = emptySet(),
         withVehicle = emptySet(),
         feedTimestamp = feedTs,
         // Lo snapshot di provenienza serve solo a riconoscere, per identita',
@@ -181,26 +188,85 @@ class LiveFromPredictionsTest {
     // ------------------------------------------------- saltate e cancellate
 
     @Test
+    fun `dopo mezzanotte la cancellazione e la fermata saltata sono della notturna del 12`() {
+        val day = LocalDate.of(2027, 1, 12)
+        val start = Ftb.serviceDayStart(day)
+        val tmp = ArrayList<File>()
+        try {
+            BundleReader(TestBundle.write(tmp, feedStart = day)).use { r ->
+                val hash = r.tripIdHash(1)
+                val stop = r.stopIdHash(1).toInt()
+                val trip = RtTripPrediction(
+                    hash, 0L, TestBundle.dep0s[1], 1, 0, null,
+                    stop, stop, listOf(point(2, 0, RtPrediction.REL_SKIPPED)),
+                )
+                val observed = start.plusSeconds(24 * 3600 + 60).epochSecond
+                val set = RtPredictionSet(observed, observed, false, mapOf(hash to trip))
+                val live = LiveFromPredictions.resolve(r, set, Muto, emptySet())
+                // Dopo un'ora i minuti sono vecchi, ma la dichiarazione resta.
+                val now = start.plusSeconds(25 * 3600)
+                assertTrue(Departures.build(r, 0, now, live = live).rows.single().canceled)
+                assertTrue(Departures.build(r, 1, now, live = live).rows.isEmpty())
+                val tomorrow = Ftb.serviceDayStart(day.plusDays(1)).plusSeconds(25 * 3600)
+                assertTrue(!Departures.build(r, 0, tomorrow, live = live).rows.single().canceled)
+                assertEquals(1, Departures.build(r, 1, tomorrow, live = live).rows.size)
+            }
+        } finally {
+            tmp.forEach { it.delete() }
+        }
+    }
+
+    @Test
+    fun `se salta la discesa si prende la prossima corsa solo nel giorno osservato`() {
+        val day = LocalDate.of(2027, 1, 12)
+        val tmp = ArrayList<File>()
+        try {
+            val file = TestBundle.write(
+                tmp, feedStart = day, patternStops = listOf(0, 3), dep0s = listOf(8 * 3600, 9 * 3600),
+            )
+            BundleReader(file).use { r ->
+                val hash = r.tripIdHash(0)
+                val stop = r.stopIdHash(3).toInt()
+                val trip = RtTripPrediction(
+                    hash, 0L, 8 * 3600, 0, 0, null, stop, stop, listOf(point(2, 0, RtPrediction.REL_SKIPPED)),
+                )
+                val observed = Ftb.serviceDayStart(day).epochSecond + 60
+                val set = RtPredictionSet(observed, 0L, false, mapOf(hash to trip))
+                val live = LiveFromPredictions.resolve(r, set, Muto, emptySet())
+                val rt = Raptor.Realtime(live = live, observedAtEpoch = observed)
+                fun first(date: LocalDate) = Raptor(r).plan(
+                    Raptor.Place(43.0, 11.0), Raptor.Place(43.5, 11.5),
+                    date.atTime(7, 50).atZone(Ftb.ROME).toInstant(), rt,
+                ).first().legs.filterIsInstance<Raptor.Leg.Ride>().single().trip
+                assertEquals(1, first(day))
+                assertEquals(0, first(day.plusDays(1)))
+            }
+        } finally {
+            tmp.forEach { it.delete() }
+        }
+    }
+
+    @Test
     fun `una fermata saltata si dichiara`() {
         // Il fatto nuovo: la corsa c'e' ma non passa di qui.
         val l = live(trip(point(1, 60), point(3, 0, RtPrediction.REL_SKIPPED)))
 
-        assertTrue(l.skipped(tripIndex = 7, position = 2))
-        assertTrue(!l.skipped(tripIndex = 7, position = 0))
-        assertTrue(!l.skipped(tripIndex = 99, position = 2))
+        assertTrue(l.skipped(tripIndex = 7, position = 2, dayStartEpoch = dayStart))
+        assertTrue(!l.skipped(tripIndex = 7, position = 0, dayStartEpoch = dayStart))
+        assertTrue(!l.skipped(tripIndex = 99, position = 2, dayStartEpoch = dayStart))
     }
 
     @Test
     fun `senza scarto verificato non si dichiara nessuna fermata saltata`() {
         val l = live(trip(point(3, 0, RtPrediction.REL_SKIPPED)), offset = null)
-        assertTrue(!l.skipped(tripIndex = 7, position = 2))
+        assertTrue(!l.skipped(tripIndex = 7, position = 2, dayStartEpoch = dayStart))
     }
 
     @Test
     fun `una corsa cancellata dal feed si riconosce`() {
         val l = live(trip(point(1, 60), status = 1))
-        assertTrue(l.canceled(tripIndex = 7))
-        assertTrue(!l.canceled(tripIndex = 99))
+        assertTrue(l.canceled(tripIndex = 7, dayStartEpoch = dayStart))
+        assertTrue(!l.canceled(tripIndex = 99, dayStartEpoch = dayStart))
     }
 
     @Test

@@ -25,6 +25,7 @@ class NavRebindTest {
         tmp.forEach { it.delete() }
     }
 
+    private val start = Ftb.serviceDayStart(TestBundle.feedStart).epochSecond
     private val stopHash = TestBundle.stopIds.map { Ftb.hash64(it) }
 
     /** Ieri: la corsa del mattino e quella di notte. */
@@ -68,6 +69,7 @@ class NavRebindTest {
 
                 val r = NavRebind.ride(
                     reader = b,
+                    dayStartEpoch = start,
                     tripHash = a.tripIdHash(tripA),
                     boardStopHash = stopHash[0],
                     alightStopHash = stopHash[2],
@@ -88,6 +90,7 @@ class NavRebindTest {
         oggi(tripIds = listOf("R1-early", "R1-night")).use { b ->
             val r = NavRebind.ride(
                 reader = b,
+                dayStartEpoch = start,
                 tripHash = Ftb.hash64("R1-morning"),
                 boardStopHash = stopHash[0],
                 alightStopHash = stopHash[2],
@@ -106,6 +109,7 @@ class NavRebindTest {
         oggi(patternStops = listOf(0, 1)).use { b ->
             val r = NavRebind.ride(
                 reader = b,
+                dayStartEpoch = start,
                 tripHash = Ftb.hash64("R1-morning"),
                 boardStopHash = stopHash[0],
                 alightStopHash = stopHash[2],
@@ -125,6 +129,7 @@ class NavRebindTest {
         oggi(patternStops = listOf(0, 1, 2, 1, 0)).use { b ->
             val r = NavRebind.ride(
                 reader = b,
+                dayStartEpoch = start,
                 tripHash = Ftb.hash64("R1-morning"),
                 boardStopHash = stopHash[2],
                 alightStopHash = stopHash[1],
@@ -146,6 +151,7 @@ class NavRebindTest {
         oggi(patternStops = listOf(0, 1, 2, 1, 0)).use { b ->
             val r = NavRebind.ride(
                 reader = b,
+                dayStartEpoch = start,
                 tripHash = Ftb.hash64("R1-morning"),
                 boardStopHash = stopHash[1],
                 alightStopHash = stopHash[0],
@@ -164,7 +170,7 @@ class NavRebindTest {
         // nell'ordine sbagliato. Seguirla vorrebbe dire aspettare un
         // "scendi" su una fermata gia' passata.
         oggi(patternStops = listOf(0, 1, 2)).use { b ->
-            assertNull(NavRebind.ride(b, Ftb.hash64("R1-morning"), stopHash[2], stopHash[0], 2, 0))
+            assertNull(NavRebind.ride(b, Ftb.hash64("R1-morning"), stopHash[2], stopHash[0], 2, 0, start))
         }
     }
 
@@ -183,7 +189,7 @@ class NavRebindTest {
         // I piani fatti prima di questa versione non li hanno: meglio
         // saperlo che cercare lo zero.
         oggi().use { b ->
-            assertNull(NavRebind.ride(b, 0L, stopHash[0], stopHash[2], 0, 2))
+            assertNull(NavRebind.ride(b, 0L, stopHash[0], stopHash[2], 0, 2, start))
         }
     }
 }

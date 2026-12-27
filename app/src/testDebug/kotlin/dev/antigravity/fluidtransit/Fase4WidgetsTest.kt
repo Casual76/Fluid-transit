@@ -294,6 +294,38 @@ class Fase4WidgetsTest {
         assertTrue("Su 3x2 l'eta' del dato deve comparire sotto la destinazione: $texts3x2", texts3x2.any { it == "visto 15 min fa" })
         assertTrue("Su 3x2 i minuti devono restare visibili: $texts3x2", texts3x2.any { it.contains("min") && it != "visto 15 min fa" })
 
+        // Il ritardo in cifre, dove il sottotitolo non c'e' (Alessio, 26/12/2026): prima lo diceva
+        // solo il colore dei minuti.
+        suspend fun righe(delay: Int, age: Int, size: DpSize): List<String> {
+            val row = NextDeparture(
+                tripIndex = 9, patternIndex = 0, routeIndex = 0, stopIndex = 0, positionInPattern = 0,
+                scheduledEpoch = nowEpoch + 5 * 60, delaySeconds = delay, certainty = Certainty.DECLARED,
+                ageSeconds = age, canceled = false, skipped = false, monitored = true,
+                line = "131", destination = "Soderini Torrino", colorRgb = 0x1565C0, stopName = "Piazza Alfa",
+            )
+            val esito = StopBoard.Ready(
+                board = DepartureBoard(0, "Piazza Alfa", nowEpoch, listOf(row), outsideValidity = false),
+                lineLinks = emptyList(),
+            )
+            val root = GlanceRemoteViews().compose(context, size) {
+                StopWidgetBody(context, palette, "abc", "Piazza Alfa", esito, false, null) { null }
+            }.remoteViews.apply(context, FrameLayout(context))
+            measureAndLayout(context, root, size)
+            return collectTextViews(root).map { it.text.toString() }
+        }
+        val piccoli = listOf(DpSize(130.dp, 130.dp), DpSize(190.dp, 110.dp), DpSize(250.dp, 110.dp))
+        for (size in piccoli) {
+            val tardi = righe(delay = 15 * 60, age = 20, size = size)
+            assertTrue("$size deve dire +15: $tardi", "+15" in tardi)
+            assertTrue("$size deve tenere i minuti: $tardi", "20 min" in tardi)
+            val puntuale = righe(delay = 120, age = 20, size = size)
+            assertTrue("$size puntuale non ha cifre: $puntuale", puntuale.none { it.startsWith("+") })
+        }
+        val tardiEVecchio = righe(delay = 15 * 60, age = DepartureText.VECCHIO_SECONDS + 300, size = piccoli[1])
+        assertTrue("$tardiEVecchio", "+15" in tardiEVecchio && "visto 15 min fa" in tardiEVecchio)
+        val grande = righe(delay = 15 * 60, age = 20, size = DpSize(360.dp, 220.dp))
+        assertTrue("dove c'e' il sottotitolo non si ripete: $grande", "+15" !in grande && grande.any { "+15 min di ritardo" in it })
+
         // 200% fontScale su 158x158dp con linea 131.
         val bigFontConfig = Configuration(context.resources.configuration).apply { fontScale = 2f }
         val bigFontCtx = context.createConfigurationContext(bigFontConfig)

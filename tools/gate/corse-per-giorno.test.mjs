@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { confronta, festivo } from './corse-per-giorno.mjs';
+import { confronta, ESCE_IN_ATTESA, festivo } from './corse-per-giorno.mjs';
 
 const indice = (validFrom, tripsActivePerDay) => ({ validFrom, tripsActivePerDay });
 
@@ -93,7 +93,7 @@ test('un giorno lontano che crolla blocca, invece di diventare il riferimento di
   nuovo[9] = 1500; // lunedi' 28, era 24.212
   const r = confronta(indice('2026-12-18', DAL_18), indice('2026-12-19', nuovo));
   assert.equal(r.passato, false);
-  assert.match(errori(r)[0], /2026-12-28 calate del 93%/);
+  assert.ok(r.righe.some((x) => /2026-12-28 calate del 93%/.test(x)));
 });
 
 test('un giorno rotto gia\' pubblicato si puo\' correggere', () => {
@@ -135,6 +135,56 @@ test('un indice senza conteggi o senza date non passa in silenzio', () => {
   assert.equal(confronta({ validFrom: '2026-12-18' }, indice('2026-12-19', DAL_18.slice(1))).passato, false);
 });
 
+/** Dal 23/12/2026 al 15/01/2027, dai log del 26/12: il 13 gennaio ha il servizio dell'Epifania. */
+const DAL_23 = [
+  28115, 24209, 3094, 8824, 8871, 24212, 24002, 24212, 22404, 4901, 20111, 8865,
+  24014, 23996, 8865, 27923, 27969, 24608, 9062, 24014, 24016, 9516, 27923, 27969,
+];
+const PUBBLICATO = indice('2026-12-23', DAL_23.slice(0, 21));
+const notte = (n, corse = DAL_23) =>
+  indice(new Date(Date.UTC(2026, 11, 23 + n)).toISOString().slice(0, 10), corse.slice(n));
+
+test('il 13 gennaio sbagliato non si pubblica, ma non fa cadere il job ogni notte', () => {
+  for (let n = 1; n <= 13; n++) {
+    const r = confronta(PUBBLICATO, notte(n));
+    assert.equal(r.passato, false, `notte ${n}`);
+    assert.equal(r.attesa, true, `notte ${n}`);
+    assert.deepEqual(errori(r), [], `notte ${n}`);
+    assert.ok(r.righe.some((x) => x.startsWith('::warning::corse del 2027-01-13 calate del 60%')));
+  }
+});
+
+test('quando gli orari pubblicati coprono meno di una settimana il job torna rosso', () => {
+  const r = confronta(PUBBLICATO, notte(14)); // 6 gennaio: la copertura finisce il 12
+  assert.equal(r.passato, false);
+  assert.equal(r.attesa, false);
+  assert.match(errori(r)[0], /2027-01-13/);
+});
+
+test('se nei giorni vicini c\'e\' una novita\' che resterebbe ferma, il job e\' rosso', () => {
+  const cambiato = [...DAL_23];
+  cambiato[5] = 26000; // lunedi' 28, era 24.212
+  const r = confronta(PUBBLICATO, notte(3, cambiato));
+  assert.equal(r.passato, false);
+  assert.equal(r.attesa, false);
+});
+
+test('un giorno vicino rotto non aspetta mai, nemmeno insieme a uno lontano', () => {
+  const rotto = [...DAL_23];
+  rotto[5] = 9000;
+  const r = confronta(PUBBLICATO, notte(3, rotto));
+  assert.equal(r.attesa, false);
+  assert.equal(errori(r).length >= 2, true);
+});
+
+test('quando la fonte si corregge si pubblica da se\'', () => {
+  const corretto = [...DAL_23];
+  corretto[21] = 24012;
+  const r = confronta(PUBBLICATO, notte(4, corretto));
+  assert.equal(r.passato, true);
+  assert.equal(r.attesa, false);
+});
+
 test('le feste, comprese Pasqua e Pasquetta', () => {
   for (const d of ['2026-04-05', '2026-04-06', '2027-03-28', '2027-03-29', '2028-04-17',
     '2026-12-25', '2027-01-06', '2026-10-04']) assert.ok(festivo(d), d);
@@ -153,12 +203,15 @@ test('da riga di comando esce con 1 quando blocca, anche da un collegamento', ()
     };
     const vecchio = scrivi('vecchio.json', indice('2026-12-18', DAL_18));
     const sano = scrivi('sano.json', indice('2026-12-19', DAL_18.slice(1)));
+    const pubblicato = scrivi('pubblicato.json', PUBBLICATO);
+    const epifania = scrivi('epifania.json', notte(3));
     const vuoto = scrivi('vuoto.json', indice('2026-12-19', [24861, 9068, 0]));
     for (const s of [script, collegato]) {
       const esce = (nuovo) => spawnSync(process.execPath, [s, vecchio, nuovo], { encoding: 'utf8' });
       assert.equal(esce(sano).status, 0);
       assert.match(esce(sano).stdout, /2026-12-25: 3094 -> 3094/);
       assert.equal(esce(vuoto).status, 1);
+      assert.equal(spawnSync(process.execPath, [s, pubblicato, epifania]).status, ESCE_IN_ATTESA);
     }
   } finally {
     rmSync(dir, { recursive: true });

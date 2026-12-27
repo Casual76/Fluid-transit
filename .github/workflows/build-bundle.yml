@@ -580,7 +580,19 @@ jobs:
 
           # Gate 3, le corse di ogni giorno contro la stessa data del build
           # precedente. La regola e le feste stanno nello script, coi suoi test.
-          node tools/gate/corse-per-giorno.mjs "$old" "$new" || fail=1
+          #
+          # Esce 3 quando di rotto c'e' solo un giorno lontano: non si pubblica,
+          # ma con una settimana di orari buoni ancora fuori non c'e' niente da
+          # fare stanotte, e un job rosso manderebbe una mail ogni mattina.
+          esito=0
+          node tools/gate/corse-per-giorno.mjs "$old" "$new" || esito=$?
+          if [ "$esito" -eq 3 ] && [ "$fail" -eq 0 ] && [ "${IGNORA_GATE:-false}" != "true" ]; then
+            echo "skip=true" >> "$GITHUB_ENV"
+            echo "### Non pubblicato: un giorno lontano e' sospetto" >> "$GITHUB_STEP_SUMMARY"
+            echo "Restano gli orari gia' pubblicati, validi fino al $(jq -r .validTo "$old"). Il job torna rosso quando coprono meno di una settimana." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          [ "$esito" -eq 0 ] || fail=1
 
           if [ "$fail" -ne 0 ] && [ "${IGNORA_GATE:-false}" = "true" ]; then
             echo "::warning::gate non passati, ma si pubblica lo stesso su richiesta esplicita"
